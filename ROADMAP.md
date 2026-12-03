@@ -7,10 +7,24 @@ JovTerm expands in measured increments. [PERFORMANCE.md](PERFORMANCE.md) defines
 | 0 · Current foundation | Keep Electron, capture comparable measurements, and reduce terminal output IPC. | Run the Windows benchmark and retain baseline and batched reports. Exit, restart, search, directory tracking, and output ordering pass. |
 | 1 · Workspace model | Implemented versioned snapshots, stable widget document IDs, validation, focus, split moves and legacy loading. The live tree remains DOM-backed. | Electron verification covers movement, resizing, restoration, migration and disposal. |
 | 2 · Registry and services | Implemented the registry and lifecycle for terminals, previews and explorer, with scoped contexts and an explorer watcher lease. | Verify one renderer, preserved attached sessions, and resource release when panes close or are hidden. |
-| 3 · Existing workflows as widgets | Independent File Explorer panes and File Viewer implemented. SSH manager widget, command snippets, and richer local Git remain planned. | Files use scoped reads, SSH reuses OpenSSH, and Git lookups and filesystem watchers share subscriptions. Existing sidebar and palette entry points remain usable. |
+| 3 · Existing workflows as widgets | Independent File Explorer panes and File Viewer implemented. SSH manager widget, command snippets, and richer local Git remain planned. | Files use scoped reads, SSH reuses OpenSSH, and Git lookups and filesystem watchers share subscriptions. Existing palette entry points remain usable. |
 | 4 · Shared system tools | Implemented System Monitor and Process Manager with one local metrics collector. SSH monitoring provider remains planned. | Shared samples with visible leases, bounded history, and guarded process termination. See [VERIFICATION.md](VERIFICATION.md). |
 | 5 · Device and external integrations | Add a serial terminal, then Docker management. | Acquire serial ports only on connect and release on close. Docker uses an on-demand local service and avoids scanning containers without subscribers. |
 | 6 · Optional embedded browser | Prototype an isolated on-demand web surface after workspace and security gates hold. | Disabled by default. Isolate external content from terminal/service credentials and account for additional renderer memory. Releasing the widget destroys its WebContents. |
+
+## Wave-style workspace plan
+
+| Phase | Deliverable | State |
+| --- | --- | --- |
+| 0 | Git history, pinned Electron, shared terminal module, unit tests, three-run baseline | Implemented |
+| 1 | Block layout, widget bar, magnify, live workspaces, session restore, block launcher | Implemented |
+| 2 | Custom command blocks and snippets | Planned |
+| 3 | Git and Docker blocks | Planned. `src/main/git.js` and `src/main/docker.js` exist but are not registered. Before use they need literal pathspecs, native confirmation for discard and remove, disabled repository-configured programs, and watcher and event lifecycle fixes. |
+| 4 | SSH connection picker in headers and remote files over OpenSSH SFTP | Planned |
+| 5 | Isolated browser block | Planned |
+| 6 | Developer services, starting with GitHub and Jira | Planned |
+| 7 | Phone access to shared terminals through Tailscale Serve | Planned |
+| 8 | Serial block, installer, remote desktop launcher | Planned. `src/main/serial.js` exists but is not registered. |
 
 ## Phase 6 filesystem widgets
 
@@ -22,8 +36,8 @@ Local Explorer and Viewer are implemented. Verification covers bounded directory
 | --- | --- | --- |
 | Terminal | Implemented widget | Terminal sessions; launch when opened. Hidden attached shells stay live by policy. |
 | File Viewer | Implemented local widget | Bounded source, image, Markdown, and hex views, text editing, search and replace, JSON/XML formatting, log follow, and external-change checks. |
-| File Explorer | Implemented sidebar and local widget | Independent widget directory, virtualized details and lazy tree, favorites, file operations, optional terminal directory following, and leased filesystem events. |
-| SSH manager | Existing dialog and sidebar; widget planned | SSH profiles plus terminal sessions; connect only on explicit action. |
+| File Explorer | Implemented local widget | Independent widget directory, virtualized details and lazy tree, favorites, file operations, optional terminal directory following, and leased filesystem events. |
+| SSH manager | Existing dialog and connection menu; widget planned | SSH profiles plus terminal sessions; connect only on explicit action. |
 | System Monitor | Implemented locally | Configurable groups for CPU, CPU cores, CPU hardware, memory and swap, disk, network, and GPU. Shared sampler and bounded history. Hardware availability depends on Windows counters and firmware. |
 | Process Manager | Implemented locally | Shared process snapshots, virtualized list and tree, search, sorting, details, and native confirmation with process identity validation. |
 | Git integration | Local branch status exists; widget planned | Git service, refresh on directory or repository events. |

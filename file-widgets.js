@@ -10,12 +10,6 @@ const fileName = filename => filename.split(/[\\/]/).pop();
 const sameFilePath = (a, b) => a?.toLowerCase() === b?.toLowerCase();
 const fileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const fileNumber = new Intl.NumberFormat();
-const fileSizeNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-function displayFileSize(bytes) {
-  if (bytes < 1024) return fileNumber.format(bytes) + ' B';
-  const unit = Math.min(3, Math.floor(Math.log2(bytes) / 10));
-  return fileSizeNumber.format(bytes / 1024 ** unit) + ' ' + ['B', 'KiB', 'MiB', 'GiB'][unit];
-}
 const fileDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
 let fileTransfer;
 let draggedFilePath;
@@ -124,52 +118,154 @@ function followFileDirectories(fileApi, callback, file = false) {
   };
 }
 
+const fileDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const fileYear = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const fileTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const fileTypes = {
+  md: 'text/markdown', txt: 'text/plain', log: 'text/plain', csv: 'text/csv', html: 'text/html', htm: 'text/html', css: 'text/css',
+  js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript', jsx: 'text/javascript', ts: 'text/typescript', tsx: 'text/typescript',
+  json: 'application/json', xml: 'application/xml', yml: 'application/yaml', yaml: 'application/yaml', toml: 'application/toml',
+  py: 'text/x-python', rs: 'text/x-rust', go: 'text/x-go', java: 'text/x-java', cs: 'text/x-csharp', c: 'text/x-c', h: 'text/x-c', cpp: 'text/x-c++',
+  ps1: 'text/x-powershell', sh: 'text/x-shellscript', bat: 'text/x-bat', cmd: 'text/x-bat', sql: 'text/x-sql',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml',
+  pdf: 'application/pdf', zip: 'application/zip', gz: 'application/gzip', '7z': 'application/x-7z-compressed',
+  exe: 'application/x-msdownload', dll: 'application/x-msdownload', ttf: 'font/ttf', woff2: 'font/woff2', mp4: 'video/mp4', mp3: 'audio/mpeg',
+};
+const fileBadges = {
+  md: 'markdown', js: 'JS', mjs: 'JS', cjs: 'JS', jsx: 'JS', ts: 'TS', tsx: 'TS', json: '{}', html: '<>', htm: '<>', xml: '<>',
+  css: '#', py: 'PY', rs: 'RS', go: 'GO', java: 'JV', cs: 'C#', c: 'C', h: 'H', cpp: 'C+', sql: 'DB',
+  ps1: '>_', sh: '>_', bat: '>_', cmd: '>_', yml: 'YM', yaml: 'YM', toml: 'TM', zip: 'ZIP', gz: 'ZIP', '7z': 'ZIP', pdf: 'PDF',
+};
+const fileColumns = [['name', 'Name'], ['perm', 'Perm'], ['modified', 'Last Modified'], ['size', 'Size'], ['type', 'Type']];
+
+function fileExtension(name) {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+}
+
+function fileType(entry) {
+  if (entry.directory) return 'directory';
+  return entry.link ? 'link' : Object.hasOwn(fileTypes, fileExtension(entry.name)) ? fileTypes[fileExtension(entry.name)] : '';
+}
+
+function compactFileSize(bytes) {
+  let unit = 0;
+  while (bytes >= 1024 && unit < 4) { bytes /= 1024; unit++; }
+  return (unit ? Number(bytes.toPrecision(3)) : bytes) + ['b', 'k', 'm', 'g', 't'][unit];
+}
+
+function compactFileDate(time) {
+  const date = new Date(time);
+  return date.getFullYear() === new Date().getFullYear() ? fileDay.format(date) + ' ' + fileTime.format(date) : fileYear.format(date);
+}
+
+// Windows exposes only the read-only attribute through these bits.
+function filePermissions(entry) {
+  if (!Number.isInteger(entry.mode)) return '—';
+  return (entry.link ? 'l' : entry.directory ? 'd' : '-') +
+    [8, 7, 6, 5, 4, 3, 2, 1, 0].map((bit, index) => entry.mode & (1 << bit) ? 'rwx'[index % 3] : '-').join('');
+}
+
+function fileIcon(entry) {
+  if (entry.directory) return icon('folderSolid');
+  if (entry.link) return icon('remote');
+  const type = fileType(entry);
+  if (type.startsWith('image/')) return icon('image');
+  const badge = Object.hasOwn(fileBadges, fileExtension(entry.name)) && fileBadges[fileExtension(entry.name)];
+  if (badge === 'markdown') return icon('markdown');
+  const symbol = icon(badge ? 'fileBadge' : 'fileSolid');
+  if (badge) symbol.querySelector('text').textContent = badge;
+  return symbol;
+}
+
 function initializeFileExplorer({ pane, tab, record, signal }) {
   const fileApi = fileServiceFor(record.context);
   const config = record.config;
-  const content = fileElement('div', 'widget-content file-pane explorer-widget');
-  const toolbar = fileElement('div', 'file-toolbar');
-  const breadcrumbs = fileElement('nav', 'file-breadcrumbs');
-  breadcrumbs.setAttribute('aria-label', 'Folder breadcrumbs');
+  const rowHeight = 24;
+  pane.classList.add('explorer-block');
+
+  // The block header carries navigation, so the list starts directly below it.
+  const bar = pane.querySelector('.pane-bar');
+  const back = iconButton('back', 'Back', () => goBack());
+  const location = fileElement('div', 'explorer-location');
+  const pathButton = button('', () => editPath(), 'Edit folder path');
+  pathButton.className = 'explorer-path';
+  enableTooltip(pathButton);
   const pathInput = fileInput('Folder path');
   pathInput.placeholder = 'Folder path…';
+  pathInput.hidden = true;
+  location.append(icon('laptop'), pathButton, pathInput);
+  bar.prepend(back);
+  bar.querySelector('.pane-title').after(location);
+  const hiddenToggle = iconButton('eye', 'Show hidden files', () => {
+    config.showHidden = !config.showHidden;
+    syncHidden();
+    projection(true);
+    layoutChanged();
+  });
+  const optionsToggle = iconButton('settings', 'Explorer settings', () => toggleOptions());
+  bar.querySelector('.pane-actions').prepend(hiddenToggle, iconButton('refresh', 'Refresh folder', () => {
+    if (listing) refresh(listing.directory);
+  }), optionsToggle);
+
+  const content = fileElement('div', 'widget-content file-pane explorer-widget');
   const search = fileInput('Filter files', 'search');
   search.placeholder = 'Filter files…';
+  const filterBar = fileElement('div', 'explorer-filter');
+  filterBar.hidden = true;
+  filterBar.append(icon('search'), search);
   const mode = fileSelect('Explorer view', [['list', 'Details'], ['tree', 'Tree']]);
-  const sort = fileSelect('Sort entries', [['name', 'Name'], ['size', 'Size'], ['modified', 'Modified'], ['type', 'Type']]);
   const kind = fileSelect('Filter by type', [['all', 'All items'], ['folders', 'Folders'], ['files', 'Files']]);
   const bookmarks = fileSelect('Favorite folders', [['', 'Favorites']]);
-  const hidden = fileElement('label');
-  const hiddenCheck = fileInput('Show hidden files', 'checkbox');
-  hidden.append(hiddenCheck, 'Hidden');
-  const sync = fileElement('label');
-  const syncCheck = fileInput('Follow local terminal directory', 'checkbox');
-  sync.append(syncCheck, 'Follow CWD');
-  const tools = fileElement('div', 'file-toolbar');
-  const filterTools = fileElement('div', 'file-toolbar');
-  const options = fileOptions('Options', filterTools);
+  const checkbox = (label, text, key, changed) => {
+    const wrapper = fileElement('label');
+    const control = fileInput(label, 'checkbox');
+    control.checked = config[key];
+    control.onchange = () => { config[key] = control.checked; changed(); layoutChanged(); };
+    wrapper.append(control, text);
+    return wrapper;
+  };
+  const options = fileElement('div', 'file-toolbar explorer-options');
+  options.hidden = true;
+  options.id = pane.dataset.id + '-options';
+  optionsToggle.setAttribute('aria-controls', options.id);
+  optionsToggle.setAttribute('aria-expanded', 'false');
+  options.append(
+    button('Browse…', () => navigate(null, { choose: true })), button('Filter', () => showFilter(), 'Filter files (Ctrl+F)'),
+    mode, kind, bookmarks, button('Favorite', favorite, 'Toggle current folder as a favorite'),
+    checkbox('Folders first', 'Folders first', 'foldersFirst', () => projection()),
+    checkbox('Follow local terminal directory', 'Follow terminal', 'followCwd', () => { cwdTarget = undefined; followCwd(); }),
+  );
+
   const columns = fileElement('div', 'file-columns file-entry');
-  for (const title of ['Name', 'Size', 'Modified']) {
-    const label = fileElement('span');
-    label.textContent = title;
-    columns.append(label);
-  }
+  const headers = fileColumns.map(([key, label]) => {
+    const control = button(label, () => {
+      config.descending = config.sort === key ? !config.descending : false;
+      config.sort = key;
+      projection();
+      layoutChanged();
+    }, 'Sort by ' + label.toLowerCase());
+    control.dataset.column = key;
+    enableTooltip(control);
+    columns.append(control);
+    return control;
+  });
   const viewport = fileElement('div', 'file-scroll');
   viewport.tabIndex = 0;
+  viewport.setAttribute('role', 'listbox');
   viewport.setAttribute('aria-label', 'Directory entries');
   const canvas = fileElement('div', 'file-canvas');
-  const status = fileStatus();
-  status.textContent = 'Browse to grant access to a folder.';
-  const menu = fileElement('div', 'file-action-menu file-toolbar');
-  menu.hidden = true;
   viewport.append(canvas);
-  content.append(toolbar, breadcrumbs, pathInput, tools, menu, columns, viewport, status);
+  const empty = fileElement('div', 'explorer-empty');
+  const emptyText = fileElement('p');
+  empty.append(icon('folderSolid'), emptyText, button('Browse…', () => navigate(null, { choose: true })));
+  const status = fileStatus();
+  content.append(options, filterBar, columns, viewport, empty, status);
   pane.append(content);
 
-  viewport.setAttribute('role', 'listbox');
-  const rowHeight = 26;
   const expanded = new Map();
   const queued = new Set();
+  const history = [];
   const watcher = followFileDirectories(fileApi, refresh);
   const observer = new ResizeObserver(draw);
   let listing;
@@ -180,6 +276,45 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
   let refreshing = false;
   let navigating = false;
   let cwdTarget;
+  let suggested;
+
+  // Counts stay available to assistive technology. Only notices and errors take space.
+  function setStatus(text, notice = true) {
+    status.textContent = text;
+    status.classList.toggle('quiet', !notice);
+  }
+
+  function syncHidden() {
+    hiddenToggle.setAttribute('aria-pressed', String(config.showHidden));
+    hiddenToggle.querySelector('.icon').replaceWith(icon(config.showHidden ? 'eye' : 'eyeOff'));
+  }
+
+  function toggleOptions(open = options.hidden) {
+    options.hidden = !open;
+    optionsToggle.setAttribute('aria-expanded', String(open));
+    if (open) options.querySelector('button').focus();
+  }
+
+  function showFilter(text = '') {
+    filterBar.hidden = false;
+    search.focus();
+    if (!text) return;
+    search.value += text;
+    projection(true);
+  }
+
+  function editPath() {
+    pathInput.value = listing?.directory || suggested || '';
+    pathButton.hidden = true;
+    pathInput.hidden = false;
+    pathInput.focus();
+    pathInput.select();
+  }
+
+  function finishPath() {
+    pathInput.hidden = true;
+    pathButton.hidden = false;
+  }
 
   function updateBookmarks() {
     bookmarks.replaceChildren(new Option('Favorites', ''));
@@ -196,20 +331,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     localStorage.setItem('fileFavorites', JSON.stringify((exists
       ? entries.filter(path => !sameFilePath(path, directory)) : [directory, ...entries]).slice(0, 32)));
     updateBookmarks();
-    status.textContent = exists ? 'Removed from favorites.' : 'Added to favorites.';
-  }
-
-  function updateBreadcrumbs() {
-    breadcrumbs.replaceChildren();
-    if (!listing) return;
-    let directory = listing.directory;
-    const paths = [directory];
-    while (!sameFilePath(directory, listing.root) && !sameFilePath(directory, fileParent(directory)) && paths.length < 64) {
-      directory = fileParent(directory);
-      paths.unshift(directory);
-    }
-    for (const path of paths) breadcrumbs.append(button(fileName(path) || path, () => navigate(path), path));
-    breadcrumbs.scrollLeft = breadcrumbs.scrollWidth;
+    setStatus(exists ? 'Removed from favorites.' : 'Added to favorites.');
   }
 
   function updateWatches() {
@@ -219,12 +341,16 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
   function projection(reset = false) {
     const previous = rows[selected]?.path;
     const query = search.value.toLowerCase();
-    const order = sort.value;
+    const direction = config.descending ? -1 : 1;
     const compareName = (a, b) => fileCollator.compare(a.name, b.name);
-    const extension = entry => entry.name.includes('.') ? entry.name.split('.').pop().toLowerCase() : '';
-    const compare = (a, b) => Number(b.directory) - Number(a.directory) ||
-      (order === 'size' ? (b.size ?? 0) - (a.size ?? 0) : order === 'modified' ? (b.mtime ?? 0) - (a.mtime ?? 0)
-        : order === 'type' ? extension(a).localeCompare(extension(b)) : 0) || compareName(a, b);
+    const value = {
+      perm: (a, b) => filePermissions(a).localeCompare(filePermissions(b)),
+      modified: (a, b) => (a.mtime ?? 0) - (b.mtime ?? 0),
+      size: (a, b) => (a.size ?? -1) - (b.size ?? -1),
+      type: (a, b) => fileType(a).localeCompare(fileType(b)),
+    }[config.sort] || (() => 0);
+    const compare = (a, b) => (config.foldersFirst ? Number(b.directory) - Number(a.directory) : 0) ||
+      direction * (value(a, b) || compareName(a, b));
     rows = [];
     function append(snapshot, level) {
       for (const entry of snapshot.entries.filter(entry => config.showHidden || !entry.hidden).sort(compare)) {
@@ -237,24 +363,63 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
       }
     }
     if (listing) append(listing, 0);
-    selected = reset ? -1 : rows.findIndex(row => row.path === previous);
+    const count = rows.length;
+    const parent = listing && fileParent(listing.directory);
+    if (listing && !sameFilePath(parent, listing.directory)) {
+      rows.unshift({ name: '..', path: parent, level: 0, directory: true, parent: true, size: null, mtime: listing.parentMtime, mode: listing.parentMode });
+    }
+    selected = reset ? (rows.length ? 0 : -1) : rows.findIndex(row => row.path === previous);
     if (reset) viewport.scrollTop = 0;
-    columns.hidden = mode.value === 'tree';
+    for (const control of headers) {
+      const active = control.dataset.column === config.sort;
+      control.setAttribute('aria-pressed', String(active));
+      control.dataset.direction = active ? config.descending ? 'down' : 'up' : '';
+    }
+    columns.classList.toggle('tree', mode.value === 'tree');
+    columns.hidden = viewport.hidden = !listing;
+    empty.hidden = Boolean(listing) || navigating;
+    back.disabled = !history.length;
+    pathButton.textContent = listing?.directory || 'No folder open';
+    pathButton.dataset.tooltip = 'Edit path: ' + pathButton.textContent;
+    pathButton.setAttribute('aria-label', pathButton.dataset.tooltip);
     canvas.style.height = rows.length * rowHeight + 'px';
-    status.textContent = listing ? fileNumber.format(rows.length) + ' items' +
-      (listing.truncated || [...expanded.values()].some(folder => folder.truncated) ? ' · Listing limit reached' : '') : 'Browse to grant access to a folder.';
+    if (listing) {
+      const limited = listing.truncated || [...expanded.values()].some(folder => folder.truncated);
+      setStatus(fileNumber.format(count) + ' items' + (limited ? ' · Listing limit reached' : ''), limited);
+    } else {
+      emptyText.textContent = suggested ? 'Choose a folder to allow access. Your terminal is in ' + suggested + '.' : 'Choose a folder to allow access.';
+    }
     draw();
+  }
+
+  // Selection repaints in place so a double-click keeps its target row.
+  function paintSelection() {
+    let current;
+    for (const row of canvas.children) {
+      const active = Number(row.dataset.index) === selected;
+      row.classList.toggle('selected', active);
+      row.setAttribute('aria-selected', String(active));
+      if (active) current = row.id;
+    }
+    if (current) viewport.setAttribute('aria-activedescendant', current);
+    else viewport.removeAttribute('aria-activedescendant');
   }
 
   function chooseRow(index, reveal = false) {
     if (!rows.length) return;
     selected = Math.max(0, Math.min(rows.length - 1, index));
-    if (reveal) {
-      const top = selected * rowHeight;
-      if (top < viewport.scrollTop) viewport.scrollTop = top;
-      else if (top + rowHeight > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = top + rowHeight - viewport.clientHeight;
-    }
-    draw();
+    const top = selected * rowHeight;
+    if (reveal && (top < viewport.scrollTop || top + rowHeight > viewport.scrollTop + viewport.clientHeight)) {
+      viewport.scrollTop = top < viewport.scrollTop ? top : top + rowHeight - viewport.clientHeight;
+      draw();
+    } else paintSelection();
+  }
+
+  function cell(text, title, className) {
+    const node = fileElement('span', className);
+    node.textContent = text;
+    if (title) node.title = title;
+    return node;
   }
 
   function draw() {
@@ -265,33 +430,37 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     const tree = mode.value === 'tree';
     for (let index = start; index < end; index++) {
       const entry = rows[index];
-      const row = fileElement('div', 'file-entry file-row' + (tree ? ' tree' : ''));
+      const row = fileElement('div', 'file-entry file-row' + (tree ? ' tree' : '') + (index % 2 ? ' odd' : ''));
       row.style.top = index * rowHeight + 'px';
+      row.dataset.index = index;
+      if (entry.directory) row.dataset.directory = '';
       row.id = pane.dataset.id + '-file-' + index;
       row.setAttribute('role', 'option');
-      row.setAttribute('aria-label', entry.name);
-      row.setAttribute('aria-selected', String(index === selected));
+      row.setAttribute('aria-label', entry.parent ? 'Parent folder' : entry.name);
       row.setAttribute('aria-posinset', String(index + 1));
       row.setAttribute('aria-setsize', String(rows.length));
-      row.classList.toggle('selected', index === selected);
-      const name = button('', () => { viewport.focus(); chooseRow(index); }, entry.name);
-      name.tabIndex = -1;
-      name.style.paddingInlineStart = 5 + entry.level * 14 + 'px';
-      name.append(icon(entry.directory ? 'folder' : entry.link ? 'remote' : /\.(png|jpe?g|webp|gif)$/i.test(entry.name) ? 'grid' : /\.(js|ts|py|json|xml|css)$/i.test(entry.name) ? 'terminal' : 'file'));
-      if (tree && entry.directory) {
-        name.setAttribute('aria-expanded', String(expanded.has(entry.path)));
-        name.append(expanded.has(entry.path) ? '▾ ' : '▸ ');
+      const name = cell('', entry.parent ? 'Parent folder' : entry.name, 'file-name');
+      name.style.paddingInlineStart = entry.level * 14 + 'px';
+      if (tree && entry.directory && !entry.parent) {
+        row.setAttribute('aria-expanded', String(expanded.has(entry.path)));
+        name.append(cell(expanded.has(entry.path) ? '▾' : '▸', '', 'file-twist'));
       }
-      name.append(entry.name);
-      row.append(name);
+      name.append(fileIcon(entry), cell(entry.name, '', 'file-label'));
+      row.append(name,
+        cell(filePermissions(entry), 'Windows reports only the read-only attribute', 'file-perm'),
+        cell(entry.mtime == null ? '—' : compactFileDate(entry.mtime), entry.mtime == null ? '' : fileDate.format(entry.mtime), 'file-modified'),
+        cell(entry.size == null ? '-' : compactFileSize(entry.size), entry.size == null ? '' : fileNumber.format(entry.size) + ' bytes', 'file-size'),
+        cell(fileType(entry), fileType(entry), 'file-type'));
+      row.onclick = () => { viewport.focus(); chooseRow(index); };
       row.ondblclick = () => open(entry);
       row.oncontextmenu = event => {
         event.preventDefault();
+        event.stopPropagation();
         viewport.focus();
         chooseRow(index);
-        actions(entry);
+        actions(event.clientX, event.clientY, entry);
       };
-      row.draggable = !entry.link;
+      row.draggable = !entry.link && !entry.parent;
       row.ondragstart = event => {
         draggedFilePath = entry.path;
         event.dataTransfer.setData('application/x-jovterm-file', entry.path);
@@ -312,46 +481,59 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
           operation(() => fileApi.fsTransfer(draggedFilePath, entry.path, !event.ctrlKey));
         };
       }
-      if (!tree) {
-        const size = fileElement('span');
-        size.textContent = entry.size == null ? '—' : displayFileSize(entry.size);
-        if (entry.size != null) size.title = fileNumber.format(entry.size) + ' bytes';
-        const modified = fileElement('span');
-        modified.textContent = entry.mtime == null ? '—' : fileDate.format(entry.mtime);
-        row.append(size, modified);
-      }
       fragment.append(row);
     }
     canvas.replaceChildren(fragment);
-    if (selected >= start && selected < end) viewport.setAttribute('aria-activedescendant', pane.dataset.id + '-file-' + selected);
-    else viewport.removeAttribute('aria-activedescendant');
+    paintSelection();
   }
 
-  async function navigate(path, choose = false) {
+  async function navigate(path, { choose = false, from, remember = true, quiet = false } = {}) {
     if (!visible || (!path && !choose)) return;
     const request = ++generation;
     navigating = true;
-    status.textContent = 'Loading folder…';
-    menu.hidden = true;
+    setStatus('Loading folder…', false);
+    const previous = listing?.directory;
     try {
-      const next = await (choose ? fileApi.fsChooseFolder(listing?.directory || currentDirectory(tab)) : fileApi.fsList(path));
+      const next = await (choose ? fileApi.fsChooseFolder(from || listing?.directory || suggested) : fileApi.fsList(path));
       if (!visible || request !== generation || !next) return;
+      if (remember && previous && !sameFilePath(previous, next.directory)) {
+        history.push(previous);
+        if (history.length > 50) history.shift();
+      }
       listing = next;
       config.directory = next.directory;
+      search.value = '';
+      filterBar.hidden = true;
       expanded.clear();
       queued.clear();
-      pathInput.value = next.directory;
-      updateBreadcrumbs();
+      navigating = false;
       updateWatches();
       projection(true);
+      layoutChanged();
     } catch (error) {
-      if (visible && request === generation) status.textContent = fileError(error);
+      if (visible && request === generation && !quiet) setStatus(fileError(error));
     } finally {
       if (request === generation) {
         navigating = false;
+        if (!listing && visible) projection();
         if (queued.size) refresh();
       }
     }
+  }
+
+  function goBack() {
+    const path = history.pop();
+    if (path) navigate(path, { remember: false });
+    back.disabled = !history.length;
+  }
+
+  // A parent outside the granted folders opens the native picker instead of widening access.
+  function goUp() {
+    if (!listing) return;
+    const parent = fileParent(listing.directory);
+    if (sameFilePath(parent, listing.directory)) return;
+    if (listing.parent) navigate(listing.parent);
+    else navigate(null, { choose: true, from: parent });
   }
 
   async function refresh(directory) {
@@ -371,7 +553,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
           else if (expanded.has(target)) expanded.set(target, next);
           projection();
         } catch (error) {
-          if (visible && request === generation) status.textContent = fileError(error);
+          if (visible && request === generation) setStatus(fileError(error));
         }
       }
     } finally {
@@ -388,7 +570,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
         for (const path of expanded.keys()) queued.add(path);
         refresh();
       }
-    } catch (error) { if (visible) status.textContent = fileError(error); }
+    } catch (error) { if (visible) setStatus(fileError(error)); }
   }
 
   function openViewer(entry) {
@@ -397,6 +579,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
 
   async function open(entry) {
     if (!entry) return;
+    if (entry.parent) { goUp(); return; }
     if (!entry.directory) { openViewer(entry); return; }
     if (mode.value === 'list') { navigate(entry.path); return; }
     if (expanded.has(entry.path)) {
@@ -404,92 +587,118 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
         if (key === entry.path || key.startsWith(entry.path + '\\')) expanded.delete(key);
       }
     } else {
-      if (expanded.size >= 16) { status.textContent = 'Collapse a folder before expanding another.'; return; }
+      if (expanded.size >= 16) { setStatus('Collapse a folder before expanding another.'); return; }
       const request = generation;
       try {
         const next = await fileApi.fsList(entry.path);
         if (!visible || request !== generation || mode.value !== 'tree') return;
         if (expanded.size >= 16) return;
         expanded.set(entry.path, next);
-      } catch (error) { if (visible) status.textContent = fileError(error); return; }
+      } catch (error) { if (visible) setStatus(fileError(error)); return; }
     }
     updateWatches();
     projection();
   }
 
-  function actions(entry = rows[selected]) {
+  function actions(x, y, target) {
+    const entry = target?.parent ? undefined : target;
     const directory = entry?.directory ? entry.path : listing?.directory;
     if (!directory) return;
-    menu.replaceChildren();
-    function add(label, action) {
-      menu.append(button(label, () => { menu.hidden = true; viewport.focus(); action(); }));
-    }
-    if (entry?.directory) add('Go to Folder', () => navigate(entry.path));
-    if (entry && !entry.directory) add('Open in File Viewer', () => openViewer(entry));
-    add('Open in Terminal', () => dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', directory));
+    const menu = [];
+    const add = (symbol, label, action) => menu.push(actionRow(symbol, label, action));
+    if (entry?.directory) add('folder', 'Go to Folder', () => navigate(entry.path));
+    if (entry && !entry.directory) add('file', 'Open in File Viewer', () => openViewer(entry));
+    add('terminal', 'Open in Terminal', () => dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', directory));
     for (const [label, folder] of [['New File', false], ['New Folder', true]]) {
-      add(label, () => operation(async () => {
+      add('plus', label, () => operation(async () => {
         const name = await fileDialog(label);
         return name && !signal.aborted && fileApi.fsCreate(directory, name, folder);
       }));
     }
     if (entry && !entry.link) {
-      add('Rename', () => operation(async () => {
+      add('edit', 'Rename', () => operation(async () => {
         const name = await fileDialog('Rename item', entry.name);
         return name && name !== entry.name && !signal.aborted && fileApi.fsRename(entry.path, name);
       }));
-      add('Copy', () => { fileTransfer = { path: entry.path, move: false }; status.textContent = 'Ready to paste ' + entry.name; });
-      add('Cut', () => { fileTransfer = { path: entry.path, move: true }; status.textContent = 'Ready to move ' + entry.name; });
-      add('Recycle…', () => operation(() => fileApi.fsTrash(entry.path)));
+      add('stack', 'Copy', () => { fileTransfer = { path: entry.path, move: false }; setStatus('Ready to paste ' + entry.name); });
+      add('right', 'Cut', () => { fileTransfer = { path: entry.path, move: true }; setStatus('Ready to move ' + entry.name); });
     }
-    if (fileTransfer) add('Paste Here', () => operation(async () => {
+    if (fileTransfer) add('down', 'Paste Here', () => operation(async () => {
       const transfer = fileTransfer;
       if (!transfer) return;
       const result = await fileApi.fsTransfer(transfer.path, directory, transfer.move);
       if (result && transfer.move && fileTransfer === transfer) fileTransfer = undefined;
       return result;
     }));
-    menu.hidden = false;
-    options.open = false;
-    menu.firstElementChild.focus();
+    if (entry && !entry.link) add('close', 'Recycle…', () => operation(() => fileApi.fsTrash(entry.path)));
+    showMenu($('widget-menu'), menu, x, y);
   }
 
   function followCwd() {
-    if (!visible || !syncCheck.checked) return;
+    if (!visible || !config.followCwd) return;
     const directory = localTerminalDirectory(tab);
     if (!directory || sameFilePath(directory, cwdTarget)) return;
     cwdTarget = directory;
     if (!sameFilePath(directory, listing?.directory)) navigate(directory);
   }
 
-  toolbar.append(button('Browse…', () => navigate(null, true)), button('Up', () => navigate(listing?.parent)),
-    button('Actions', () => actions()));
-  tools.append(search, options);
-  filterTools.append(mode, sort, kind, hidden, sync, bookmarks,
-    button('Favorite', favorite, 'Toggle current folder as a favorite'));
   mode.value = config.view;
-  hiddenCheck.checked = config.showHidden;
-  syncCheck.checked = config.followCwd;
-  hiddenCheck.onchange = () => { config.showHidden = hiddenCheck.checked; projection(true); };
-  syncCheck.onchange = () => { config.followCwd = syncCheck.checked; cwdTarget = undefined; followCwd(); };
-  mode.onchange = () => { config.view = mode.value; generation++; navigating = false; expanded.clear(); updateWatches(); projection(true); };
-  sort.onchange = kind.onchange = search.oninput = () => projection(true);
+  syncHidden();
+  mode.onchange = () => {
+    config.view = mode.value;
+    generation++;
+    navigating = false;
+    expanded.clear();
+    updateWatches();
+    projection(true);
+    layoutChanged();
+  };
+  kind.onchange = search.oninput = () => projection(true);
   bookmarks.onchange = () => { navigate(bookmarks.value); bookmarks.value = ''; };
-  pathInput.onkeydown = event => { if (event.key === 'Enter') navigate(pathInput.value.trim()); };
+  pathInput.onblur = finishPath;
+  pathInput.onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const path = pathInput.value.trim();
+    finishPath();
+    viewport.focus();
+    if (event.key === 'Enter') navigate(path);
+  };
+  search.onkeydown = event => {
+    if (event.key === 'Escape') {
+      search.value = '';
+      filterBar.hidden = true;
+      projection(true);
+    } else if (event.key !== 'Enter' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    event.stopPropagation();
+    viewport.focus();
+    if (event.key !== 'Escape') chooseRow(rows[0]?.parent && rows.length > 1 ? 1 : 0, true);
+  };
   viewport.onscroll = draw;
+  viewport.oncontextmenu = event => { event.preventDefault(); actions(event.clientX, event.clientY); };
   viewport.onkeydown = event => {
     const key = event.key;
-    if (key === 'ArrowDown') chooseRow(selected + 1, true);
+    if (key === 'ArrowLeft' && event.altKey) goBack();
+    else if (event.ctrlKey && !event.shiftKey && key.toLowerCase() === 'f') showFilter();
+    else if (key === 'ArrowDown') chooseRow(selected + 1, true);
     else if (key === 'ArrowUp') chooseRow(selected - 1, true);
     else if (key === 'Home') chooseRow(0, true);
     else if (key === 'End') chooseRow(rows.length - 1, true);
     else if (key === 'Enter') open(rows[selected]);
-    else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) actions();
+    else if (key === 'Backspace') goUp();
+    else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {
+      const box = (canvas.querySelector('.selected') || viewport).getBoundingClientRect();
+      actions(box.left + 24, Math.min(box.bottom, innerHeight), rows[selected]);
+    } else if (key.length === 1 && key !== ' ' && !event.ctrlKey && !event.altKey && !event.metaKey) showFilter(key);
     else return;
     event.preventDefault();
   };
   content.onkeydown = event => {
-    if (event.key === 'Escape' && !menu.hidden) { menu.hidden = true; viewport.focus(); }
+    if (event.key !== 'Escape' || options.hidden) return;
+    toggleOptions(false);
+    viewport.focus();
   };
 
   function suspend() {
@@ -497,7 +706,8 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     generation++;
     navigating = false;
     observer.disconnect();
-    options.open = false;
+    toggleOptions(false);
+    finishPath();
     watcher.set([]);
     tab.page.removeEventListener('local-directory-changed', followCwd);
     queued.clear();
@@ -505,22 +715,24 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     rows = [];
     listing = undefined;
     canvas.replaceChildren();
-    menu.hidden = true;
   }
   return {
     resume() {
       visible = true;
       observer.observe(viewport);
       updateBookmarks();
+      cwdTarget = undefined;
+      suggested = localTerminalDirectory(tab);
+      navigating = Boolean(config.directory || suggested);
       projection();
       tab.page.addEventListener('local-directory-changed', followCwd);
-      cwdTarget = undefined;
-      if (config.followCwd && localTerminalDirectory(tab)) followCwd();
-      else if (config.directory) navigate(config.directory);
+      if (config.followCwd && suggested) followCwd();
+      else if (config.directory) navigate(config.directory, { remember: false });
+      else if (suggested) navigate(suggested, { remember: false, quiet: true });
     },
     suspend, dispose: suspend,
-    focus: () => viewport.focus(),
-    settings: () => { options.open = true; hiddenCheck.focus(); },
+    focus: () => (listing ? viewport : empty.querySelector('button')).focus(),
+    settings: () => toggleOptions(true),
   };
 }
 

@@ -153,3 +153,27 @@ The original baseline attempt was blocked by the Windows AppContainer ACL check.
 Two runs passed all gates. The other completed capture failed the cleanup invariant with one tracked closed shell still present at sampling. The existing node-pty `AttachConsole failed` diagnostic was also present. No like-for-like pre-change comparison or sustained mixed filesystem-plus-terminal performance claim is available. Raw reports are available for [run 3](performance/phase6-files-after-3.json), [run 4](performance/phase6-files-after-4.json), and [run 5](performance/phase6-files-after-5.json).
 
 The optional `--monitoring` extension reached the four-monitor stage with four active leases and six metric batches in its sample. The terminal output marker timed out in the next stage, so the run produced no complete report or gate result.
+
+## Wave layout measurements
+
+Three runs each on the reference host with Electron 45.5.0, using `npm run benchmark -- --check --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion`. Workloads and gates are unchanged. All nine runs passed every gate. Compare reports with `node scripts/performance-summary.cjs a-1.json,a-2.json b-1.json,b-2.json`. Values are medians.
+
+| Metric | Before | Phase 0 terminal module | Phase 1 block layout | WebGL trial (rejected) |
+| --- | ---: | ---: | ---: | ---: |
+| Startup to first terminal text (ms) | 874.7 | 803.0 | 684.3 | 724.5 |
+| Median interactive command (ms) | 42.0 | 30.1 | 30.0 | 30.2 |
+| Private memory, one / four / eight panes (MiB) | 298.9 / 392.5 / 493.4 | 295.1 / 391.3 / 496.7 | 295.3 / 389.8 / 493.5 | 331.6 / 446.7 / 547.8 |
+| One-pane idle / minimized CPU (% of one core) | 1.5 / 1.3 | 1.6 / 1.2 | 1.6 / 0.6 | 1.6 / 0.6 |
+| 5,000-line burst (ms) | 829.8 | 1,054.1 | 787.2 | 749.4 |
+| Growth after 12-pane churn (MiB) | 41.8 | 36.2 | 46.7 | 79.7 |
+| Four-terminal restore / 30 switches (ms) | 273.2 / 177.4 | 157.9 / 88.1 | 143.8 / 95.8 | 161.2 / 659.8 |
+| Settled back to one pane (MiB) | 448.5 | 445.2 | 447.2 | 673.9 |
+| Surviving tracked closed shells | 0 | 0 | 0 | 0 |
+
+The first baseline run had a cold 1,809.5 ms startup, and the burst, restore, and switch times vary between runs. Treat differences between the first three columns as noise. They show no measured regression and do not establish an improvement.
+
+The trial attached `@xterm/addon-webgl` 0.19.0 to visible terminals and released it on suspend. All three runs exceeded a gate for memory, churn growth, or tab switching, with no meaningful throughput gain, so the addon was removed. Pooling contexts was not tried.
+
+One `--monitoring` run passed on the new layout. Four monitoring widgets used 481.0 MiB and 8.9% CPU. Magnifying the terminal over them released every lease. Memory retained after closing panes is still unexplained and remains the next performance investigation. Raw reports are in [performance/wave](performance/wave/).
+
+Three runs after the File Explorer rebuild passed every gate ([performance/wave/explorer-1.json](performance/wave/explorer-1.json) to `explorer-3.json`). Medians were 704.4 ms startup, 30.1 ms input, 293.4 / 388.7 / 491.4 MiB for one / four / eight panes, and a 685.1 ms burst. Four-terminal restore measured 309.1 ms (270.9 to 314.2) against 143.8 ms in the Phase 1 runs and 273.2 ms in the original baseline. The workload opens no explorer, and restore time has varied between sessions, but the cause was not isolated. Recheck it with the pane-retention investigation.

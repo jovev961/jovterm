@@ -1,7 +1,7 @@
 'use strict';
 
 const widgetRegistry = new Map();
-const workspaceVersion = 1;
+const workspaceVersion = 2;
 const workspaceWidgets = new Map();
 
 function registerWidget(type, definition) {
@@ -22,7 +22,7 @@ function widgetRecord(type, config, context, id = crypto.randomUUID()) {
 }
 
 function normalizeWorkspace(entry) {
-  if (entry?.version !== undefined && entry.version !== workspaceVersion) throw new Error('Unsupported workspace version.');
+  if (entry?.version !== undefined && ![1, workspaceVersion].includes(entry.version)) throw new Error('Unsupported workspace version.');
   if (!Array.isArray(entry?.layout) || !entry.layout.length || entry.layout.length > 64) throw new Error('Invalid workspace tabs.');
   let nodes = 0;
   const ids = new Set();
@@ -48,6 +48,8 @@ function normalizeWorkspace(entry) {
   return entry.layout.map(tab => ({
     title: typeof tab?.title === 'string' ? tab.title.slice(0, 80) : undefined,
     root: read(tab?.root, 0), current: tab?.current, maximized: tab?.maximized,
+    renamed: typeof tab?.renamed === 'boolean' ? tab.renamed : undefined,
+    background: typeof tab?.background === 'string' ? tab.background : undefined,
   }));
 }
 
@@ -119,28 +121,4 @@ function syncWidgets(tab, prepare = false) {
     const visible = tab === active && !document.hidden && (!tab.maximized || pane === tab.maximized);
     workspaceWidgets.get(pane)?.update(visible, visible && pane === tab.current, prepare && (!tab.maximized || pane === tab.maximized));
   }
-}
-
-// A service instance exists only while consumers hold leases. Scope is explicit.
-function leaseService(start) {
-  const resources = new Map();
-  return key => {
-    let entry = resources.get(key);
-    if (!entry) {
-      entry = { resource: start(key), count: 0 };
-      resources.set(key, entry);
-    }
-    entry.count++;
-    let released = false;
-    return {
-      value: entry.resource.value,
-      release() {
-        if (released) return;
-        released = true;
-        if (--entry.count) return;
-        resources.delete(key);
-        entry.resource.dispose?.();
-      },
-    };
-  };
 }

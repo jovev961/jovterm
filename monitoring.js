@@ -51,12 +51,12 @@ function formatMetric(value, unit) {
 }
 
 function registerMonitoringWidgets() {
-  for (const [type, label, icon, create] of [
-    ['monitor', 'System Monitor', 'monitor', initializeSystemMonitor],
-    ['processes', 'Process Manager', 'processes', initializeProcessManager],
+  for (const [type, label, icon, create, short] of [
+    ['monitor', 'System Monitor', 'monitor', initializeSystemMonitor, 'system'],
+    ['processes', 'Process Manager', 'processes', initializeProcessManager, 'processes'],
   ]) {
     registerWidget(type, {
-      label, icon, create, contexts: ['local'], settings: true,
+      label, short, icon, create, contexts: ['local'], settings: true,
       heading: () => [label, icon],
       validate(value) {
         const interval = intervalOptions.includes(value?.interval) ? value.interval : 2000;
@@ -182,6 +182,7 @@ function initializeSystemMonitor(environment) {
   let selectedVolume = '';
   let visible = false;
   let renderFrame;
+  const received = new Map();
   const interrupted = new Set();
   frame.host.append(sections);
   frame.options.append(monitorSelect('History', historyOptions.map(seconds => [seconds, seconds / 60 + ' min']), config.history, value => {
@@ -323,7 +324,8 @@ function initializeSystemMonitor(environment) {
           return meter;
         }));
       } else {
-        let detail = sample ? 'Unavailable' : 'Collecting…';
+        // Rates compare two samples, so the first one after opening or resuming has no value yet.
+        let detail = (received.get(field) || 0) > 1 ? 'Unavailable' : 'Collecting…';
         if (series.some(([, number]) => Number.isFinite(number))) detail = '';
         if (group === 'memory' && value) detail = formatMetric(value.total, 'bytes') + ' RAM · ' + formatMetric(value.swapTotal, 'bytes') + ' swap capacity';
         if (group === 'disk' && value?.volumes.length) {
@@ -353,6 +355,7 @@ function initializeSystemMonitor(environment) {
     for (const field of keys) {
       const sample = values[field];
       latest.set(field, sample);
+      received.set(field, (received.get(field) || 0) + 1);
       if (!history.has(field)) history.set(field, []);
       const points = history.get(field);
       if (points.at(-1)?.time === sample.time) continue;
@@ -368,6 +371,7 @@ function initializeSystemMonitor(environment) {
     suspend() {
       visible = false;
       for (const field of history.keys()) interrupted.add(field);
+      received.clear();
       cancelAnimationFrame(renderFrame);
       renderFrame = undefined;
       lease.suspend();

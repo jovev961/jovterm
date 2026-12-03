@@ -11,6 +11,16 @@ const glyphs = {
   folder: '<path d="M3 5h5l2 2h7v9H3V5Z"/>',
   branch: '<circle cx="6" cy="4" r="2"/><circle cx="6" cy="16" r="2"/><circle cx="14" cy="6" r="2"/><path d="M6 6v8m8-6c0 3-3 4-8 4"/>',
   file: '<path d="M5 3h7l3 3v11H5V3Zm7 0v4h3M8 11h4m-4 3h4"/>',
+  image: '<rect x="3" y="4" width="14" height="12" rx="1.5"/><circle cx="7.5" cy="8" r="1.2"/><path d="m4 14 4-3 3 2 3-4 3 4"/>',
+  back: '<path d="m12 5-5 5 5 5"/>',
+  laptop: '<rect x="4" y="5" width="12" height="8" rx="1"/><path d="M2 15.5h16"/>',
+  eye: '<path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/>',
+  eyeOff: '<path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5ZM4 16 16 4"/>',
+  refresh: '<path d="M16 8a6.3 6.3 0 0 0-11.5-1.5M4 3.5v3.3h3.3M4 12a6.3 6.3 0 0 0 11.5 1.5m.5 3v-3.3h-3.3"/>',
+  folderSolid: '<path fill="currentColor" stroke="none" d="M2.5 5.2c0-.9.7-1.6 1.6-1.6h3.5c.4 0 .8.2 1.1.5l1 1.1h6.2c.9 0 1.6.7 1.6 1.6v7.9c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6Z"/>',
+  fileSolid: '<path fill="currentColor" stroke="none" d="M5.5 2.5h5.2v3.8c0 .6.4 1 1 1h3.8v8.6c0 .9-.7 1.6-1.6 1.6H5.5c-.9 0-1.6-.7-1.6-1.6V4.1c0-.9.7-1.6 1.6-1.6Zm6.6.2 3.2 3.2h-3.2Z"/>',
+  fileBadge: '<rect fill="currentColor" stroke="none" x="2.5" y="3" width="15" height="14" rx="1.6"/><text x="10" y="13.4" text-anchor="middle"></text>',
+  markdown: '<rect fill="currentColor" stroke="none" x="1" y="4.5" width="18" height="11" rx="1.6"/><path class="glyph-ink" d="M4 12.5v-5l2.2 2.6 2.2-2.6v5m5-5v4.6m-2-1.9 2 2.1 2-2.1"/>',
   search: '<circle cx="8.5" cy="8.5" r="4.5"/><path d="m12 12 4 4"/>',
   command: '<path d="M7 7V5a2 2 0 1 0-2 2h10a2 2 0 1 0-2-2v10a2 2 0 1 0 2-2H5a2 2 0 1 0 2 2V7Z"/>',
   settings: '<path d="m8 3-1 2-2 .5L3 8l1 2-1 2 2 2.5 2 .5 1 2h4l1-2 2-.5 2-2.5-1-2 1-2-2-2.5L13 5l-1-2H8Z"/><circle cx="10" cy="10" r="2.4"/>',
@@ -25,61 +35,15 @@ const glyphs = {
   split: '<rect x="3" y="4" width="14" height="12" rx="2"/><path d="M10 4v12"/>',
   below: '<rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 10h14"/>',
   edit: '<path d="m5 12-1 4 4-1 8-8-3-3-8 8Z"/>',
+  magnify: '<path d="M12 4h4v4M8 16H4v-4m12-8-5 5m-7 7 5-5"/>',
+  restore: '<path d="M16 8h-4V4M4 12h4v4m4-8 4-4M8 12l-4 4"/>',
+  grid: '<path d="M4 4h5v5H4zm7 0h5v5h-5zM4 11h5v5H4zm9.5 0v5M11 13.5h5"/>',
   options: '<circle cx="5" cy="10" r=".6"/><circle cx="10" cy="10" r=".6"/><circle cx="15" cy="10" r=".6"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
-const panels = { sessions: 'Sessions', workspaces: 'Workspaces', ssh: 'SSH connections', files: 'Files' };
-let sidebarPanel;
-let explorer;
-let explorerPending = false;
-let explorerEvents;
-const acquireExplorer = leaseService(() => {
-  const changes = new EventTarget();
-  explorerEvents = changes;
-  const id = crypto.randomUUID();
-  let dirty = false;
-  let disposed = false;
-  const refresh = async () => {
-    if (disposed) return;
-    if (explorerPending) { dirty = true; return; }
-    try {
-      explorerPending = true;
-      const result = await window.jov.refreshExplorer(id);
-      if (!disposed && result?.entries) explorer = result;
-    } catch {
-      // Directory may have been removed. Browse remains available.
-    } finally {
-      explorerPending = false;
-      explorerEvents?.dispatchEvent(new Event('change'));
-      explorerEvents?.dispatchEvent(new Event('settled'));
-    }
-  };
-  function settled() {
-    if (!dirty) return;
-    dirty = false;
-    void refresh();
-  }
-  changes.addEventListener('settled', settled);
-  const unsubscribe = window.jov.onExplorerChange(refresh);
-  window.jov.watchExplorer(id).then(() => { if (explorer) return refresh(); }).catch(report);
-  return {
-    value: changes,
-    dispose() {
-      disposed = true;
-      if (explorerEvents === changes) explorerEvents = undefined;
-      dirty = false;
-      changes.removeEventListener('settled', settled);
-      unsubscribe();
-      window.jov.unwatchExplorer(id).catch(report);
-    },
-  };
-});
-let explorerSidebarLease;
-
-function refreshExplorerSidebar() {
-  if (sidebarPanel === 'files') refreshSidebar();
-}
+const tabBackgrounds = { '': 'None', slate: 'Slate', tide: 'Tide', moss: 'Moss', ember: 'Ember', plum: 'Plum' };
 let commandIndex = 0;
+let paletteMode = 'all';
 let draggingTab;
 
 function enableTooltip(button) {
@@ -105,8 +69,8 @@ function initTooltips() {
       tip.textContent = button.dataset.tooltip;
       tip.showPopover();
       const bounds = button.getBoundingClientRect();
-      const side = button.closest('.activity') ? bounds.right + 8 : bounds.left + (bounds.width - tip.offsetWidth) / 2;
-      const below = button.closest('.activity') ? bounds.top + (bounds.height - tip.offsetHeight) / 2 : bounds.bottom + 6;
+      const side = button.closest('.widget-bar') ? bounds.left - tip.offsetWidth - 8 : bounds.left + (bounds.width - tip.offsetWidth) / 2;
+      const below = button.closest('.widget-bar') ? bounds.top + (bounds.height - tip.offsetHeight) / 2 : bounds.bottom + 6;
       tip.style.left = Math.max(6, Math.min(side, innerWidth - tip.offsetWidth - 6)) + 'px';
       tip.style.top = (below + tip.offsetHeight > innerHeight - 6 ? bounds.top - tip.offsetHeight - 6 : Math.max(6, below)) + 'px';
     }, delay);
@@ -181,100 +145,100 @@ function group(container, title, rows, fallback) {
   container.append(list);
 }
 
-function showPanel(panel) {
-  sidebarPanel = panel;
-  settings.sidebar = panel || '';
-  if (panel) settings.lastSidebar = panel;
+// The widget bar lists every registered widget. Preferences store only its order and hidden entries,
+// so widgets added in later versions appear without a migration.
+function widgetBarTypes(includeHidden = false) {
+  const order = settings.widgetOrder.filter(type => widgetRegistry.has(type));
+  const types = [...order, ...[...widgetRegistry.keys()].filter(type => !order.includes(type))];
+  return includeHidden ? types : types.filter(type => !settings.widgetHidden.includes(type));
+}
+
+function moveWidgetType(type, target) {
+  const order = widgetBarTypes(true).filter(item => item !== type);
+  order.splice(target === undefined ? order.length : order.indexOf(target), 0, type);
+  settings.widgetOrder = order;
   saveSettings();
-  refreshSidebar();
+  renderWidgetBar();
 }
 
-function refreshSidebar() {
-  const sidebar = $('sidebar');
-  sidebar.hidden = $('sidebar-divider').hidden = !sidebarPanel;
-  for (const control of document.querySelectorAll('[data-panel]')) {
-    control.setAttribute('aria-expanded', String(control.dataset.panel === sidebarPanel));
-  }
-  if (sidebarPanel === 'files' && !document.hidden && !explorerSidebarLease) {
-    explorerSidebarLease = acquireExplorer('local');
-    explorerSidebarLease.value.addEventListener('change', refreshExplorerSidebar);
-  } else if ((sidebarPanel !== 'files' || document.hidden) && explorerSidebarLease) {
-    explorerSidebarLease.value.removeEventListener('change', refreshExplorerSidebar);
-    explorerSidebarLease.release();
-    explorerSidebarLease = undefined;
-  }
-  if (!sidebarPanel) return;
-  $('sidebar-new').hidden = sidebarPanel !== 'sessions';
-  $('sidebar-title').textContent = panels[sidebarPanel];
-  const content = $('sidebar-content');
-  content.replaceChildren();
-  if (sidebarPanel === 'sessions') {
-    const sessions = remote => tabs.filter(tab => Boolean(tab.remote) === remote).map(tab => {
-      const count = tab.page.querySelectorAll('.pane').length;
-      const row = actionRow(tab.symbol, tab.title, () => activate(tab), count > 1 ? String(count) : null);
-      if (tab === active) row.setAttribute('aria-current', 'true');
-      return row;
-    });
-    const local = sessions(false);
-    const remote = sessions(true);
-    group(content, 'Local', local.length ? local : [actionRow('plus', 'New local terminal', () => addTab())]);
-    group(content, 'Remote', remote.length ? remote : [actionRow('remote', 'Connect with SSH', openSsh)]);
-  } else if (sidebarPanel === 'workspaces') {
-    content.append(actionRow('plus', 'Manage workspaces', openWorkspaces));
-    group(content, 'Saved layouts', workspaces.map(entry => actionRow('stack', entry.name, () => openWorkspace(entry))), 'Save a tab and pane layout to reopen later.');
-  } else if (sidebarPanel === 'ssh') {
-    content.append(actionRow('plus', 'Manage SSH profiles', openSsh));
-    group(content, 'Saved connections', sshProfiles.map(entry => actionRow('remote', entry.name, () => addTab({ remote: entry, profile: 'powershell' }))), 'Save an OpenSSH host or alias to connect.');
-  } else {
-    renderExplorer(content, active);
-  }
+function hideWidgetType(type, hidden) {
+  settings.widgetHidden = settings.widgetHidden.filter(item => item !== type);
+  if (hidden) settings.widgetHidden.push(type);
+  saveSettings();
+  renderWidgetBar();
 }
 
-function renderExplorer(content, tab, signal, showHidden = true) {
-  const run = action => updateExplorer(action, tab, signal);
-  content.append(actionRow('folder', 'Browse local folder', () => run(window.jov.chooseExplorer)));
-  content.append(actionRow('file', 'Open File Viewer', () => pickPreview(tab)));
-  content.append(actionRow('terminal', 'New terminal in folder', () => {
-    if (explorer) dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', explorer.directory);
-    else openFolder();
-  }));
-  if (explorerPending) empty(content, 'Loading\u2026');
-  else if (explorer) {
-    empty(content, explorer.directory);
-    content.lastElementChild.title = explorer.directory;
-    if (signal) content.lastElementChild.classList.add('explorer-path');
-    if (explorer.canGoUp) content.append(actionRow('left', 'Parent folder', () => run(window.jov.parentExplorer)));
-    const entries = showHidden ? explorer.entries : explorer.entries.filter(entry => !entry.name.startsWith('.'));
-    group(content, 'Folder contents', entries.slice(0, 500).map(entry => actionRow(entry.directory ? 'folder' : 'file', entry.name,
-      () => run(() => window.jov.openExplorer(entry.name)))), 'This folder is empty.');
-    if (entries.length > 500 || explorer.truncated) empty(content, 'Directory listing was limited.');
+let draggedWidgetType;
+function renderWidgetBar() {
+  const list = $('widget-items');
+  const entry = (symbol, label, title, action) => {
+    const item = document.createElement('li');
+    const control = button('', action, title);
+    const text = document.createElement('span');
+    text.textContent = label;
+    control.append(icon(symbol), text);
+    enableTooltip(control);
+    item.append(control);
+    list.append(item);
+    return control;
+  };
+  list.replaceChildren();
+  for (const type of widgetBarTypes()) {
+    const definition = widgetRegistry.get(type);
+    const control = entry(definition.icon, definition.short || definition.label, 'Open ' + definition.label, () => launchWidget(type));
+    control.dataset.widgetType = type;
+    control.draggable = true;
+    control.ondragstart = event => {
+      draggedWidgetType = type;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-jovterm-widget-type', type);
+    };
+    control.ondragend = () => { draggedWidgetType = undefined; };
+    control.ondragover = event => {
+      if (!draggedWidgetType || draggedWidgetType === type) return;
+      event.preventDefault();
+      control.setAttribute('data-drag-over', '');
+    };
+    control.ondragleave = () => control.removeAttribute('data-drag-over');
+    control.ondrop = event => {
+      event.preventDefault();
+      control.removeAttribute('data-drag-over');
+      if (draggedWidgetType) moveWidgetType(draggedWidgetType, type);
+    };
+    control.oncontextmenu = event => { event.preventDefault(); widgetBarMenu(type, event.clientX, event.clientY); };
+    control.onkeydown = event => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+      event.preventDefault();
+      const bounds = control.getBoundingClientRect();
+      widgetBarMenu(type, bounds.left, bounds.bottom);
+    };
   }
+  entry('grid', 'more', 'Open block launcher (Ctrl+Shift+N)', () => openPalette('blocks'));
 }
 
-async function updateExplorer(action, tab, signal) {
-  if (explorerPending || signal?.aborted) return;
-  const lease = acquireExplorer('local');
-  explorerPending = true;
-  lease.value.dispatchEvent(new Event('change'));
-  try {
-    const result = await action();
-    if (result?.entries) explorer = result;
-    else if (result && !signal?.aborted) dispatchWidgetCommand('explorer', tab, 'preview.open', result);
-  } catch (error) { if (!signal?.aborted) report(error); }
-  finally {
-    explorerPending = false;
-    lease.value.dispatchEvent(new Event('change'));
-    lease.value.dispatchEvent(new Event('settled'));
-    lease.release();
-  }
+function widgetBarMenu(type, x, y) {
+  const types = widgetBarTypes();
+  const index = types.indexOf(type);
+  const rows = [
+    actionRow('plus', 'Open ' + widgetRegistry.get(type).label, () => launchWidget(type)),
+    actionRow('up', 'Move Up', () => moveWidgetType(type, types[index - 1])),
+    actionRow('down', 'Move Down', () => moveWidgetType(type, types[index + 2])),
+    actionRow('close', 'Remove from Bar', () => hideWidgetType(type, true)),
+  ];
+  rows[1].disabled = index === 0;
+  rows[2].disabled = index === types.length - 1;
+  showMenu($('widget-bar-menu'), rows, x, y);
 }
 
-function resizeSidebar(width, persist = false) {
-  const size = Math.max(168, Math.min(380, width));
-  settings.sidebarWidth = size;
-  document.documentElement.style.setProperty('--sidebar-width', size + 'px');
-  $('sidebar-divider').setAttribute('aria-valuenow', String(size));
-  if (persist) saveSettings();
+function showMenu(menu, rows, x, y) {
+  for (const row of rows) {
+    const run = row.onclick;
+    row.onclick = () => { menu.hidePopover(); run(); };
+  }
+  menu.replaceChildren(...rows);
+  if (!menu.matches(':popover-open')) menu.showPopover();
+  positionPopup(menu, x, y);
+  menu.querySelector('button:not(:disabled)')?.focus();
 }
 
 const commands = [
@@ -284,22 +248,22 @@ const commands = [
     const bounds = active.current.getBoundingClientRect();
     openWidgetMenu(active, active.current, bounds.left + 8, bounds.top + 8);
   }],
-  ['Maximize or restore pane', 'stack', '', () => setMaximized(active, active.maximized ? undefined : active.current)],
-  ['Split right', 'split', '', () => splitActive('horizontal')],
-  ['Split below', 'below', '', () => splitActive('vertical')],
+  ['Magnify or restore block', 'magnify', 'Ctrl+Shift+M', () => setMaximized(active, active.maximized ? undefined : active.current)],
+  ['Split right', 'split', 'Ctrl+Shift+D', () => splitActive('horizontal')],
+  ['Split below', 'below', 'Ctrl+Shift+E', () => splitActive('vertical')],
   ['Rename tab', 'edit', 'F2', () => renameTab()],
-  ['Close pane', 'close', 'Ctrl+Shift+W', () => closePane(active, active.current)],
+  ['Close block', 'close', 'Ctrl+Shift+W', () => closePane(active, active.current)],
   ['Find in terminal', 'search', 'Ctrl+Shift+F', () => showFind()],
   ['Open terminal in folder', 'folder', '', () => openFolder()],
   ['Open File Viewer', 'file', '', () => pickPreview()],
-  ['Show terminal sessions', 'terminal', '', () => revealPanel('sessions')],
-  ['Show saved workspaces', 'stack', '', () => revealPanel('workspaces')],
-  ['Show SSH connections', 'remote', '', () => revealPanel('ssh')],
-  ['Show file explorer', 'folder', '', () => revealPanel('files')],
-  ['Manage workspaces', 'stack', '', () => openWorkspaces()],
+  ['Open block launcher', 'grid', 'Ctrl+Shift+N', () => openPalette('blocks')],
+  ['Switch workspace', 'stack', 'Ctrl+Shift+O', () => openSpaceMenu()],
+  ['New workspace', 'plus', '', () => newSpace()],
+  ['Close workspace', 'close', '', () => closeSpace()],
+  ['Save or edit workspace', 'stack', '', () => openWorkspaces()],
   ['Manage SSH profiles', 'remote', '', () => openSsh()],
-  ['Toggle sidebar', 'collapse', 'Ctrl+Shift+B', () => toggleSidebar()],
-  ['Toggle activity bar', 'collapse', '', () => toggleRail()],
+  ['Toggle widget bar', 'collapse', 'Ctrl+Shift+B', () => toggleWidgetBar()],
+  ['Show all widgets in the widget bar', 'grid', '', () => { settings.widgetHidden = []; saveSettings(); renderWidgetBar(); }],
   ['Toggle status bar', 'collapse', '', () => updateChromeSetting('showStatus', !settings.showStatus)],
   ['Toggle distraction-free mode', 'terminal', 'Ctrl+Shift+J', () => updateChromeSetting('zen', !settings.zen)],
   ['Settings', 'settings', '', () => $('preferences').showModal()],
@@ -307,9 +271,21 @@ const commands = [
 
 function commandResults() {
   const words = $('command-query').value.toLowerCase().trim().split(/\s+/);
-  const widgets = [...widgetRegistry].map(([type, definition]) =>
-    ['Add Widget: ' + definition.label, definition.icon, '', () => launchWidget(type)]);
-  return [...commands, ...widgets].filter(([title]) => words.every(word => title.toLowerCase().includes(word)));
+  const blocks = paletteMode === 'blocks';
+  const matching = rows => rows.filter(([title]) => words.every(word => title.toLowerCase().includes(word)));
+  const widgets = [...widgetRegistry].filter(([, definition]) => !blocks || !definition.terminal).map(([type, definition]) =>
+    [(blocks ? '' : 'Add Widget: ') + definition.label, definition.icon, '', () => launchWidget(type)]);
+  const connections = sshProfiles.map(entry => {
+    const options = { remote: entry, profile: 'powershell' };
+    return ['Connect: ' + entry.name, 'remote', '', () => blocks ? addTerminal(active, undefined, options) : addTab(options)];
+  });
+  if (blocks) {
+    const shells = Object.entries(profileNames).map(([profile, name]) =>
+      [name, profile, '', () => addTerminal(active, undefined, { profile, directory: currentDirectory(active, profile) })]);
+    return matching([...shells, ...widgets, ...connections]);
+  }
+  const saved = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
+  return matching([...commands, ...widgets, ...connections, ...saved]);
 }
 
 function executeCommand(command) {
@@ -353,8 +329,10 @@ function renderCommands() {
   highlightCommand();
 }
 
-function openPalette() {
+function openPalette(mode = 'all') {
+  paletteMode = mode;
   $('command-query').value = '';
+  $('command-query').placeholder = mode === 'blocks' ? 'Add a block…' : 'Search commands…';
   $('palette').showModal();
   renderCommands();
   $('command-query').focus();
@@ -373,28 +351,32 @@ function moveTab(tab, index) {
   else target.before(tab.label.parentElement);
   tabs.splice(previous, 1);
   tabs.splice(index, 0, tab);
-  refreshSidebar();
+  layoutChanged();
   tab.label.focus();
 }
 
 function tabMenu(tab, x, y) {
-  const menu = $('tab-menu');
   const actions = [
-    actionRow('edit', 'Rename tab', () => renameTab(tab)),
-    actionRow('left', 'Move tab left', () => moveTab(tab, tabs.indexOf(tab) - 1)),
-    actionRow('right', 'Move tab right', () => moveTab(tab, tabs.indexOf(tab) + 1)),
-    actionRow('close', 'Close tab', () => closeTab(tab)),
+    actionRow('edit', 'Rename Tab', () => renameTab(tab)),
+    actionRow('left', 'Move Tab Left', () => moveTab(tab, tabs.indexOf(tab) - 1)),
+    actionRow('right', 'Move Tab Right', () => moveTab(tab, tabs.indexOf(tab) + 1)),
+    actionRow('close', 'Close Tab', () => closeTab(tab)),
   ];
   actions[1].disabled = tabs[0] === tab;
   actions[2].disabled = tabs.at(-1) === tab;
-  for (const action of actions) {
-    const run = action.onclick;
-    action.onclick = () => { menu.hidePopover(); run(); };
+  for (const [name, label] of Object.entries(tabBackgrounds)) {
+    const row = actionRow('stack', 'Background: ' + label, () => setTabBackground(tab, name));
+    row.dataset.background = name;
+    if (name === (tab.background || '')) row.setAttribute('aria-current', 'true');
+    actions.push(row);
   }
-  menu.replaceChildren(...actions);
-  if (!menu.matches(':popover-open')) menu.showPopover();
-  positionPopup(menu, x, y);
-  actions[0].focus();
+  showMenu($('tab-menu'), actions, x, y);
+}
+
+function setTabBackground(tab, name) {
+  tab.background = Object.hasOwn(tabBackgrounds, name) ? name : '';
+  tab.page.dataset.background = tab.label.parentElement.dataset.background = tab.background;
+  layoutChanged();
 }
 
 function bindTab(tab, group) {
@@ -437,6 +419,27 @@ function bindTab(tab, group) {
       }
     }
   };
+}
+
+// Block headers show where a terminal runs. Long paths keep their last two folders.
+function paneMetadata(pane, session) {
+  const meta = pane.querySelector('.pane-meta');
+  meta.replaceChildren();
+  const part = (text, className, symbol) => {
+    if (!text) return;
+    const node = document.createElement('span');
+    node.className = className;
+    if (symbol) node.append(icon(symbol));
+    node.append(text);
+    meta.append(node);
+  };
+  if (session.state !== 'running') part(session.state, 'pane-state');
+  if (session.remote) part((session.remote.user ? session.remote.user + '@' : '') + session.remote.host, 'pane-path');
+  else if (session.directory) {
+    const parts = session.directory.split(/[\\/]/).filter(Boolean);
+    part(parts.length > 3 ? '…\\' + parts.slice(-2).join('\\') : session.directory, 'pane-path');
+  }
+  part(session.branch, 'pane-branch', 'branch');
 }
 
 function statusMetadata() {
@@ -485,52 +488,37 @@ function updateChromeSetting(key, value) {
 }
 
 function applyChromeSettings() {
-  const root = document.documentElement;
-  root.dataset.sidebarSide = settings.sidebarSide;
-  root.dataset.paneHeaders = settings.paneHeaders;
-  document.querySelector('.activity').hidden = !settings.showRail || settings.zen;
+  $('widget-bar').hidden = !settings.showRail || settings.zen;
   $('status-bar').hidden = !settings.showStatus || settings.zen;
-  $('rail-toggle').setAttribute('aria-pressed', String(settings.showRail));
   $('show-rail').checked = settings.showRail;
   $('show-status').checked = settings.showStatus;
   $('show-cwd').checked = settings.showCwd;
   $('show-grid').checked = settings.showGrid;
-  sidebarPanel = !settings.zen && Object.hasOwn(panels, settings.sidebar) ? settings.sidebar : undefined;
-  resizeSidebar(settings.sidebarWidth);
-  refreshSidebar();
   statusMetadata();
 }
 
-function revealPanel(panel) {
+function toggleWidgetBar() {
   if (settings.zen) updateChromeSetting('zen', false);
-  showPanel(panel);
-  $('sidebar-content').querySelector('button')?.focus();
-}
-
-function toggleSidebar() {
-  if (settings.zen) updateChromeSetting('zen', false);
-  showPanel(sidebarPanel ? undefined : Object.hasOwn(panels, settings.lastSidebar) ? settings.lastSidebar : 'sessions');
-  if (!sidebarPanel && active?.current) focusPane(active, active.current);
-}
-
-function toggleRail() {
   updateChromeSetting('showRail', !settings.showRail);
+}
+
+// Shells and saved connections share one picker beside the tabs.
+function renderLauncher(launcher) {
+  launcher.replaceChildren();
+  const row = (symbol, title, action) => actionRow(symbol, title, () => { launcher.hidePopover(); action(); });
+  group(launcher, 'Local', Object.entries(profileNames).map(([profile, name]) => row(profile, name, () => addTab({ profile }))));
+  group(launcher, 'SSH', [
+    ...sshProfiles.map(entry => row('remote', entry.name, () => addTab({ remote: entry, profile: 'powershell' }))),
+    row('plus', 'Manage SSH Profiles…', openSsh),
+  ]);
 }
 
 function initChrome() {
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
   for (const node of document.querySelectorAll('button[data-icon][title]')) enableTooltip(node);
   initTooltips();
-  for (const control of document.querySelectorAll('button[data-panel]')) {
-    control.setAttribute('aria-controls', 'sidebar');
-    control.onclick = () => showPanel(control.dataset.panel === sidebarPanel ? undefined : control.dataset.panel);
-  }
-  $('sidebar-close').onclick = toggleSidebar;
-  $('sidebar-new').onclick = () => addTab();
-  $('solo-split-right').onclick = () => splitActive('horizontal');
-  $('solo-split-below').onclick = () => splitActive('vertical');
-  $('rail-toggle').onclick = toggleRail;
-  $('commands').onclick = openPalette;
+  $('commands').onclick = () => openPalette();
+  renderWidgetBar();
   $('command-query').oninput = renderCommands;
   $('palette').onkeydown = event => {
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
@@ -545,36 +533,27 @@ function initChrome() {
     }
   };
   const launcher = $('launcher');
-  for (const [profile, name] of Object.entries(profileNames)) {
-    launcher.append(actionRow(profile, name, () => { launcher.hidePopover(); addTab({ profile }); }));
-  }
+  launcher.addEventListener('beforetoggle', event => { if (event.newState === 'open') renderLauncher(launcher); });
   launcher.addEventListener('toggle', event => {
     if (event.newState !== 'open') return;
     const anchor = $('profile-menu').getBoundingClientRect();
     positionPopup(launcher, anchor.left, anchor.bottom + 4);
     launcher.querySelector('button').focus();
   });
-  for (const menu of [launcher, $('tab-menu'), $('widget-menu')]) menu.onkeydown = event => {
+  const spaceMenu = $('space-menu');
+  spaceMenu.addEventListener('beforetoggle', event => { if (event.newState === 'open') renderSpaceMenu(); });
+  spaceMenu.addEventListener('toggle', event => {
+    if (event.newState !== 'open') return;
+    const anchor = $('space-switch').getBoundingClientRect();
+    positionPopup(spaceMenu, anchor.left, anchor.bottom + 4);
+    (spaceMenu.querySelector('[aria-current]') || spaceMenu.querySelector('button')).focus();
+  });
+  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu')]) menu.onkeydown = event => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     const rows = [...menu.querySelectorAll('button:not(:disabled)')];
     const index = rows.indexOf(document.activeElement);
     rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
-  };
-  const divider = $('sidebar-divider');
-  divider.setAttribute('aria-valuemin', '168');
-  divider.setAttribute('aria-valuemax', '380');
-  divider.onpointerdown = event => divider.setPointerCapture(event.pointerId);
-  divider.onpointermove = event => {
-    if (!divider.hasPointerCapture(event.pointerId)) return;
-    resizeSidebar(settings.sidebarSide === 'right' ? innerWidth - event.clientX : event.clientX - document.querySelector('.activity').offsetWidth);
-  };
-  divider.onlostpointercapture = saveSettings;
-  divider.onkeydown = event => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    event.preventDefault();
-    const direction = settings.sidebarSide === 'right' ? -1 : 1;
-    resizeSidebar(settings.sidebarWidth + direction * (event.key === 'ArrowRight' ? 12 : -12), true);
   };
   const categories = [...document.querySelectorAll('[data-settings]')];
   for (const category of categories) category.onclick = () => {
@@ -587,7 +566,7 @@ function initChrome() {
   categories[0].click();
   const shortcuts = [...commands.filter(command => command[2]).map(command => [command[0], command[2]]),
     ['Command palette', 'Ctrl+Shift+P'], ['Switch tabs', 'Ctrl+Tab / Ctrl+Shift+Tab'], ['Move focused tab', 'Alt+← / →'],
-    ['Focus adjacent pane', 'Ctrl+Shift+Arrow'], ['Copy terminal selection', 'Ctrl+Shift+C'], ['Paste in terminal', 'Ctrl+Shift+V']];
+    ['Focus adjacent block', 'Ctrl+Shift+Arrow'], ['Focus block by number', 'Ctrl+Shift+1–9'], ['Copy terminal selection', 'Ctrl+Shift+C'], ['Paste in terminal', 'Ctrl+Shift+V']];
   for (const [title, key] of shortcuts) {
     const label = document.createElement('dt');
     const detail = document.createElement('dd');

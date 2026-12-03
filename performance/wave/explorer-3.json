@@ -1,0 +1,441 @@
+{
+  "env": {
+    "windows": "10.0.26200",
+    "cpu": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "logicalCores": 12,
+    "ramGiB": 15.7,
+    "arch": "x64",
+    "electron": "45.5.0",
+    "chrome": "156.0.8078.109",
+    "node": "24.22.3",
+    "hardwareAccelerationEnabled": true,
+    "ancestryAvailable": true
+  },
+  "startup": {
+    "mainEntryToFirstTerminalTextMs": 704.4,
+    "ipc": {
+      "window:theme": 1,
+      "term:start": 1,
+      "folder:branch": 1,
+      "term:data": 3,
+      "term:input": 1
+    },
+    "processes": 8,
+    "privateMiB": 341.3,
+    "workingSetMiB": 501.1,
+    "gpuProcessWorkingSetMiB": 121.7,
+    "shellProcesses": 1,
+    "byType": {
+      "Descendant": {
+        "count": 3,
+        "privateMiB": 46.2,
+        "workingSetMiB": 52.7
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.2,
+        "workingSetMiB": 47.3
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 40.1,
+        "workingSetMiB": 94.3
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 100,
+        "workingSetMiB": 121.7
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 86.6,
+        "workingSetMiB": 110.3
+      },
+      "Shell": {
+        "count": 1,
+        "privateMiB": 56.2,
+        "workingSetMiB": 74.8
+      }
+    }
+  },
+  "onePane": {
+    "processes": 7,
+    "privateMiB": 298.1,
+    "workingSetMiB": 466.5,
+    "gpuProcessWorkingSetMiB": 121.5,
+    "shellProcesses": 1,
+    "byType": {
+      "Descendant": {
+        "count": 2,
+        "privateMiB": 3.4,
+        "workingSetMiB": 18.2
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.2,
+        "workingSetMiB": 47.3
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 40.1,
+        "workingSetMiB": 94.3
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 99.3,
+        "workingSetMiB": 121.5
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 86.9,
+        "workingSetMiB": 110.5
+      },
+      "Shell": {
+        "count": 1,
+        "privateMiB": 56.2,
+        "workingSetMiB": 74.8
+      }
+    },
+    "cpuPctOfOneCore": 1.5,
+    "cpuWindowMs": 2074.6,
+    "ipc": {},
+    "mainTimerResources": 0
+  },
+  "inputLatencyMs": [
+    56.9,
+    57.7,
+    14.3,
+    9.9,
+    29.3,
+    30.1,
+    30.2
+  ],
+  "fourPanes": {
+    "processes": 13,
+    "privateMiB": 390.6,
+    "workingSetMiB": 569.9,
+    "gpuProcessWorkingSetMiB": 126.1,
+    "shellProcesses": 4,
+    "byType": {
+      "Shell": {
+        "count": 4,
+        "privateMiB": 83.6,
+        "workingSetMiB": 104.6
+      },
+      "Descendant": {
+        "count": 5,
+        "privateMiB": 10.2,
+        "workingSetMiB": 49.9
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.3,
+        "workingSetMiB": 47.4
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 51.9,
+        "workingSetMiB": 107.1
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 103.6,
+        "workingSetMiB": 126.1
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 129,
+        "workingSetMiB": 134.8
+      }
+    },
+    "cpuPctOfOneCore": 3,
+    "cpuWindowMs": 2075.4,
+    "ipc": {},
+    "mainTimerResources": 0
+  },
+  "eightPanes": {
+    "processes": 21,
+    "privateMiB": 492.8,
+    "workingSetMiB": 685.1,
+    "gpuProcessWorkingSetMiB": 127.1,
+    "shellProcesses": 8,
+    "byType": {
+      "Shell": {
+        "count": 8,
+        "privateMiB": 108.7,
+        "workingSetMiB": 133.4
+      },
+      "Descendant": {
+        "count": 9,
+        "privateMiB": 19.2,
+        "workingSetMiB": 92.2
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.3,
+        "workingSetMiB": 47.4
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 62.1,
+        "workingSetMiB": 118.1
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 104.8,
+        "workingSetMiB": 127.1
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 185.7,
+        "workingSetMiB": 166.9
+      }
+    },
+    "cpuPctOfOneCore": 1.5,
+    "cpuWindowMs": 2145.1,
+    "ipc": {},
+    "mainTimerResources": 0
+  },
+  "burst": {
+    "processes": 21,
+    "privateMiB": 550.5,
+    "workingSetMiB": 747.1,
+    "gpuProcessWorkingSetMiB": 131.9,
+    "shellProcesses": 8,
+    "byType": {
+      "Shell": {
+        "count": 8,
+        "privateMiB": 134.5,
+        "workingSetMiB": 159.3
+      },
+      "Descendant": {
+        "count": 9,
+        "privateMiB": 19.2,
+        "workingSetMiB": 92.2
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.3,
+        "workingSetMiB": 47.4
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 86.1,
+        "workingSetMiB": 142.7
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 109.6,
+        "workingSetMiB": 131.9
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 188.8,
+        "workingSetMiB": 173.6
+      }
+    },
+    "cpuPctOfOneCore": 120.3,
+    "cpuWindowMs": 1403.3,
+    "ipc": {
+      "folder:branch": 1,
+      "term:data": 199,
+      "term:input": 2
+    },
+    "mainTimerResources": 0,
+    "result": {
+      "elapsedMs": 665,
+      "largestFrameGapMs": 16.8,
+      "frames": 40,
+      "retainedLines": 4039
+    }
+  },
+  "churn": {
+    "processes": 7,
+    "privateMiB": 487.8,
+    "workingSetMiB": 657.1,
+    "gpuProcessWorkingSetMiB": 128.7,
+    "shellProcesses": 1,
+    "byType": {
+      "Descendant": {
+        "count": 2,
+        "privateMiB": 3.5,
+        "workingSetMiB": 18.3
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.3,
+        "workingSetMiB": 47.4
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 116.3,
+        "workingSetMiB": 174.1
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 106.3,
+        "workingSetMiB": 128.7
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 158.8,
+        "workingSetMiB": 179.6
+      },
+      "Shell": {
+        "count": 1,
+        "privateMiB": 90.7,
+        "workingSetMiB": 109
+      }
+    },
+    "cpuPctOfOneCore": 49.1,
+    "cpuWindowMs": 3338.3,
+    "ipc": {
+      "term:start": 12,
+      "folder:branch": 12,
+      "term:data": 14,
+      "term:input": 23,
+      "term:resize": 14,
+      "term:close": 12
+    },
+    "mainTimerResources": 12,
+    "privateDeltaMiB": 45.4
+  },
+  "workspace": {
+    "processes": 15,
+    "privateMiB": 549.3,
+    "workingSetMiB": 734.5,
+    "gpuProcessWorkingSetMiB": 128.9,
+    "shellProcesses": 5,
+    "byType": {
+      "Shell": {
+        "count": 5,
+        "privateMiB": 116.9,
+        "workingSetMiB": 137.7
+      },
+      "Descendant": {
+        "count": 6,
+        "privateMiB": 12.5,
+        "workingSetMiB": 60.5
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.3,
+        "workingSetMiB": 47.4
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 109.9,
+        "workingSetMiB": 168.1
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 106.8,
+        "workingSetMiB": 128.9
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 190.9,
+        "workingSetMiB": 191.8
+      }
+    },
+    "cpuPctOfOneCore": 69.9,
+    "cpuWindowMs": 1028,
+    "ipc": {
+      "term:start": 4,
+      "folder:branch": 4,
+      "term:data": 12,
+      "term:input": 34,
+      "term:resize": 3
+    },
+    "mainTimerResources": 12,
+    "result": {
+      "restoreMs": 270.9,
+      "switchBatchToFrameMs": 73,
+      "switches": 30
+    }
+  },
+  "minimized": {
+    "processes": 15,
+    "privateMiB": 548.5,
+    "workingSetMiB": 734.3,
+    "gpuProcessWorkingSetMiB": 128.4,
+    "shellProcesses": 5,
+    "byType": {
+      "Shell": {
+        "count": 5,
+        "privateMiB": 116.9,
+        "workingSetMiB": 137.7
+      },
+      "Descendant": {
+        "count": 6,
+        "privateMiB": 12.5,
+        "workingSetMiB": 60.5
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.3,
+        "workingSetMiB": 47.4
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 109.9,
+        "workingSetMiB": 168.2
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 105.9,
+        "workingSetMiB": 128.4
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 191,
+        "workingSetMiB": 192
+      }
+    },
+    "cpuPctOfOneCore": 1.3,
+    "cpuWindowMs": 2475.4,
+    "ipc": {},
+    "mainTimerResources": 0
+  },
+  "cleanup": {
+    "processes": 7,
+    "privateMiB": 483.7,
+    "workingSetMiB": 657.1,
+    "gpuProcessWorkingSetMiB": 131.3,
+    "shellProcesses": 1,
+    "byType": {
+      "Descendant": {
+        "count": 2,
+        "privateMiB": 3.5,
+        "workingSetMiB": 18.3
+      },
+      "Utility": {
+        "count": 1,
+        "privateMiB": 12.3,
+        "workingSetMiB": 47.4
+      },
+      "Tab": {
+        "count": 1,
+        "privateMiB": 110,
+        "workingSetMiB": 168.5
+      },
+      "GPU": {
+        "count": 1,
+        "privateMiB": 108.7,
+        "workingSetMiB": 131.3
+      },
+      "Browser": {
+        "count": 1,
+        "privateMiB": 158.5,
+        "workingSetMiB": 182.7
+      },
+      "Shell": {
+        "count": 1,
+        "privateMiB": 90.7,
+        "workingSetMiB": 109
+      }
+    },
+    "rendererSessions": 1,
+    "survivingClosedShells": 0
+  }
+}

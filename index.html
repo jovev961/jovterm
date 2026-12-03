@@ -6,44 +6,22 @@
 <link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="style.css">
 <header class="titlebar">
-  <div class="brand" translate="no"><span class="brand-mark" data-icon="brand"></span>JovTerm</div>
+  <div class="brand" translate="no" role="img" aria-label="JovTerm"><span class="brand-mark" data-icon="brand"></span></div>
+  <button id="space-switch" class="space-switch" type="button" popovertarget="space-menu" aria-haspopup="true"></button>
   <div id="tabs" role="tablist" aria-label="Terminal tabs"></div>
   <div class="tab-tools">
     <button id="add" data-icon="plus" title="New tab (Ctrl+Shift+T)" aria-label="New tab"></button>
     <button id="profile-menu" data-icon="chevron" popovertarget="launcher" title="New terminal profile" aria-label="New terminal profile"></button>
   </div>
   <div class="drag-space"></div>
-  <div class="solo-actions" role="group" aria-label="Terminal layout">
-    <button id="solo-split-right" data-icon="split" title="Split right" aria-label="Split right"></button>
-    <button id="solo-split-below" data-icon="below" title="Split below" aria-label="Split below"></button>
-  </div>
 </header>
+<div id="space-menu" class="popup" popover aria-label="Workspaces"></div>
 <div id="launcher" class="popup" popover aria-label="New terminal profile"></div>
+<div id="widget-bar-menu" class="popup" popover aria-label="Widget bar item actions"></div>
 <div id="widget-menu" class="popup" popover aria-label="Widget actions"></div>
 <div id="tab-menu" class="popup" popover aria-label="Tab actions"></div>
 <a class="skip" href="#workspace">Focus terminal area</a>
 <div class="shell">
-  <nav class="activity" aria-label="Activity">
-    <button data-panel="sessions" data-icon="terminal" title="Terminal sessions" aria-label="Terminal sessions"></button>
-    <button data-panel="workspaces" data-icon="stack" title="Workspaces" aria-label="Workspaces"></button>
-    <button data-panel="ssh" data-icon="remote" title="SSH connections" aria-label="SSH connections"></button>
-    <button data-panel="files" data-icon="folder" title="Files" aria-label="Files"></button>
-    <div class="rail-spacer"></div>
-    <button id="find" data-icon="search" title="Find in terminal (Ctrl+Shift+F)" aria-label="Find in terminal"></button>
-    <button id="commands" data-icon="command" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"></button>
-    <button id="settings" data-icon="settings" title="Settings" aria-label="Settings"></button>
-  </nav>
-  <aside id="sidebar" aria-labelledby="sidebar-title">
-    <div class="sidebar-heading">
-      <h1 id="sidebar-title">Sessions</h1>
-      <div class="sidebar-actions">
-        <button id="sidebar-new" data-icon="plus" title="New tab (Ctrl+Shift+T)" aria-label="New tab"></button>
-        <button id="sidebar-close" data-icon="collapse" title="Collapse sidebar (Ctrl+Shift+B)" aria-label="Collapse sidebar"></button>
-      </div>
-    </div>
-    <div id="sidebar-content"></div>
-  </aside>
-  <div id="sidebar-divider" role="separator" aria-label="Sidebar width" aria-orientation="vertical" tabindex="0"></div>
   <div class="canvas">
     <form id="find-bar" hidden role="search" autocomplete="off">
       <span data-icon="search"></span>
@@ -53,11 +31,18 @@
       <button data-icon="down" type="submit" title="Next match" aria-label="Next match"></button>
       <button id="find-close" data-icon="close" type="button" title="Close search" aria-label="Close search"></button>
     </form>
-    <main id="workspace" tabindex="-1" aria-label="Terminal canvas"></main>
+    <main id="workspace" tabindex="-1" aria-label="Workspace blocks"></main>
   </div>
+  <nav id="widget-bar" class="widget-bar" aria-label="Widgets">
+    <ul id="widget-items"></ul>
+    <div class="widget-bar-tools">
+      <button id="find" data-icon="search" title="Find in terminal (Ctrl+Shift+F)" aria-label="Find in terminal"></button>
+      <button id="commands" data-icon="command" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"></button>
+      <button id="settings" data-icon="settings" title="Settings" aria-label="Settings"></button>
+    </div>
+  </nav>
 </div>
 <footer id="status-bar" aria-label="Session status">
-  <button id="rail-toggle" data-icon="collapse" title="Toggle activity bar" aria-label="Toggle activity bar"></button>
   <span id="session-status"></span>
   <div class="status-location"><span id="cwd-status"></span><span id="branch-status" hidden></span></div>
   <span id="grid-status" title="Terminal columns × rows" aria-label="Terminal dimensions" hidden></span>
@@ -71,12 +56,14 @@
 </dialog>
 <dialog id="workspace-dialog" aria-labelledby="workspace-heading">
   <form id="workspace-form" autocomplete="off">
-    <h2 id="workspace-heading">Workspaces</h2>
+    <h2 id="workspace-heading">Workspace</h2>
     <label>Name <input id="workspace-name" name="workspace-name" maxlength="48" required></label>
-    <button type="submit">Save current layout</button>
+    <label>Icon <select id="workspace-icon" name="workspace-icon"></select></label>
+    <label>Color <select id="workspace-color" name="workspace-color"></select></label>
+    <button type="submit">Save Current Layout</button>
     <label>Saved <select id="workspace-list" name="workspace-list" aria-label="Saved workspaces"></select></label>
     <div class="dialog-actions">
-      <button id="workspace-open" type="button">Open as new tabs</button>
+      <button id="workspace-open" type="button">Open as New Tabs</button>
       <button id="workspace-delete" type="button">Delete</button>
       <button type="button" data-dismiss="workspace-dialog">Done</button>
     </div>
@@ -115,15 +102,14 @@
       <section data-setting-page="appearance"><h3>Appearance</h3>
         <label>Theme <select id="theme" name="theme"><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></label>
         <label>Accent <select id="accent" name="accent"><option value="">Theme default</option><option value="teal">Teal</option><option value="violet">Violet</option></select></label>
-        <label>Sidebar position <select id="sidebar-side" name="sidebar-side"><option value="left">Left</option><option value="right">Right</option></select></label>
-        <label>Show activity bar <input id="show-rail" name="show-rail" type="checkbox"></label>
+        <label>Show widget bar <input id="show-rail" name="show-rail" type="checkbox"></label>
         <label>Show status bar <input id="show-status" name="show-status" type="checkbox"></label>
         <label>Show directory in status bar <input id="show-cwd" name="show-cwd" type="checkbox"></label>
         <label>Show terminal dimensions in status bar <input id="show-grid" name="show-grid" type="checkbox"></label>
       </section>
       <section data-setting-page="terminal" hidden><h3>Terminal</h3>
         <label>Default shell <select id="profile" name="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="wsl">WSL</option></select></label>
-        <label>Pane headers <select id="pane-headers" name="pane-headers"><option value="auto">Contextual</option><option value="always">Always show</option></select></label>
+        <label>Reopen workspaces at launch <input id="restore-session" name="restore-session" type="checkbox"></label>
         <label>Font family <select id="font-family" name="font-family"><option value="Cascadia Mono">Cascadia Mono</option><option value="Consolas">Consolas</option><option value="Cascadia Code">Cascadia Code</option><option value="Lucida Console">Lucida Console</option></select></label>
         <label>Font size <input id="font" name="font" type="number" min="10" max="32" step="1"></label>
         <label>Cursor <select id="cursor" name="cursor"><option value="block">Block</option><option value="bar">Bar</option><option value="underline">Underline</option></select></label>
@@ -139,6 +125,7 @@
 <script src="node_modules/@xterm/addon-web-links/lib/addon-web-links.js" defer></script>
 <script src="widgets.js" defer></script>
 <script src="chrome.js" defer></script>
+<script src="spaces.js" defer></script>
 <script src="monitoring.js" defer></script>
 <script src="file-widgets.js" defer></script>
 <script src="renderer.js" defer></script>

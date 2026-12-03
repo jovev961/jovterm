@@ -69,14 +69,14 @@ const { app, dialog } = require('electron');
           originalPanes[1].querySelector('.pane-title').click();
           document.querySelector('#widget-menu button').click();
         })()`);
-        assert.equal(await js('originalPanes[0].hidden && active.maximized === originalPanes[1]'), true);
+        assert.equal(await js("originalPanes[0].inert && originalPanes[1].matches('.magnified') && active.maximized === originalPanes[1]"), true);
         await js('setMaximized(active); openPalette(); $("command-query").value="add widget file explorer"; renderCommands(); $("command-list").querySelector("button").click()');
         const action = (pane, label) => js(`[...${pane}.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)})?.click()`);
         await action('active.current', 'Browse…');
         await until('active.current.textContent.includes("example.txt")');
         await fs.writeFile(path.join(folder, '.second.txt'), 'watch test');
         await until('active.current.textContent.includes(".second.txt")');
-        await js(`active.current.querySelector('input[type=checkbox]').click()`);
+        await js(`active.current.querySelector('[aria-label="Show hidden files"]').click()`);
         assert.equal(await js('active.current.textContent.includes(".second.txt")'), false);
         await js('window.fileExplorerPane = active.current');
         const started = performance.now();
@@ -91,8 +91,49 @@ const { app, dialog } = require('electron');
         assert.ok(rowCount < 60);
         await js(`fileExplorerPane.querySelector('.file-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }))`);
         await until('fileExplorerPane.textContent.includes("entry-2499.txt")');
-        await action('fileExplorerPane', 'Up');
+        await js(`fileExplorerPane.querySelector('.file-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace' }))`);
         await until('fileExplorerPane.textContent.includes("example.txt")');
+
+        // Real mouse input: a double-click must survive the selection repaint, and Back must return.
+        const rowPoint = name => js(`(() => {
+          const row = [...fileExplorerPane.querySelectorAll('.file-row')].find(row => row.querySelector('.file-label').textContent === ${JSON.stringify(name)});
+          const box = row.getBoundingClientRect();
+          return { x: Math.round(box.x + 60), y: Math.round(box.y + 12) };
+        })()`);
+        const doubleClick = async point => {
+          for (const clickCount of [1, 2]) {
+            win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount, ...point });
+            win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount, ...point });
+          }
+        };
+        await doubleClick(await rowPoint('large'));
+        await until('fileExplorerPane.textContent.includes("2,500 items")');
+        assert.equal(await js('fileExplorerPane.querySelector(".file-label").textContent'), '..');
+        await doubleClick(await rowPoint('..'));
+        await until('fileExplorerPane.textContent.includes("example.txt")');
+        await js(`fileExplorerPane.querySelector('[aria-label="Back"]').click()`);
+        await until('fileExplorerPane.textContent.includes("2,500 items")');
+        const offsets = await js(`['modified', 'type'].map(key => Math.abs(fileExplorerPane.querySelector('[data-column=' + key + ']').getBoundingClientRect().x - fileExplorerPane.querySelector('.file-row .file-' + key).getBoundingClientRect().x))`);
+        assert.ok(offsets.every(offset => offset < 1.5), 'Column headers align with scrolling rows: ' + offsets);
+        await js(`fileExplorerPane.querySelector('[aria-label="Back"]').click()`);
+        await until('fileExplorerPane.textContent.includes("example.txt")');
+        const names = () => js('[...fileExplorerPane.querySelectorAll(".file-label")].map(node => node.textContent)');
+        assert.deepEqual((await names()).slice(0, 3), ['..', 'example.txt', 'large']);
+        await js(`fileExplorerPane.querySelector('[data-column="size"]').click(); fileExplorerPane.querySelector('[data-column="size"]').click()`);
+        assert.deepEqual((await names()).slice(0, 2), ['..', 'service.log']);
+        await js(`fileExplorerPane.querySelector('[data-column="name"]').click()`);
+        assert.match(await js(`fileExplorerPane.querySelector('[aria-label="example.txt"]').innerText`), /-rw-rw-rw-[^]*27b[^]*text\/plain/);
+        await js(`fileExplorerPane.querySelector('.file-scroll').focus()`);
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b' });
+        win.webContents.sendInputEvent({ type: 'char', keyCode: 'b' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b' });
+        await until('fileExplorerPane.querySelector("[aria-label=\'Filter files\']").value === "b"');
+        assert.deepEqual(await names(), ['..', 'sample.bin']);
+        await js(`fileExplorerPane.querySelector('[aria-label="Filter files"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        assert.equal((await names()).length, 7);
+        await js(`fileExplorerPane.querySelector('[aria-label="example.txt"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 200 }))`);
+        assert.match(await js('$("widget-menu").textContent'), /Open in File Viewer.*Open in Terminal.*Rename.*Recycle/);
+        await js('$("widget-menu").hidePopover()');
 
         const results = await js(`Promise.allSettled([
           jov.fsCreate(${JSON.stringify(folder)}, "concurrent.txt", false),
@@ -108,7 +149,7 @@ const { app, dialog } = require('electron');
         assert.ok(await fs.stat(path.join(big, 'other.txt')));
         await assert.rejects(fs.stat(path.join(folder, 'other.txt')));
         await until('fileExplorerPane.textContent.includes("example.txt")');
-        await js(`[...fileExplorerPane.querySelectorAll('.file-row')].find(row => row.textContent.startsWith('example.txt'))
+        await js(`[...fileExplorerPane.querySelectorAll('.file-row')].find(row => row.getAttribute('aria-label') === 'example.txt')
           .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
         await until('active.current.querySelector(".file-source")?.textContent === "JovTerm widget verification"');
         await action('active.current', 'Edit');
@@ -129,12 +170,12 @@ const { app, dialog } = require('electron');
           window.savedTab = active;
           window.snapshot = JSON.parse(localStorage.workspaces)[0];
         })()`);
-        assert.equal(await js('snapshot.version'), 1);
+        assert.equal(await js('snapshot.version'), 2);
         assert.equal(await js('JSON.stringify(snapshot).includes("JovTerm widget verification")'), false);
         await js(`(() => {
           for (const pane of [...active.page.querySelectorAll('.pane[data-terminal]')]) closePane(active, pane);
         })()`);
-        await until('fileExplorerPane.textContent.includes("renamed.txt") && fileExplorerPane.textContent.includes("34 B")');
+        await until('fileExplorerPane.textContent.includes("renamed.txt") && fileExplorerPane.textContent.includes("34b")');
         await action('active.current', 'Wrap');
         const repo = path.join(__dirname, '..');
         for (const [width, height, variant] of [[1350, 800, 'wide'], [820, 600, 'compact']]) {
@@ -145,14 +186,14 @@ const { app, dialog } = require('electron');
               select.value = 'tree';
               select.dispatchEvent(new Event('change'));
             })()`);
-            await js(`fileExplorerPane.querySelector('.file-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+            await js(`fileExplorerPane.querySelector('[aria-label="large"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
             await until('fileExplorerPane.textContent.includes("entry-0000.txt")');
             await action('active.current', 'Edit');
           }
           for (const theme of ['dark', 'light', 'midnight']) {
             await js(`settings.theme = '${theme}'; applySettings()`);
             await wait(120);
-            await fs.writeFile(path.join(repo, 'screenshots', 'phase6-files-' + theme + '-' + variant + '.png'), (await win.capturePage()).toPNG());
+            await fs.writeFile(path.join(repo, 'screenshots', 'wave', 'files-' + theme + '-' + variant + '.png'), (await win.capturePage()).toPNG());
           }
         }
         assert.equal(await js(`formatFileJson(${JSON.stringify('{"count":9007199254740993}')})`), '{\n  "count": 9007199254740993\n}\n');
@@ -178,7 +219,7 @@ const { app, dialog } = require('electron');
         await js('openWorkspace(snapshot)');
         await until('active.current.querySelector(".file-source")?.textContent.includes("Edited")');
         assert.equal(await js('workspaceWidgets.get(active.current).record.type'), 'preview');
-        assert.equal(await js('active.page.querySelector(".explorer-widget input[type=checkbox]").checked'), false);
+        assert.equal(await js(`active.page.querySelector('[aria-label="Show hidden files"]').getAttribute('aria-pressed')`), 'false');
         assert.equal(await js('active.current.querySelector(".file-source").classList.contains("wrap")'), true);
         await js('closeTab(active); closeTab(savedTab)');
         assert.equal(await js('terminals.size'), 1);

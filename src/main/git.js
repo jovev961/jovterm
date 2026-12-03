@@ -42,7 +42,7 @@ function parseStatus(text) {
 }
 
 function parseLog(text) {
-  return text.split('\x1e').map(record => record.replace(/^\s+/, '')).filter(Boolean).map(record => {
+  return text.split('\x1e').map(record => record.trim()).filter(Boolean).map(record => {
     const [hash, short, author, date, subject] = record.split('\x1f');
     return { hash, short, author, date: Number(date) * 1000, subject };
   }).filter(entry => /^[0-9a-f]{7,64}$/.test(entry.hash || ''));

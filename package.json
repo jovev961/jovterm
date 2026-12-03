@@ -5,9 +5,11 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "check": "node --check main.js && node --check preload.js && node --check chrome.js && node --check file-widgets.js && node --check src/main/files.js && node --check src/main/grants.js && node --check widgets.js && node --check renderer.js && node --check scripts/performance.cjs && node --check scripts/widget-verification.cjs && node --check monitoring.js && node --check src/main/metrics.js && node --check src/main/helper.js && node --check scripts/monitoring-verification.cjs",
+    "check": "node --check main.js && node --check preload.js && node --check chrome.js && node --check spaces.js && node --check file-widgets.js && node --check src/main/files.js && node --check src/main/grants.js && node --check widgets.js && node --check renderer.js && node --check scripts/performance.cjs && node --check scripts/widget-verification.cjs && node --check monitoring.js && node --check src/main/metrics.js && node --check src/main/helper.js && node --check scripts/monitoring-verification.cjs && node --check src/main/terminal.js && node --check src/main/git.js && node --check src/main/docker.js && node --check src/main/serial.js && node --check scripts/performance-summary.cjs && node --check scripts/shell-verification.cjs",
+    "test": "node --test \"tests/*.test.cjs\"",
     "verify:widgets": "electron scripts/widget-verification.cjs",
     "benchmark": "electron scripts/performance.cjs",
+    "verify:shell": "electron scripts/shell-verification.cjs",
     "verify:monitoring": "electron scripts/monitoring-verification.cjs"
   },
   "dependencies": {
@@ -18,6 +20,6 @@
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
-    "electron": "latest"
+    "electron": "45.5.0"
   }
 }

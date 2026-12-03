@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('jov', {
-  start: (...args) => ipcRenderer.invoke('term:start', ...args),
+  start: (id, options) => ipcRenderer.invoke('term:start', id, options),
   input: (...args) => ipcRenderer.invoke('term:input', ...args),
   resize: (...args) => ipcRenderer.invoke('term:resize', ...args),
   close: id => ipcRenderer.invoke('term:close', id),
@@ -9,17 +9,6 @@ contextBridge.exposeInMainWorld('jov', {
   pickFolder: directory => ipcRenderer.invoke('folder:open', directory),
   gitBranch: directory => ipcRenderer.invoke('folder:branch', directory),
   themeWindow: (color, symbolColor) => ipcRenderer.invoke('window:theme', color, symbolColor),
-  watchExplorer: id => ipcRenderer.invoke('explorer:watch', id),
-  unwatchExplorer: id => ipcRenderer.invoke('explorer:unwatch', id),
-  refreshExplorer: id => ipcRenderer.invoke('explorer:refresh', id),
-  onExplorerChange: callback => {
-    const listener = () => callback();
-    ipcRenderer.on('explorer:changed', listener);
-    return () => ipcRenderer.removeListener('explorer:changed', listener);
-  },
-  chooseExplorer: () => ipcRenderer.invoke('explorer:choose'),
-  openExplorer: name => ipcRenderer.invoke('explorer:open', name),
-  parentExplorer: () => ipcRenderer.invoke('explorer:parent'),
   fsChooseFolder: (...args) => ipcRenderer.invoke('fs:choose-folder', ...args),
   fsList: (...args) => ipcRenderer.invoke('fs:list', ...args),
   fsRead: (...args) => ipcRenderer.invoke('fs:read', ...args),

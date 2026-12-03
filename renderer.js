@@ -4,18 +4,20 @@ const terminals = new Map();
 let active;
 const defaults = {
   profile: 'powershell', theme: 'dark', font: 15, fontFamily: 'Cascadia Mono', cursor: 'block',
-  sidebar: 'sessions', sidebarSide: 'left', sidebarWidth: 228,
-  showRail: true, showStatus: true, showCwd: true, showGrid: true, accent: '', zen: false,
-  paneHeaders: 'auto',
+  showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false,
+  restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
 };
 let saved;
 try { saved = JSON.parse(localStorage.getItem('preferences')); } catch {}
 const settings = { ...defaults, ...saved };
+// Preferences from before the block layout keep their values except the replaced chrome.
+if (saved && saved.layoutVersion !== 2) Object.assign(settings, { showRail: true, showStatus: false, layoutVersion: 2 });
+for (const key of ['widgetOrder', 'widgetHidden']) {
+  settings[key] = Array.isArray(settings[key]) ? [...new Set(settings[key].filter(type => typeof type === 'string'))].slice(0, 100) : [];
+}
 if (!Object.hasOwn(profileNames, settings.profile)) settings.profile = defaults.profile;
 if (!['dark', 'light', 'midnight'].includes(settings.theme)) settings.theme = defaults.theme;
 if (!Number.isInteger(settings.font) || settings.font < 10 || settings.font > 32) settings.font = defaults.font;
-if (!Number.isFinite(settings.sidebarWidth)) settings.sidebarWidth = defaults.sidebarWidth;
-if (settings.paneHeaders !== 'always') settings.paneHeaders = defaults.paneHeaders;
 const workspaces = readList('workspaces');
 const sshProfiles = readList('sshProfiles');
 let searchSession;
@@ -107,6 +109,7 @@ function button(label, action, title = label) {
 
 function focusPane(tab, pane, focus = true) {
   if (!pane) return;
+  if (tab.maximized && tab.maximized !== pane) setMaximized(tab);
   const previous = tab.current;
   if (previous !== pane) {
     previous?.classList.remove('active');
@@ -135,7 +138,7 @@ function activate(tab, focus = true) {
   syncWidgets(tab, true);
   if (tab.current && focus) focusPane(tab, tab.current);
   tab.label.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  refreshSidebar();
+  layoutChanged();
   statusMetadata();
   if (!$('find-bar').hidden) find(true, true);
 }
@@ -160,7 +163,7 @@ async function closePane(tab, pane) {
   if (tab.current === pane) {
     focusPane(tab, sibling.matches('.pane') ? sibling : sibling.querySelector('.pane'), tab === active);
   }
-  refreshSidebar();
+  layoutChanged();
 }
 
 let confirmingFileClose = false;
@@ -176,22 +179,26 @@ window.addEventListener('beforeunload', event => {
   if (dirtyFilePanes.size) event.returnValue = false;
 });
 
-async function closeTab(tab) {
-  if ([...tab.page.querySelectorAll('.pane')].some(pane => dirtyFilePanes.has(pane)) && !await confirmFileClose()) return;
-  if (!tabs.includes(tab)) return;
+function disposeTab(tab) {
   for (const pane of tab.page.querySelectorAll('.pane')) {
     if (draggedWidget === pane) draggedWidget = undefined;
     workspaceWidgets.get(pane)?.dispose();
   }
-  const index = tabs.indexOf(tab);
-  tabs.splice(index, 1);
   tab.page.remove();
   tab.label.parentElement.remove();
+}
+
+async function closeTab(tab) {
+  if ([...tab.page.querySelectorAll('.pane')].some(pane => dirtyFilePanes.has(pane)) && !await confirmFileClose()) return;
+  if (!tabs.includes(tab)) return;
+  const index = tabs.indexOf(tab);
+  tabs.splice(index, 1);
+  disposeTab(tab);
   if (tab === active) {
     if (tabs.length) activate(tabs[Math.min(index, tabs.length - 1)]);
     else addTab();
   }
-  refreshSidebar();
+  layoutChanged();
 }
 
 function paneFrame(tab, title, symbol) {
@@ -222,17 +229,24 @@ function paneFrame(tab, title, symbol) {
     event.dataTransfer.effectAllowed = 'move';
   };
   heading.ondragend = () => { draggedWidget = undefined; };
-  pane.ondragover = event => {
-    if (canMoveWidget(tab, draggedWidget, pane)) event.preventDefault();
-  };
-  pane.ondrop = event => {
-    if (!canMoveWidget(tab, draggedWidget, pane)) return;
-    event.preventDefault();
+  const dropEdge = event => {
     const bounds = pane.getBoundingClientRect();
     const x = (event.clientX - bounds.left) / bounds.width;
     const y = (event.clientY - bounds.top) / bounds.height;
-    const edge = x < 0.25 ? 'left' : x > 0.75 ? 'right' : y < 0.25 ? 'above' : y > 0.75 ? 'below' : undefined;
-    relocateWidget(tab, draggedWidget, pane, edge);
+    return x < 0.25 ? 'left' : x > 0.75 ? 'right' : y < 0.25 ? 'above' : y > 0.75 ? 'below' : undefined;
+  };
+  pane.ondragover = event => {
+    if (!canMoveWidget(tab, draggedWidget, pane)) return;
+    event.preventDefault();
+    const zone = dropEdge(event) || 'swap';
+    if (pane.dataset.drop !== zone) pane.dataset.drop = zone;
+  };
+  pane.ondragleave = event => { if (!pane.contains(event.relatedTarget)) delete pane.dataset.drop; };
+  pane.ondrop = event => {
+    if (!canMoveWidget(tab, draggedWidget, pane)) return;
+    event.preventDefault();
+    delete pane.dataset.drop;
+    relocateWidget(tab, draggedWidget, pane, dropEdge(event));
   };
   pane.oncontextmenu = event => {
     if (event.target.closest('.pane-bar')) {
@@ -241,13 +255,18 @@ function paneFrame(tab, title, symbol) {
     }
   };
   heading.className = 'pane-title';
-  heading.append(icon(symbol), label);
+  const meta = document.createElement('span');
+  meta.className = 'pane-meta';
+  heading.append(icon(symbol), label, meta);
+  const magnify = iconButton('magnify', 'Magnify block', () => setMaximized(tab, tab.maximized === pane ? undefined : pane));
+  magnify.classList.add('pane-magnify');
   const actions = document.createElement('div');
   actions.className = 'pane-actions';
   actions.append(
     iconButton('split', 'Split right', () => { focusPane(tab, pane, false); splitActive('horizontal'); }),
     iconButton('below', 'Split below', () => { focusPane(tab, pane, false); splitActive('vertical'); }),
-    iconButton('close', 'Close pane', () => closePane(tab, pane)),
+    magnify,
+    iconButton('close', 'Close block', () => closePane(tab, pane)),
   );
   bar.append(heading, actions);
   pane.append(bar);
@@ -276,6 +295,7 @@ function makeSplit(orientation, initialRatio = 50) {
     divider.setAttribute('aria-valuenow', String(Math.round(ratio)));
   }
   divider.onpointerdown = event => divider.setPointerCapture(event.pointerId);
+  divider.onlostpointercapture = divider.onkeyup = () => layoutChanged();
   divider.onpointermove = event => {
     if (!divider.hasPointerCapture(event.pointerId)) return;
     const box = split.getBoundingClientRect();
@@ -292,8 +312,22 @@ function makeSplit(orientation, initialRatio = 50) {
   return split;
 }
 
+// Without an explicit direction, a new block splits the roomiest one along its longer side.
+function roomiestPane(tab) {
+  let best;
+  for (const pane of tab.page.querySelectorAll('.pane')) {
+    const { offsetWidth: width, offsetHeight: height } = pane;
+    if (!best || width * height > best.area) best = { pane, area: width * height, orientation: width >= height * 1.1 ? 'horizontal' : 'vertical' };
+  }
+  return best;
+}
+
 function place(tab, pane, orientation) {
-  const target = tab.current;
+  let target = tab.current;
+  if (target && !orientation) {
+    if (tab.maximized) setMaximized(tab);
+    ({ pane: target, orientation } = roomiestPane(tab));
+  }
   if (!target) {
     tab.page.append(pane);
     return;
@@ -343,16 +377,29 @@ function relocateWidget(tab, source, target, edge) {
     placeholder.replaceWith(target);
   }
   focusPane(tab, source);
+  layoutChanged();
 }
 
+// A magnified block floats over the others. They keep their size, so no shell is resized,
+// and syncWidgets suspends their visual work until the block is restored.
 function setMaximized(tab, pane) {
   tab.maximized = pane;
-  for (const item of tab.page.querySelectorAll('.pane, .split, .divider')) {
-    item.hidden = Boolean(pane && item !== pane && !item.contains(pane));
-    if (item.matches('.split')) item.classList.toggle('widget-maximized-split', Boolean(pane));
+  tab.page.classList.toggle('has-magnified', Boolean(pane));
+  for (const item of tab.page.querySelectorAll('.pane, .divider')) {
+    const magnified = item === pane;
+    item.inert = Boolean(pane && !magnified);
+    if (!item.matches('.pane')) continue;
+    item.classList.toggle('magnified', magnified);
+    const control = item.querySelector('.pane-magnify');
+    const label = magnified ? 'Restore block' : 'Magnify block';
+    if (control.getAttribute('aria-label') === label) continue;
+    control.replaceChildren(icon(magnified ? 'restore' : 'magnify'));
+    control.setAttribute('aria-label', label);
+    control.dataset.tooltip = label;
   }
   if (pane) focusPane(tab, pane);
   syncWidgets(tab);
+  layoutChanged();
 }
 
 function openWidgetMenu(tab, pane, x, y) {
@@ -365,11 +412,11 @@ function openWidgetMenu(tab, pane, x, y) {
   function row(symbol, title, action) {
     menu.append(actionRow(symbol, title, () => { menu.hidePopover(); action(); }));
   }
-  row('stack', tab.maximized ? 'Restore pane size' : 'Maximize pane', () => {
+  row(tab.maximized ? 'restore' : 'magnify', tab.maximized ? 'Restore Block' : 'Magnify Block', () => {
     setMaximized(tab, tab.maximized ? undefined : pane);
     focusPane(tab, pane);
   });
-  if (definition?.settings && instance.hasSettings()) row('settings', 'Widget settings', () => instance.settings());
+  if (definition?.settings && instance.hasSettings()) row('settings', 'Widget Settings', () => instance.settings());
   if (!tab.maximized && other.length) {
     const target = other.find(item => item === tab.current) || other[0];
     row('left', 'Swap with ' + (target.querySelector('.pane-title span')?.textContent || 'other pane'),
@@ -379,7 +426,7 @@ function openWidgetMenu(tab, pane, x, y) {
         () => relocateWidget(tab, pane, target, edge));
     }
   }
-  row('close', 'Close pane', () => closePane(tab, pane));
+  row('close', 'Close Block', () => closePane(tab, pane));
   if (!menu.matches(':popover-open')) menu.showPopover();
   positionPopup(menu, x, y);
   menu.querySelector('button')?.focus();
@@ -407,7 +454,7 @@ function terminalContext(config) {
   return config.remote ? executionContext('ssh', config.remote.host) : executionContext('local');
 }
 
-function addWidget(tab, record, orientation = 'horizontal', mount, initialData) {
+function addWidget(tab, record, orientation, mount, initialData) {
   const definition = widgetRegistry.get(record.type);
   const heading = definition?.version === record.version ? definition.heading(record.config) : [record.type, 'stack'];
   const pane = paneFrame(tab, ...heading);
@@ -418,7 +465,7 @@ function addWidget(tab, record, orientation = 'horizontal', mount, initialData) 
   else {
     place(tab, pane, orientation);
     focusPane(tab, pane);
-    refreshSidebar();
+    layoutChanged();
   }
   return pane;
 }
@@ -438,14 +485,14 @@ function dispatchWidgetCommand(source, tab, command, payload) {
 function registerBuiltInWidgets() {
   registerMonitoringWidgets();
   registerWidget('terminal', {
-    label: 'Terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh'],
+    label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh'],
     contextFor: terminalContext,
     validate: terminalConfig, create: initializeTerminal,
     heading: ({ profile, remote }) => [remote?.name || profileNames[profile], remote ? 'remote' : profile],
-    launch: () => splitActive('horizontal'),
+    launch: () => splitActive(),
   });
   registerWidget('preview', {
-    label: 'File Viewer', icon: 'file', contexts: ['local'], settings: true,
+    label: 'File Viewer', short: 'viewer', icon: 'file', contexts: ['local'], settings: true,
     validate: config => ({
       name: typeof config?.name === 'string' ? config.name.slice(0, 255) : 'File Viewer',
       wrap: config?.wrap === true,
@@ -453,19 +500,22 @@ function registerBuiltInWidgets() {
     }),
     create: initializeFileViewer,
     heading: ({ name }) => [name, 'file'],
-    launch: pickPreview,
+    launch: () => pickPreview(),
   });
   registerWidget('explorer', {
-    label: 'File Explorer', icon: 'folder', contexts: ['local'], settings: true,
+    label: 'File Explorer', short: 'files', icon: 'folder', contexts: ['local'], settings: true,
     validate: config => ({
       showHidden: config?.showHidden === true,
       followCwd: config?.followCwd === true,
       directory: savedFilePath(config?.directory),
       view: config?.view === 'tree' ? 'tree' : 'list',
+      sort: ['perm', 'modified', 'size', 'type'].includes(config?.sort) ? config.sort : 'name',
+      descending: config?.descending === true,
+      foldersFirst: config?.foldersFirst === true,
     }),
     create: initializeFileExplorer,
     heading: () => ['File Explorer', 'folder'],
-    launch: () => addWidget(active, widgetRecord('explorer', { showHidden: true, view: 'list', followCwd: false }, executionContext('local'))),
+    launch: () => addWidget(active, widgetRecord('explorer', widgetRegistry.get('explorer').validate({ showHidden: true }), executionContext('local'))),
   });
 }
 
@@ -494,6 +544,10 @@ function initializeTerminal({ tab, pane, record, signal }) {
   });
   const session = { term, observer, fit, profile, remote, directory: options.directory, state: 'Starting' };
   terminals.set(id, session);
+  const describe = () => {
+    paneMetadata(pane, session);
+    if (activeSession() === session) statusMetadata();
+  };
   let branchRequest = 0;
   let lastBranchRefresh = 0;
   const updateDirectory = value => {
@@ -505,8 +559,9 @@ function initializeTerminal({ tab, pane, record, signal }) {
         session.directory = value;
         if (windows && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
         session.branch = undefined;
+        layoutChanged();
         pane.querySelector('.pane-title').title = value;
-        if (activeSession() === session) statusMetadata();
+        describe();
       }
       const now = performance.now();
       if (windows && (changed || !branchRequest || now - lastBranchRefresh > 1000)) {
@@ -515,7 +570,7 @@ function initializeTerminal({ tab, pane, record, signal }) {
         window.jov.gitBranch(value).then(branch => {
           if (request !== branchRequest || session.directory !== value || !terminals.has(id) || branch === session.branch) return;
           session.branch = branch;
-          if (activeSession() === session) statusMetadata();
+          describe();
         }).catch(() => {});
       }
     }
@@ -526,7 +581,6 @@ function initializeTerminal({ tab, pane, record, signal }) {
     if (/^(?:[a-z]:[\\/]|\\\\).+\.exe$/i.test(clean)) return;
     if (clean && clean !== tab.title) {
       setTabTitle(tab, clean);
-      if (sidebarPanel === 'sessions') refreshSidebar();
     }
   });
   tab.primarySession ||= session;
@@ -557,18 +611,19 @@ function initializeTerminal({ tab, pane, record, signal }) {
   let started;
   function start() {
     restart.hidden = true;
+    restart.textContent = 'Restart';
     session.state = 'Starting';
-    if (activeSession() === session) statusMetadata();
-    started = window.jov.start(id, profile, term.cols, term.rows, session.directory, remote).then(directory => {
+    describe();
+    started = window.jov.start(id, { profile, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote }).then(directory => {
       if (signal.aborted) return;
       updateDirectory(session.directory || directory || '');
       if (!remote && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
       if (session.state === 'Starting') session.state = 'running';
-      if (activeSession() === session) statusMetadata();
+      describe();
     }).catch(error => {
       if (terminals.has(id)) {
         session.state = 'Failed';
-        if (activeSession() === session) statusMetadata();
+        describe();
         term.writeln('Could not start shell. ' + error.message);
         restart.hidden = false;
       }
@@ -582,12 +637,20 @@ function initializeTerminal({ tab, pane, record, signal }) {
   });
   session.onExit = code => {
     session.state = 'Exited';
-    if (activeSession() === session) statusMetadata();
+    describe();
     term.writeln('\r\nShell exited (' + code + ').');
     restart.hidden = false;
   };
+  function initialize() {
+    if (!deferredRemotes.delete(record)) return start();
+    session.state = 'Disconnected';
+    restart.textContent = 'Connect';
+    restart.hidden = false;
+    term.writeln('Reopened from your last session. Choose Connect to start SSH.');
+    describe();
+  }
   return {
-    initialize: start,
+    initialize,
     focus: () => term.focus(),
     resume() { observer.observe(host); },
     suspend() { observer.disconnect(); },
@@ -608,12 +671,13 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   const page = document.createElement('div');
   page.className = 'page';
   page.setAttribute('role', 'tabpanel');
+  page.onclick = event => { if (event.target === page && tab.maximized) setMaximized(tab); };
   let first = layout;
   while (first?.first) first = first.first;
   const profile = options.profile || (first?.config?.profile || first?.profile) || $('profile').value;
   const remote = options.remote || first?.config?.remote || first?.remote;
   const tab = {
-    page, remote, symbol: remote ? 'remote' : profile, renamed: Boolean(title),
+    page, remote, symbol: remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
     title: title || remote?.name || profileNames[profile] || 'Terminal',
   };
   const group = document.createElement('div');
@@ -634,6 +698,7 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   $('tabs').append(group);
   $('workspace').append(page);
   tabs.push(tab);
+  if (restored?.background) setTabBackground(tab, restored.background);
   if (layout) {
     page.hidden = true;
     restoreLayout(tab, layout, pane => page.append(pane));
@@ -684,6 +749,7 @@ function hideFind() {
 }
 
 function movePane(direction) {
+  if (active.maximized) return;
   const current = active.current.getBoundingClientRect();
   const horizontal = direction === 'ArrowLeft' || direction === 'ArrowRight';
   const forward = direction === 'ArrowRight' || direction === 'ArrowDown';
@@ -780,50 +846,48 @@ $('find-close').onclick = hideFind;
 $('find-bar').onsubmit = event => { event.preventDefault(); find(true); };
 function openWorkspaces() {
   fillList($('workspace-list'), workspaces, 'Select a workspace');
-  $('workspace-name').value = '';
+  $('workspace-name').value = space.name;
+  $('workspace-icon').value = space.icon;
+  $('workspace-color').value = space.color;
   $('workspace-dialog').showModal();
 }
 $('workspace-list').onchange = () => {
-  $('workspace-name').value = workspaces.find(entry => entry.id === $('workspace-list').value)?.name || '';
+  $('workspace-name').value = workspaces.find(entry => entry.id === $('workspace-list').value)?.name || space.name;
 };
 $('workspace-form').onsubmit = event => {
   event.preventDefault();
   const name = $('workspace-name').value.trim();
   if (!name) return;
-  const id = workspaces.find(item => item.name === name)?.id || crypto.randomUUID();
-  const layout = tabs.map(tab => ({
-    title: tab.title, root: captureLayout(tab.page.firstElementChild),
-    current: workspaceWidgets.get(tab.current)?.record.id,
-    maximized: workspaceWidgets.get(tab.maximized)?.record.id,
-  })).filter(tab => tab.root);
-  if (!layout.length) {
+  const existing = workspaces.find(item => item.name === name)?.id;
+  const id = existing || (workspaces.some(item => item.id === space.id) ? crypto.randomUUID() : space.id);
+  const captured = captureTabs(tabs, active);
+  if (!captured.layout.length) {
     report('Open a widget before saving a workspace.');
     return;
   }
-  const snapshot = { id, name, version: workspaceVersion, active: tabs.indexOf(active), layout };
+  const look = { name, icon: $('workspace-icon').value, color: $('workspace-color').value };
+  const snapshot = { id, ...look, ...captured };
   try {
     normalizeWorkspace(snapshot);
     saveNamed(workspaces, 'workspaces', snapshot);
   } catch (error) { report(error); return; }
   fillList($('workspace-list'), workspaces, 'Select a workspace');
   $('workspace-list').value = id;
+  if (!spaces.some(item => item !== space && item.id === id)) space.id = id;
+  Object.assign(space, look);
   $('workspace-dialog').close();
-  refreshSidebar();
+  refreshSpaceSwitch();
+  layoutChanged();
 };
 function openWorkspace(entry) {
   if (!entry) return;
   $('workspace-dialog').close();
-  try {
-    const layout = normalizeWorkspace(entry);
-    const opened = layout.map(tab => addTab({}, tab.root, tab.title, tab, false));
-    activate(opened[entry.active] || opened.at(-1));
-  } catch (error) { report(error); }
+  try { appendLayout(entry); } catch (error) { report(error); }
 }
 $('workspace-open').onclick = () => openWorkspace(workspaces.find(item => item.id === $('workspace-list').value));
 $('workspace-delete').onclick = () => {
   if (!$('workspace-list').value || !window.confirm('Delete the selected workspace?')) return;
   deleteNamed(workspaces, 'workspaces', $('workspace-list'));
-  refreshSidebar();
 };
 function openSsh() {
   fillList($('ssh-list'), sshProfiles, 'New profile');
@@ -841,7 +905,6 @@ $('ssh-form').onsubmit = event => {
   saveNamed(sshProfiles, 'sshProfiles', profile);
   fillList($('ssh-list'), sshProfiles, 'New profile');
   $('ssh-list').value = profile.id;
-  refreshSidebar();
 };
 $('ssh-connect').onclick = () => {
   const remote = readSsh();
@@ -852,7 +915,6 @@ $('ssh-connect').onclick = () => {
 $('ssh-delete').onclick = () => {
   if (!$('ssh-list').value || !window.confirm('Delete the selected SSH profile?')) return;
   deleteNamed(sshProfiles, 'sshProfiles', $('ssh-list'));
-  refreshSidebar();
 };
 for (const control of document.querySelectorAll('[data-dismiss]')) {
   control.onclick = () => $(control.dataset.dismiss).close();
@@ -873,10 +935,16 @@ for (const [id, key] of Object.entries({
 })) {
   $(id).onchange = () => updateChromeSetting(key, $(id).checked);
 }
-$('sidebar-side').value = settings.sidebarSide;
-$('sidebar-side').onchange = () => updateChromeSetting('sidebarSide', $('sidebar-side').value);
-$('pane-headers').value = settings.paneHeaders;
-$('pane-headers').onchange = () => updateChromeSetting('paneHeaders', $('pane-headers').value);
+$('restore-session').checked = settings.restoreSession;
+$('restore-session').onchange = () => {
+  settings.restoreSession = $('restore-session').checked;
+  saveSettings();
+  if (settings.restoreSession) layoutChanged();
+  else localStorage.removeItem('session');
+};
+for (const [id, values] of [['workspace-icon', spaceIcons], ['workspace-color', spaceColors]]) {
+  for (const [value, label] of Object.entries(values)) $(id).add(new Option(label, value));
+}
 $('font').value = settings.font;
 $('font').onchange = () => {
   if (!$('font').value || !$('font').validity.valid) $('font').value = settings.font;
@@ -891,7 +959,7 @@ $('rename-form').onsubmit = event => {
   setTabTitle(renameTarget, name);
   renameTarget.renamed = true;
   $('rename-dialog').close();
-  refreshSidebar();
+  layoutChanged();
 };
 function setTabTitle(tab, title) {
   tab.title = tab.titleNode.textContent = title;
@@ -920,7 +988,7 @@ async function pickPreview(tab = active) {
 }
 function showPreview(tab, file) {
   const name = file.name;
-  addWidget(tab, widgetRecord('preview', { name, path: file.path, wrap: false }, executionContext('local')), 'horizontal', undefined, file);
+  addWidget(tab, widgetRecord('preview', { name, path: file.path, wrap: false }, executionContext('local')), undefined, undefined, file);
 }
 
 window.addEventListener('keydown', event => {
@@ -947,7 +1015,13 @@ window.addEventListener('keydown', event => {
   const terminal = activeSession()?.term;
   if (event.code === 'KeyP') openPalette();
   else if (event.code === 'KeyJ') updateChromeSetting('zen', !settings.zen);
-  else if (event.code === 'KeyB') toggleSidebar();
+  else if (event.code === 'KeyB') toggleWidgetBar();
+  else if (event.code === 'KeyN') openPalette('blocks');
+  else if (event.code === 'KeyO') openSpaceMenu();
+  else if (event.code === 'KeyM') setMaximized(active, active.maximized ? undefined : active.current);
+  else if (event.code === 'KeyD') splitActive('horizontal');
+  else if (event.code === 'KeyE') splitActive('vertical');
+  else if (/^Digit[1-9]$/.test(event.code)) focusPane(active, active.page.querySelectorAll('.pane')[event.code.at(-1) - 1]);
   else if (event.code === 'KeyT') addTab();
   else if (event.code === 'KeyW') closePane(active, active.current);
   else if (event.code === 'KeyF') showFind();
@@ -966,8 +1040,8 @@ window.addEventListener('keydown', event => {
 registerBuiltInWidgets();
 document.addEventListener('visibilitychange', () => {
   if (active) syncWidgets(active);
-  refreshExplorerSidebar();
 });
 applySettings();
 initChrome();
-addTab();
+restoreSession();
+window.addEventListener('pagehide', saveSession);

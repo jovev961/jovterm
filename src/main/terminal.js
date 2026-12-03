@@ -34,24 +34,6 @@ function validContainer(value) {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value);
 }
 
-// Finds the most recent working-directory report in a chunk of shell output.
-// PowerShell and cmd report OSC 9;9, and many Unix shells report OSC 7.
-function scanDirectory(data) {
-  if (data.indexOf('\x1b]') === -1) return undefined;
-  let found;
-  const pattern = /\x1b\](?:9;9;([^\x07\x1b]{1,4096})|7;file:\/\/([^/\x07\x1b]*)(\/[^\x07\x1b]{0,4096}))(?:\x07|\x1b\\)/g;
-  for (const match of data.matchAll(pattern)) {
-    if (match[1]) found = match[1];
-    else if (!match[2] || match[2] === 'localhost') {
-      try {
-        const decoded = decodeURIComponent(match[3]);
-        if (/^\/[a-z]:\//i.test(decoded)) found = decoded.slice(1).replaceAll('/', '\\');
-      } catch {}
-    }
-  }
-  return found && /^[a-z]:[\\/]/i.test(found) ? found : undefined;
-}
-
 function terminalOutput(send) {
   let chunks = [];
   let length = 0;
@@ -92,14 +74,15 @@ function terminalOutput(send) {
   return { write, flush, dispose };
 }
 
-module.exports = function registerTerminals({ handle, send, grants }) {
+module.exports = function registerTerminals({ handle, send }) {
   const sessions = new Map();
+  const starting = new Map();
 
   function stop(id) {
+    starting.delete(id);
     const entry = sessions.get(id);
     if (!entry) return;
     sessions.delete(id);
-    grants.removeSession(id);
     entry.output.dispose();
     entry.session.kill();
   }
@@ -118,11 +101,19 @@ module.exports = function registerTerminals({ handle, send, grants }) {
   }
 
   handle('term:start', async (id, options) => {
-    if (!isId(id) || sessions.has(id) || !options || typeof options !== 'object') return;
+    if (!isId(id) || sessions.has(id) || starting.has(id) || !options || typeof options !== 'object') return;
     const cols = Math.max(2, Math.min(1000, Number(options.cols) || 80));
     const rows = Math.max(1, Math.min(500, Number(options.rows) || 24));
-    const [exe, args] = await definition(options);
-    if (sessions.has(id)) return;
+    // The lookup can outlive the pane, so a close during it cancels this start.
+    const token = {};
+    starting.set(id, token);
+    let exe, args;
+    try {
+      [exe, args] = await definition(options);
+      if (starting.get(id) !== token) return;
+    } finally {
+      if (starting.get(id) === token) starting.delete(id);
+    }
     const local = !options.ssh && !options.container;
     const { directory } = options;
     const linuxDirectory = local && options.profile === 'wsl' && typeof directory === 'string' && directory.startsWith('/');
@@ -139,20 +130,14 @@ module.exports = function registerTerminals({ handle, send, grants }) {
       }),
     };
     sessions.set(id, entry);
-    if (local && !linuxDirectory) grants.setSession(id, cwd);
     session.onData(data => {
       if (sessions.get(id) !== entry) return;
-      if (local) {
-        const reported = scanDirectory(data);
-        if (reported) grants.setSession(id, reported);
-      }
       entry.output.write(data);
     });
     session.onExit(({ exitCode }) => {
       if (sessions.get(id) !== entry) return;
       entry.output.flush();
       sessions.delete(id);
-      grants.removeSession(id);
       send('term:exit', id, exitCode);
     });
     return linuxDirectory ? directory : cwd;
@@ -169,12 +154,13 @@ module.exports = function registerTerminals({ handle, send, grants }) {
   });
 
   return {
+    pids: () => [...sessions.values()].map(entry => entry.session.pid),
     stopAll() {
+      starting.clear();
       for (const id of [...sessions.keys()]) {
         try { stop(id); } catch (error) { console.error('Could not stop a terminal session', error); }
       }
     },
   };
 };
-module.exports.scanDirectory = scanDirectory;
 module.exports.sshArgs = sshArgs;

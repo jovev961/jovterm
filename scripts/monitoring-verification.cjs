@@ -8,6 +8,10 @@ const { setTimeout: wait } = require('node:timers/promises');
 const { app, dialog } = require('electron');
 const { powershellPath } = require('../src/main/util');
 
+// Covered windows report as hidden, which correctly suspends the widgets under test.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 const modulePath = require.resolve('../src/main/metrics');
 const register = require(modulePath);
 let collector;
@@ -117,7 +121,7 @@ require.cache[modulePath].exports = options => {
             await wait(250);
             const image = await win.capturePage();
             assert.ok(!image.isEmpty());
-            await fs.writeFile(path.join(repo, 'screenshots', 'phase5-' + theme + '-' + size + '.png'), image.toPNG());
+            await fs.writeFile(path.join(repo, 'screenshots', 'wave', 'monitoring-' + theme + '-' + size + '.png'), image.toPNG());
           }
         }
         await js('setMaximized(active, monitorPane)');

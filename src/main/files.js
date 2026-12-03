@@ -142,14 +142,17 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
         name: entry.name, directory, link,
         size: directory || !stats ? null : stats.size,
         mtime: stats ? stats.mtimeMs : null,
+        mode: stats ? stats.mode : null,
         hidden: entry.name.startsWith('.'),
       };
     })).filter(Boolean).sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     const root = grants.rootFor(resolved);
     const parent = path.dirname(resolved);
+    const parentInfo = await fs.stat(parent).catch(() => null);
     return {
       directory: resolved, root,
       parent: parent !== resolved && grants.rootFor(parent) ? parent : null,
+      parentMtime: parentInfo?.mtimeMs ?? null, parentMode: parentInfo?.mode ?? null,
       entries, truncated,
     };
   }
