@@ -1,0 +1,251 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
+const { app, dialog } = require('electron');
+
+(async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-widgets-'));
+  const folder = path.join(root, 'files');
+  await fs.mkdir(folder);
+  const file = path.join(folder, 'example.txt');
+  const big = path.join(folder, 'large');
+  const log = path.join(folder, 'service.log');
+  const binary = path.join(folder, 'sample.bin');
+  const markdown = path.join(folder, 'sample.md');
+  const imageFile = path.join(folder, 'sample.png');
+  await fs.mkdir(big);
+  for (let offset = 0; offset < 2500; offset += 50) {
+    await Promise.all(Array.from({ length: 50 }, (_, index) => fs.writeFile(
+      path.join(big, 'entry-' + String(offset + index).padStart(4, '0') + '.txt'), '')));
+  }
+  const logFile = await fs.open(log, 'w');
+  await logFile.write('head\n'.repeat(2048), 0, 'utf8');
+  await logFile.write('\nfirst tail marker\n', 2 ** 31, 'utf8');
+  await logFile.close();
+  await fs.writeFile(binary, Buffer.from([0, 65, 255, 66]));
+  await fs.writeFile(markdown, '# Markdown fixture\n\n**Strong text**\n\n<script>Untrusted HTML</script>');
+  await fs.writeFile(imageFile, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=', 'base64'));
+  await fs.writeFile(file, 'JovTerm widget verification');
+  app.setPath('userData', path.join(root, 'profile'));
+  dialog.showOpenDialog = async (_, options) => ({
+    canceled: false, filePaths: [options.properties.includes('openDirectory') ? folder : file],
+  });
+  dialog.showMessageBox = async () => ({ response: 1 });
+  app.on('browser-window-created', (_, win) => {
+    win.webContents.setBackgroundThrottling(false);
+    const messages = [];
+    const send = win.webContents.send.bind(win.webContents);
+    win.webContents.send = (channel, ...args) => { messages.push(channel); return send(channel, ...args); };
+    const js = source => win.webContents.executeJavaScript(source);
+    async function until(expression) {
+      for (let i = 0; i < 120; i++) {
+        if (await js(expression)) return;
+        await wait(50);
+      }
+      assert.fail(expression + " | " + await js("active?.current?.textContent?.slice(0, 900)"));
+    }
+    win.webContents.once('did-finish-load', async () => {
+      try {
+        await until('activeSession()?.state === "running"');
+        await js(`(() => {
+          window.firstTerm = activeSession();
+          splitActive('horizontal');
+          window.secondTerm = activeSession();
+          window.originalPanes = [...active.page.querySelectorAll('.pane')];
+          const transfer = new DataTransfer();
+          originalPanes[1].querySelector('.pane-title').dispatchEvent(new DragEvent('dragstart', { dataTransfer: transfer }));
+          const bounds = originalPanes[0].getBoundingClientRect();
+          originalPanes[0].dispatchEvent(new DragEvent('drop', {
+            dataTransfer: transfer, clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height / 2,
+          }));
+          originalPanes[1].querySelector('.pane-title').dispatchEvent(new DragEvent('dragend', { dataTransfer: transfer }));
+        })()`);
+        assert.equal(await js('active.page.querySelector(".pane") === originalPanes[1] && activeSession() === secondTerm'), true);
+        await js(`(() => {
+          const divider = active.page.querySelector('.divider');
+          divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+          originalPanes[1].querySelector('.pane-title').click();
+          document.querySelector('#widget-menu button').click();
+        })()`);
+        assert.equal(await js('originalPanes[0].hidden && active.maximized === originalPanes[1]'), true);
+        await js('setMaximized(active); openPalette(); $("command-query").value="add widget file explorer"; renderCommands(); $("command-list").querySelector("button").click()');
+        const action = (pane, label) => js(`[...${pane}.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)})?.click()`);
+        await action('active.current', 'Browse…');
+        await until('active.current.textContent.includes("example.txt")');
+        await fs.writeFile(path.join(folder, '.second.txt'), 'watch test');
+        await until('active.current.textContent.includes(".second.txt")');
+        await js(`active.current.querySelector('input[type=checkbox]').click()`);
+        assert.equal(await js('active.current.textContent.includes(".second.txt")'), false);
+        await js('window.fileExplorerPane = active.current');
+        const started = performance.now();
+        await js(`(() => {
+          const input = fileExplorerPane.querySelector('[aria-label="Folder path"]');
+          input.value = ${JSON.stringify(big)};
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        })()`);
+        await until('fileExplorerPane.textContent.includes("2,500 items")');
+        const directoryMs = performance.now() - started;
+        const rowCount = await js('fileExplorerPane.querySelectorAll(".file-row").length');
+        assert.ok(rowCount < 60);
+        await js(`fileExplorerPane.querySelector('.file-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }))`);
+        await until('fileExplorerPane.textContent.includes("entry-2499.txt")');
+        await action('fileExplorerPane', 'Up');
+        await until('fileExplorerPane.textContent.includes("example.txt")');
+
+        const results = await js(`Promise.allSettled([
+          jov.fsCreate(${JSON.stringify(folder)}, "concurrent.txt", false),
+          jov.fsCreate(${JSON.stringify(folder)}, "concurrent.txt", false),
+          jov.fsCreate(${JSON.stringify(folder)}, "other.txt", false),
+        ])`);
+        assert.deepEqual(results.map(result => result.status), ['fulfilled', 'rejected', 'fulfilled']);
+        assert.equal(await js(`jov.fsList(${JSON.stringify(root)}).then(() => false, () => true)`), true);
+        await js(`jov.fsRename(${JSON.stringify(path.join(folder, 'concurrent.txt'))}, "renamed.txt")`);
+        await js(`jov.fsTransfer(${JSON.stringify(path.join(folder, 'renamed.txt'))}, ${JSON.stringify(big)}, false)`);
+        await js(`jov.fsTransfer(${JSON.stringify(path.join(folder, 'other.txt'))}, ${JSON.stringify(big)}, true)`);
+        assert.ok(await fs.stat(path.join(big, 'renamed.txt')));
+        assert.ok(await fs.stat(path.join(big, 'other.txt')));
+        await assert.rejects(fs.stat(path.join(folder, 'other.txt')));
+        await until('fileExplorerPane.textContent.includes("example.txt")');
+        await js(`[...fileExplorerPane.querySelectorAll('.file-row')].find(row => row.textContent.startsWith('example.txt'))
+          .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+        await until('active.current.querySelector(".file-source")?.textContent === "JovTerm widget verification"');
+        await action('active.current', 'Edit');
+        await js(`(() => {
+          const editor = active.current.querySelector('textarea');
+          editor.value = 'JovTerm widget verification\\nEdited';
+          editor.dispatchEvent(new Event('input'));
+        })()`);
+        await action('active.current', 'Save');
+        await until('active.current.querySelector(".file-status").textContent.includes("Saved")');
+        assert.ok((await fs.readFile(file, 'utf8')).includes('Edited'));
+        await action('active.current', 'Source');
+        await action('active.current', 'Wrap');
+        await js(`(() => {
+          openWorkspaces();
+          $('workspace-name').value = 'Mixed layout';
+          $('workspace-form').dispatchEvent(new Event('submit', { cancelable: true }));
+          window.savedTab = active;
+          window.snapshot = JSON.parse(localStorage.workspaces)[0];
+        })()`);
+        assert.equal(await js('snapshot.version'), 1);
+        assert.equal(await js('JSON.stringify(snapshot).includes("JovTerm widget verification")'), false);
+        await js(`(() => {
+          for (const pane of [...active.page.querySelectorAll('.pane[data-terminal]')]) closePane(active, pane);
+        })()`);
+        await until('fileExplorerPane.textContent.includes("renamed.txt") && fileExplorerPane.textContent.includes("34 B")');
+        await action('active.current', 'Wrap');
+        const repo = path.join(__dirname, '..');
+        for (const [width, height, variant] of [[1350, 800, 'wide'], [820, 600, 'compact']]) {
+          win.setSize(width, height);
+          if (variant === 'compact') {
+            await js(`(() => {
+              const select = fileExplorerPane.querySelector('[aria-label="Explorer view"]');
+              select.value = 'tree';
+              select.dispatchEvent(new Event('change'));
+            })()`);
+            await js(`fileExplorerPane.querySelector('.file-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+            await until('fileExplorerPane.textContent.includes("entry-0000.txt")');
+            await action('active.current', 'Edit');
+          }
+          for (const theme of ['dark', 'light', 'midnight']) {
+            await js(`settings.theme = '${theme}'; applySettings()`);
+            await wait(120);
+            await fs.writeFile(path.join(repo, 'screenshots', 'phase6-files-' + theme + '-' + variant + '.png'), (await win.capturePage()).toPNG());
+          }
+        }
+        assert.equal(await js(`formatFileJson(${JSON.stringify('{"count":9007199254740993}')})`), '{\n  "count": 9007199254740993\n}\n');
+        assert.ok((await js('formatFileXml("<root><item>value</item></root>")')).includes('\n  <item>value</item>'));
+        await js(`(() => {
+          const editor = active.current.querySelector('textarea');
+          editor.value += '\\nUnsaved local edit';
+          editor.dispatchEvent(new Event('input'));
+        })()`);
+        await fs.appendFile(file, '\nExternal change');
+        await until('active.current.querySelector(".file-status").textContent.includes("Changed on disk")');
+        assert.equal(await js('active.current.querySelector("textarea").value.includes("Unsaved local edit")'), true);
+        await action('active.current', 'Reload');
+        await until('active.current.querySelector("textarea").value.includes("External change")');
+        await js('addTab({profile:"cmd"}); void 0');
+        await wait(350);
+        const watcherMessages = messages.filter(name => name === 'fs:changed').length;
+        await fs.writeFile(path.join(folder, 'hidden-tab.txt'), 'hidden');
+        await wait(450);
+        assert.equal(messages.filter(name => name === 'fs:changed').length, watcherMessages);
+        await js('activate(savedTab)');
+        await until('fileExplorerPane.textContent.includes("hidden-tab.txt")');
+        await js('openWorkspace(snapshot)');
+        await until('active.current.querySelector(".file-source")?.textContent.includes("Edited")');
+        assert.equal(await js('workspaceWidgets.get(active.current).record.type'), 'preview');
+        assert.equal(await js('active.page.querySelector(".explorer-widget input[type=checkbox]").checked'), false);
+        assert.equal(await js('active.current.querySelector(".file-source").classList.contains("wrap")'), true);
+        await js('closeTab(active); closeTab(savedTab)');
+        assert.equal(await js('terminals.size'), 1);
+        assert.equal(await js('workspaceWidgets.size'), 1);
+        const logStarted = performance.now();
+        const tail = await js(`jov.fsRead(${JSON.stringify(log)}, true)`);
+        const logMs = performance.now() - logStarted;
+        assert.ok(tail.size > 2 ** 31 && tail.offset > 0 && tail.text.length <= 256 * 1024);
+        assert.ok(tail.text.endsWith('first tail marker\n'));
+        assert.equal(await js(`jov.fsRead(${JSON.stringify(binary)}).then(file => file.hex)`), '0041ff42');
+        await js(`showPreview(active, { name: 'sample.md', path: ${JSON.stringify(markdown)} }); void 0`);
+        await until('active.current.querySelector(".file-source")?.textContent.includes("Markdown fixture")');
+        await action('active.current', 'Markdown');
+        await until('active.current.querySelector(".file-rendered h1")?.textContent === "Markdown fixture"');
+        assert.equal(await js('active.current.querySelector(".file-rendered strong")?.textContent'), 'Strong text');
+        assert.equal(await js('active.current.querySelector(".file-rendered script")'), null);
+        await js('closePane(active, active.current)');
+        await js(`showPreview(active, { name: 'sample.png', path: ${JSON.stringify(imageFile)} }); void 0`);
+        await until('active.current.querySelector("img")?.naturalWidth === 1');
+        await js('closePane(active, active.current)');
+        await js(`showPreview(active, { name: 'service.log', path: ${JSON.stringify(log)} }); void 0`);
+        await until('active.current.querySelector(".file-status").textContent.includes("First 256 KiB")');
+        await action('active.current', 'Follow');
+        await until('active.current.querySelector(".file-source").textContent.includes("first tail marker")');
+        await fs.appendFile(log, 'second tail marker\n');
+        await until('active.current.querySelector(".file-source").textContent.includes("second tail marker")');
+        await js('closePane(active, active.current)');
+        await js(`(() => {
+          for (let index = 0; index < 12; index++) {
+            showPreview(active, { name: 'example.txt', path: ${JSON.stringify(file)} });
+            closePane(active, active.current);
+          }
+        })()`);
+        await wait(350);
+        const afterChurn = messages.filter(name => name === 'fs:changed').length;
+        await fs.appendFile(file, '\nChanged after close');
+        await wait(450);
+        assert.equal(messages.filter(name => name === 'fs:changed').length, afterChurn);
+        console.log(JSON.stringify({ directoryMs: +directoryMs.toFixed(1), directoryRows: 2500, mountedRows: rowCount,
+          logMs: +logMs.toFixed(1), logBytes: tail.size, tailCharacters: tail.text.length }));
+        await js('openWorkspace({layout:[{title:"Legacy",root:{profile:"cmd"}}]})');
+        await until('active.title === "Legacy" && activeSession()?.state === "running"');
+        await js('openWorkspace({version:1,active:1,layout:[{root:{id:"unknown",type:"future",version:99}},{root:{id:"known",type:"terminal",version:1,config:{profile:"cmd"},context:{kind:"local"}}}]})');
+        const before = await js('terminals.size');
+        await js('activate(tabs.at(-2))');
+        assert.equal(await js('terminals.size'), before);
+        assert.equal(await js('active.current.querySelector(".widget-content").textContent.includes("unavailable")'), true);
+        await js(`(() => {
+          while (tabs.length > 1) closeTab(tabs.at(-1));
+          const leaf = { profile: 'cmd' };
+          const split = { ratio: 50, orientation: 'horizontal', first: leaf, second: leaf };
+          openWorkspace({ layout: [{ title: 'Bench A', root: split }, { title: 'Bench B', root: split }] });
+        })()`);
+        assert.equal(await js('terminals.size'), 3, 'Only the active restored tab should start');
+        await js('activate(tabs[1], false)');
+        await until('terminals.size === 5 && [...terminals.values()].every(session => session.state === "running")');
+        await fs.rm(log, { force: true });
+        console.log('PASS widget layout, lifecycle, launcher, explorer watch, preview settings, migration and disposal');
+        win.close();
+      } catch (error) {
+        console.error(error);
+        await fs.rm(log, { force: true }).catch(() => {});
+        app.exit(1);
+      }
+    });
+  });
+  require('../main');
+})().catch(error => { console.error(error); app.exit(1); });
+
+

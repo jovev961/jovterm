@@ -1,0 +1,82 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+**Read `AGENTS.md` first.** It holds the binding project rules: required skills, design rules, performance requirements, development workflow, and documentation-sync rules. Read `DESIGN.md` before touching any UI. Reconcile conflicting instructions explicitly; do not weaken existing security or performance gates.
+
+## Commands
+
+Use Node.js 22 with npm on Windows. The app runs directly from source; there is no build step.
+
+```powershell
+npm install
+npm start
+npm run check
+npm run benchmark -- --check
+npm run benchmark -- --out "$env:TEMP/jovterm-perf.json"
+```
+
+The repo has no unit tests, linter, formatter, type-checker, or bundler at the time of writing. `npm run check` checks JavaScript syntax only. Verify functional changes by launching the app (see `VERIFICATION.md`). Add targeted regression tests for new logic where practical without introducing unnecessary tooling. The benchmark (`scripts/performance.cjs`) starts the real Electron main process with an isolated temp profile (`jovterm-benchmark-*`), then drives real panes and workspaces. `--check` compares results with the budget table in `PERFORMANCE.md`. Reference reports are `performance/baseline.json` and `performance/batched.json`. Run at least three repetitions on the same machine before comparing numbers; preserve reference reports and record new results separately.
+
+## Architecture
+
+The app is a single-window Electron app written in plain JavaScript and CSS, with no framework or modules. xterm.js 6 and its addons load as UMD `<script defer>` tags from `node_modules` in `index.html`. `chrome.js` loads before `renderer.js`, and the two files share globals.
+
+- `main.js` (privileged): BrowserWindow with the Windows title-bar overlay (native caption buttons, tabs drawn in the title region), node-pty sessions, OpenSSH launch, native pickers, clipboard, file and preview reads, and Git branch lookup. Git reads a bounded `.git/HEAD` and never spawns `git` for that lookup. Every IPC channel is registered through a `handle(channel, action)` wrapper. The wrapper rejects any sender other than the main frame of the window and requires a UUID id on `term:*` channels. Keep new channels on that wrapper and validate channel-specific payloads. PTY output is coalesced: the first chunk goes out immediately, later chunks are held for about 4 ms, and each session's queue is capped at 16 Ki code units. Pending output flushes before `term:exit` and is discarded when a pane closes. Keep this ordering intact.
+- `preload.js`: the only bridge. It exposes named operations on `window.jov` (`start`, `input`, `resize`, `close`, `preview`, `explorer*`, `gitBranch`, `themeWindow`, clipboard, `onData`/`onExit`). The renderer is sandboxed and context-isolated; any new capability needs a main handler plus a narrow preload entry.
+- `renderer.js`: application state, meaning tabs, the binary split tree for each tab, terminal sessions, directory tracking (OSC 7 / OSC 9;9; the cmd profile injects OSC 9;9 into `PROMPT`), search, and preview panes. Each terminal leaf has one UUID shared by its PTY, its xterm instance, and its ResizeObserver. A shell starts only after its terminal is mounted. Closing a leaf disposes the xterm instance and observer, then closes the PTY, and the sibling node takes the parent's place.
+- `chrome.js`: presentation. Holds icons, reusable action rows, the command palette with the shared action catalog, tab interaction, sidebar, and status bar. Controls call the same renderer actions as keyboard shortcuts; add new actions to the shared catalog rather than wiring one-off handlers.
+- `style.css`: all design tokens for Graphite (`dark`), Porcelain (`light`), Midnight (`midnight`), and accent overrides. Renderer settings map semantic tokens to xterm theme options and Windows caption overlay colors. Every component must work in all three themes.
+
+## Persistence compatibility
+
+localStorage keys `preferences`, `workspaces`, and `sshProfiles` keep their existing formats. Settings merge saved values over defaults; legacy theme IDs `dark` and `light` must keep loading. Restored workspaces start fresh shells; terminal history and preview contents are never saved. SSH relies on Windows OpenSSH for authentication; the app stores no secrets. Extend layouts through a validated versioned migration with legacy readers, safe fallback and regression coverage; never persist live handles, credentials, terminal output or preview contents. Do not silently discard existing layouts.
+
+## Planned vs. implemented
+
+The versioned workspace reader, registry, built-in adapters, leased filesystem watcher pool, local File Explorer and File Viewer, and local monitoring collector are implemented. Run `npm run verify:widgets` for the bounded filesystem workloads, workspace restoration, and theme captures. Run `npm run verify:monitoring` for the Windows metrics and process integration suite. See `ARCHITECTURE.md` and `ROADMAP.md` for the current boundaries and remaining integrations. Migrating away from Electron requires explicit approval.
+
+## Product and design direction
+
+JovTerm is a lightweight, modular developer workspace with a high-performance terminal at its core. Use Wave as a reference for flexible panes and integrations, WezTerm/Ghostty for responsiveness, and Warp/Zed/Raycast for polish. Establish an original identity rather than cloning another application.
+
+- Discover relevant skills in repository and Claude skill locations; read their actual instructions and apply them. Use taste/design skills and `web-design-guidelines` when available; consult `awesome-design-md/` as references. Use compatible desktop visual automation or Playwright where supported. Report unavailable skills. Do not introduce React, TypeScript, bundlers or other frameworks merely to use a skill.
+- The whole application may be visually redesigned within task scope. Preserve native caption controls, keyboard-first workflows, terminal space, accessibility and existing functionality. Prefer compact typography, consistent icons, subtle pane boundaries and clear focus states.
+- Use shared semantic CSS tokens, compact widget headers, menus, tables, charts, and explicit loading/empty/error states. Each integration should have a purpose-built layout, adapt to narrow panes and support all themes. Expensive effects must be optional and measured.
+- No fake controls, demo metrics presented as live data, or generic SaaS card grids. Inspect actual running screenshots, refine, and update `DESIGN.md`.
+
+## Modular integrations
+
+Implement the existing architectural roadmap incrementally. Reuse the split tree and terminal implementation through adapters where practical. A registry should own widget metadata, capabilities, configuration validation and lazy factories. Layout persistence must be separate from live resources. Provide a shared widget shell, searchable launcher and command catalog integration.
+
+Widgets must support applicable mount, activate, visibility change, suspend, resume, serialize and dispose operations. Make disposal idempotent; handle close-during-initialization, stale async replies and failed restoration. Hidden terminal/SSH/serial sessions may remain live by policy, with bounded buffering or backpressure and no silent loss of data. Do not equate hidden panes with terminated sessions.
+
+Build in verified slices: terminal and existing previews/files first; system metrics and processes; SSH and remote files; Git; serial; Docker; commands; network; optional isolated browser. Use explicit local/remote/container contexts. Feature-detect missing OS tools, permissions and capabilities. Do not fake unsupported functionality or initialize optional integrations at startup.
+
+Use shared, lease-based services for metrics, processes and other suitable resources. One collector per host/context should serve multiple consumers; acquire on demand, release on close, and stop unnecessary polling when the final active consumer leaves. Prefer asynchronous operations, event subscriptions and debounced refreshes. Use bounded history, virtualized large lists, cancellable requests, and backpressure for logs/output. Avoid one renderer or subprocess per ordinary widget.
+
+## Security boundaries
+
+Preserve sandboxing, context isolation, disabled renderer Node access and validated main-frame IPC. Expose narrowly scoped named operations rather than generic IPC, arbitrary shell execution or unrestricted privileged bridges. Validate IDs, arguments, paths and execution contexts. Treat file contents, process names, terminal output and remote data as untrusted text; avoid unsafe HTML rendering. Use argument arrays for subprocesses and explicit user confirmation for destructive actions. Keep SSH host-key verification and OpenSSH authentication; do not store passwords or private keys. Optional browser content requires isolated unprivileged web contents, restricted navigation/permissions and no JovTerm preload bridge. Keep security isolation even when it costs resources.
+
+## Performance requirements
+
+`PERFORMANCE.md` and the existing benchmark gate are authoritative. Do not replace measured budgets with speculative targets or relax gates to pass a change. Profile before optimizing; preserve PTY batching, ordering, input responsiveness and cleanup.
+
+- No unused service initialization or perpetual polling; no unnecessary global rerender or repeated layout measurement.
+- Bound caches, queues, scrollback, graph history and file/log reads. Use efficient data structures, cancellation and virtualized rendering when justified.
+- Keep terminal rendering independent of monitoring updates. Batch high-frequency UI and IPC traffic without adding avoidable typing latency.
+- Dispose observers, listeners, timers, subscriptions, processes, web contents and other resources at the end of their lifecycle. Check repeated creation/closure and workspace switching.
+- Extend benchmarks for optional widgets: idle, one/four terminals, heavy output, mixed workspace, hidden/minimized widgets, repeated open/close, and browser separately. Record workload, sampling method, hardware and software versions. Compare the same process-tree memory metric and CPU normalization across runs. Do not double-count shared memory without disclosure.
+- Measure actual results and report regressions, limitations and unavailable checks; do not claim unmeasured FPS, latency or resource improvements. Browser-heavy comparisons must be like-for-like.
+
+## Development and verification
+
+Work in independently verifiable slices. Audit existing implementation, read relevant skills, implement, run `npm run check`, targeted tests if available, launch the app, visually inspect affected states in all themes, and run relevant benchmarks. For significant changes, run at least three comparable benchmark repetitions and the existing smoke gate. Keep the app functional between slices. Document blockers rather than adding placeholders. Avoid unrelated rewrites or new dependencies without justification.
+
+Maintain `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, `ARCHITECTURE.md`, `PERFORMANCE.md`, `ROADMAP.md`, `README.md`, and `VERIFICATION.md` as appropriate. Document what is implemented versus planned; preserve existing project-specific instructions. Store screenshots in `screenshots/` and record them in `VERIFICATION.md`.
+
+## Repo notes
+
+- `awesome-design-md/` is a bundle of design references, and `.agents/skills/` holds repository skills (for example `web-design-guidelines`). Neither is app code.
+- Closing a session logs a known node-pty `AttachConsole failed` diagnostic. The diagnostic predates current work; do not attribute it to new changes without evidence.

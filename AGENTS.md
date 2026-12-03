@@ -1,0 +1,70 @@
+# JovTerm agent instructions
+
+These instructions apply to all AI coding agents working on JovTerm. Read this file before starting work and follow it throughout the redesign and subsequent development.
+
+## Skills
+
+For each task, discover relevant skills in the session catalog, repository skill directories, and installed user skills. Read each applicable skill's instructions and apply them during implementation or verification.
+
+- `design-taste-frontend` is mandatory for UI/UX development and visual changes.
+- `web-design-guidelines` guides accessibility, usability, and interaction consistency. The repository copy is at `.agents/skills/web-design-guidelines/SKILL.md`.
+- `awesome-design-md` provides design-system inspiration and references. The bundled `awesome-design-md/` collection can supply references alongside the skill or when the skill itself is unavailable.
+- `playwright-cli` is required for visual and functional verification wherever it supports the application and environment. Use native desktop inspection and screenshots for surfaces it cannot cover.
+- `react-best-practices` is mandatory for React-related work if React is used.
+
+Discover and apply additional installed skills where they help. For example, `computer-use` can help verify the running Windows application. Report any applicable required skill that is unavailable and identify the fallback used or the verification gap.
+
+## Design
+
+- Always read the root `DESIGN.md` before modifying any UI component. If it is missing, establish and read it before UI work begins.
+- Design JovTerm as a premium native desktop terminal. Give terminal content priority over application chrome and keep the interface dense, legible, and visually consistent.
+- Maintain centralized design tokens and reusable components. Use existing tokens wherever they cover a styling value.
+- Use restrained, purposeful styling. Avoid generic AI-generated aesthetics, unnecessary cards or gradients, oversized typography, and excessive rounding.
+- Support keyboard-first navigation, visible focus, predictable focus order, and established terminal shortcuts.
+- Keep every component compatible with all supported themes, including its interactive and disabled states.
+- Give every visible control working behavior.
+- Verify significant visual changes with screenshots of the running application.
+
+## Engineering
+
+- Inspect the existing architecture and normal entry points before implementing changes.
+- Preserve terminal rendering performance, responsiveness, and input latency.
+- Maintain separation between terminal infrastructure, application logic, and presentation.
+- Avoid unnecessary dependencies. Prefer reusable, maintainable implementations over temporary fixes.
+- Preserve backward compatibility with existing configurations where practical.
+- Keep functional infrastructure intact when a change is purely visual.
+
+## Performance requirements
+
+- Run and record relevant before/after benchmarks for significant architecture, frontend, and backend changes. Use [PERFORMANCE.md](PERFORMANCE.md) for the workload, reference environment, smoke gates, and measurement limits.
+- Keep production idle without unnecessary polling. Share metrics samplers, watchers, and subscriptions. Stop them when the last eligible consumer releases its lease.
+- Bound scrollback, caches, queues, and preview data. Preserve terminal byte ordering, avoid synchronous blocking UI work, and release listeners, timers, observers, and native handles on close.
+- Avoid rendering hidden widgets or starting extra renderer processes. Preserve live terminal session semantics when presentation is suspended. Justify new dependencies and processes with measured need.
+- Report any exceeded budget or unverified scenario. Require review and explicit approval before migrating runtimes.
+
+## Development workflow
+
+For every significant task:
+
+1. Analyze requirements and inspect the existing implementation.
+2. Identify, read, and apply relevant skills.
+3. Establish an implementation plan.
+4. Implement the changes.
+5. Run relevant automated tests and checks.
+6. Launch and inspect the application. Capture screenshots for significant visual changes.
+7. Review quality and regressions in affected workflows.
+8. Refine the implementation and repeat affected checks as needed.
+9. Update relevant project documentation.
+
+Completion requires verification beyond successful compilation. Report any applicable check that could not be completed and why.
+
+## Project documentation
+
+- `AGENTS.md` defines permanent agent instructions and engineering standards.
+- `DESIGN.md` defines visual identity, design tokens, and UI/UX standards.
+- `README.md` explains the project, setup, and usage.
+- `ARCHITECTURE.md` describes application architecture and technical decisions.
+- `PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
+- `ROADMAP.md` records implementation priorities and acceptance criteria.
+
+Keep these documents synchronized with the implementation. Clearly label planned functionality and describe it as complete only after it is implemented.

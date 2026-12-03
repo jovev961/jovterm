@@ -1,0 +1,29 @@
+# ADR 0001 · Keep Electron while modularizing JovTerm
+
+**Status:** Proposed for review. The existing Electron runtime remains in place. Any runtime migration requires explicit approval.
+
+## Context
+
+JovTerm has one Electron window and renderer, a sandboxed bridge, xterm.js, and Windows PTYs through node-pty. The [Windows baseline](../../PERFORMANCE.md) measures the complete discoverable process tree, not just the renderer. A one-pane session used 345 MiB private memory in the baseline, of which about 95 MiB belonged to the configured PowerShell process. A different UI runtime cannot eliminate that shell cost. The benchmark also exposed avoidable IPC overhead independent of runtime choice.
+
+## Alternatives
+
+| Concern | Optimize Electron | Tauri 2 with Rust core | Native toolkit and terminal renderer |
+| --- | --- | --- | --- |
+| Memory and startup | Chromium and Node introduce a fixed process floor. Preserve one renderer, avoid optional processes, and measure a packaged build separately. | Smaller shipped application because the OS WebView supplies the engine. WebView2 still uses multiple processes on Windows. Startup and private-memory savings are hypotheses until measured with the same shell and workload. | Highest potential to reduce browser overhead. Actual memory and startup depend on toolkit, GPU, text shaping, retained history, and any web widget. |
+| Terminal rendering | Retain xterm compatibility, search, selection, accessibility, font fallback, and scrollback. Profile a shared or optional accelerated renderer before widening its use. | HTML/CSS/JS and xterm are reusable, but behavior and acceleration vary by WebView. Validate key events, IME, Unicode, clipboard, accessibility, and selection on each supported OS. | Own or integrate a VT engine and text-grid renderer. Native shaping and GPU rendering can be efficient but require parity for the full terminal interaction surface. WezTerm and Ghostty provide useful reference implementations. |
+| Windows ConPTY | Existing integration through node-pty. Resolve the observed native cleanup diagnostic separately. | Rust service or sidecar must own handles, asynchronous IO, flow control, and process teardown. | Direct API or native PTY library. Same ConPTY lifecycle and process-tree correctness requirements. |
+| Linux PTY and macOS | Chromium and node-pty provide building blocks. JovTerm needs platform-specific spawn profiles, PTY validation, and window support on both. | Rust backend needs Unix PTY support. Linux uses WebKitGTK and macOS uses WKWebView, so compatibility tests expand. | Unix PTYs are available, but windowing, accessibility, integration, packaging, and render backends need per-platform work. |
+| SSH | Preserve platform OpenSSH, including configuration aliases, host keys, agents, and interactive authentication. | Reuse OpenSSH through Rust PTY supervision. Choosing an embedded client would add parity and maintenance work. | Reuse OpenSSH with native PTY supervision or deliberately implement client parity. |
+| Window chrome | Existing native caption overlay, hit testing, snap and drag behavior. | Implement and validate native decorations and drag regions per platform. | Deepest integration with platform windowing and best control over chrome, at higher platform maintenance cost. |
+| Embedded web content | Feasible with an isolated, on-demand web contents instance and separate privilege boundary. Adds renderer cost. | Feasible with another restricted WebView and platform-specific policy/testing. Adds WebView cost. | Requires integrating a WebView or opening content externally. Adds a comparatively large dependency if bundled. |
+| GPU acceleration | Chromium compositor is available. The selected xterm renderer and its allocations still need measurement. | OS WebView compositor availability and graphics behavior vary by OS and driver. | Direct GPU rendering is possible through a cross-platform framework or per-platform backends. Largest engineering and driver validation burden. |
+| Migration complexity and reuse | Lowest complexity. Current frontend, lifecycle, and platform integration remain usable. | Reuse most UI and xterm code. Replace Electron APIs, IPC/security scopes, lifecycle, native bridge, packaging and PTY backend. | Reuse design, schema, behavior, and tests. Most frontend view code and terminal integration would be rebuilt. |
+
+Sources for runtime and platform capabilities are [Electron performance](https://www.electronjs.org/docs/latest/tutorial/performance), [Tauri's process model](https://v2.tauri.app/concept/process-model/), [Microsoft pseudoconsoles](https://learn.microsoft.com/en-us/windows/console/pseudoconsoles), [WezTerm](https://wezterm.org/), and [Ghostty](https://ghostty.org/docs/about). Rankings are engineering estimates. No Tauri, native or Wave configuration was benchmarked.
+
+## Recommendation
+
+Keep Electron and the existing PTY engine while introducing platform-neutral layout records, a renderer widget registry, and a narrow, typed-by-contract service boundary. Continue to run one application renderer. Ship low-risk improvements against the existing baseline, and use backpressure and visibility as explicit design requirements for new widgets. Retain native window behavior and the current config format until migrations have tests.
+
+Reopen the decision if comparable measurements show that Electron prevents meeting the agreed budgets after these changes. A migration proposal should compare packaged prototypes with identical terminal workload and display settings on target Windows versions, showing at least 20% lower total one-pane private memory, no worse input-to-render latency or startup, and passing PTY, Unicode/IME, accessibility, SSH, and caption behavior. Assess Linux/macOS support and embedded content isolation before asking for approval. A prototype can inform the decision without replacing the shipped application.
