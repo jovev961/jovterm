@@ -1,4 +1,6 @@
-const { app, ipcMain } = require('electron');
+const { app, ipcMain, protocol } = require('electron');
+// main.js is loaded after the app is ready here, so the background media scheme is registered first.
+protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');

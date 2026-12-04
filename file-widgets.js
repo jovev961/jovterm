@@ -387,7 +387,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
       const limited = listing.truncated || [...expanded.values()].some(folder => folder.truncated);
       setStatus(fileNumber.format(count) + ' items' + (limited ? ' · Listing limit reached' : ''), limited);
     } else {
-      emptyText.textContent = suggested ? 'Choose a folder to allow access. Your terminal is in ' + suggested + '.' : 'Choose a folder to allow access.';
+      emptyText.textContent = config.directory ? 'Choose ' + config.directory + ' to allow access.' : suggested ? 'Choose a folder to allow access. Your terminal is in ' + suggested + '.' : 'Choose a folder to allow access.';
     }
     draw();
   }
@@ -494,7 +494,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     setStatus('Loading folder…', false);
     const previous = listing?.directory;
     try {
-      const next = await (choose ? fileApi.fsChooseFolder(from || listing?.directory || suggested) : fileApi.fsList(path));
+      const next = await (choose ? fileApi.fsChooseFolder(from || listing?.directory || config.directory || suggested) : fileApi.fsList(path));
       if (!visible || request !== generation || !next) return;
       if (remember && previous && !sameFilePath(previous, next.directory)) {
         history.push(previous);

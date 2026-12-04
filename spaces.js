@@ -23,6 +23,7 @@ function createSpace(options = {}) {
     name: String(name).slice(0, 48),
     icon: Object.hasOwn(spaceIcons, options.icon) ? options.icon : 'stack',
     color: Object.hasOwn(spaceColors, options.color) ? options.color : 'accent',
+    project: savedId(options.project),
     tabs: [], activeTab: undefined, pending: options.pending, deferRemote: options.deferRemote === true,
   };
   spaces.push(created);
@@ -36,7 +37,7 @@ function captureTabs(list, current) {
     version: workspaceVersion,
     active: Math.max(0, kept.findIndex(entry => entry.tab === current)),
     layout: kept.map(({ tab, root }) => ({
-      title: tab.title, renamed: tab.renamed, background: tab.background || undefined, root,
+      title: tab.title, renamed: tab.renamed, background: tab.background || undefined, media: tab.media, root,
       current: workspaceWidgets.get(tab.current)?.record.id,
       maximized: workspaceWidgets.get(tab.maximized)?.record.id,
     })),
@@ -55,7 +56,7 @@ function saveSession() {
   try {
     localStorage.setItem('session', JSON.stringify({
       version: sessionVersion, current: spaces.indexOf(space),
-      spaces: spaces.map(item => ({ id: item.id, name: item.name, icon: item.icon, color: item.color, ...captureSpace(item) })),
+      spaces: spaces.map(item => ({ id: item.id, name: item.name, icon: item.icon, color: item.color, project: item.project, ...captureSpace(item) })),
     }));
   } catch (error) { report(error); }
 }
@@ -96,7 +97,8 @@ function parkSpace() {
   tabs.length = 0;
 }
 
-function enterSpace(target) {
+// `first` opens the first tab of a workspace that has none.
+function enterSpace(target, first = () => addTab()) {
   if (target === space) {
     if (active?.current) focusPane(active, active.current);
     return;
@@ -116,9 +118,10 @@ function enterSpace(target) {
       report('This workspace could not be restored. ' + error.message);
     }
   }
-  if (!tabs.length) addTab();
+  if (!tabs.length) first();
   else if (!active) activate(tabs.includes(target.activeTab) ? target.activeTab : tabs[0]);
   refreshSpaceSwitch();
+  renderWidgetBar();
   layoutChanged();
 }
 

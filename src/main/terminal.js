@@ -3,7 +3,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { isIP } = require('node:net');
 const pty = require('node-pty');
-const { system, isId, which } = require('./util');
+const { system, isId, which, encodeScript } = require('./util');
 
 const outputIntervalMs = 4;
 const outputBatchLimit = 16 * 1024;
@@ -28,6 +28,24 @@ function sshArgs(profile) {
     throw new Error('Enter a valid SSH host, username, and port.');
   }
   return [...(port ? ['-p', String(port)] : []), ...(user ? ['-l', user] : []), '--', host];
+}
+
+// Reports the command's own exit code. Windows PowerShell otherwise reduces failures to 1.
+// An exit statement would discard tables that PowerShell still holds back to size their columns, such as
+// the output of pwd. Setting the code on the host lets the script end normally and print them.
+const powershellExit = '\n$jovOk = $?; $Host.SetShouldExit($(if ($jovOk) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }))';
+
+// Runs one saved command in a visible terminal. Encoding or a raw command line keeps its quotes intact.
+function commandLaunch(profile, command) {
+  if (!Object.hasOwn(profiles, profile) || typeof command !== 'string' || !command.trim() ||
+      command.length > 2000 || /[\x00-\x1f\x7f]/.test(command)) {
+    throw new Error('Enter a valid one-line command.');
+  }
+  const [exe] = profiles[profile];
+  if (profile === 'cmd') return [exe, '/s /c "' + command + '"'];
+  // The leading space stops node-pty from splitting a command that starts and ends with a quote.
+  if (profile === 'wsl') return [exe, ['-e', 'sh', '-c', 'exec "${SHELL:-sh}" -lic "$1"', 'sh', ' ' + command]];
+  return [exe, ['-NoLogo', '-EncodedCommand', encodeScript(command + powershellExit)]];
 }
 
 function validContainer(value) {
@@ -74,9 +92,38 @@ function terminalOutput(send) {
   return { write, flush, dispose };
 }
 
+// node-pty frees its console host and worker thread only in kill(), about 15 MB for every shell that
+// exits by itself. Its kill() also looks up processes through the exited shell and, when that fails, ends
+// that PID five seconds later, which Windows may have given to another program. Skip the lookup here.
+// The console host itself ends once its input pipe closes.
+function releaseExited(session) {
+  const agent = session._agent;
+  if (agent) agent._getConsoleProcessList = async () => [];
+  agent?._inSocket?.destroy();
+  try { session.kill(); } catch (error) { console.error('Could not release an exited terminal', error); }
+}
+
 module.exports = function registerTerminals({ handle, send }) {
   const sessions = new Map();
   const starting = new Map();
+  const closing = new Set();
+
+  // A short command can exit before its size is applied. There is nothing left to resize then.
+  function resize(entry, cols, rows) {
+    try {
+      entry.session.resize(cols, rows);
+    } catch (error) {
+      if (!/already exited/.test(error.message)) throw error;
+    }
+  }
+
+  // node-pty queues a resize until the first output, and a queued call throws where nothing can catch it.
+  // The latest size waits here instead and is applied once node-pty has handled that output.
+  function applyPendingSize(entry) {
+    entry.ready = true;
+    const { size } = entry;
+    if (size) process.nextTick(() => resize(entry, ...size));
+  }
 
   function stop(id) {
     starting.delete(id);
@@ -84,10 +131,15 @@ module.exports = function registerTerminals({ handle, send }) {
     if (!entry) return;
     sessions.delete(id);
     entry.output.dispose();
+    closing.add(entry.session);
     entry.session.kill();
   }
 
   async function definition(options) {
+    if (options.command !== undefined) {
+      if (options.ssh || options.container) throw new Error('Saved commands run in a local shell.');
+      return commandLaunch(options.profile, options.command);
+    }
     if (options.ssh) return [path.join(system, 'System32/OpenSSH/ssh.exe'), sshArgs(options.ssh)];
     if (options.container) {
       const { id, shell } = options.container;
@@ -120,7 +172,7 @@ module.exports = function registerTerminals({ handle, send }) {
     const cwd = !linuxDirectory && typeof directory === 'string' && path.isAbsolute(directory) ? directory : os.homedir();
     const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
     if (options.profile === 'cmd' && local) env.PROMPT = '$e]9;9;$P$e\\' + (env.PROMPT || '$P$G');
-    const session = pty.spawn(exe, linuxDirectory ? [...args, '--cd', directory] : args, {
+    const session = pty.spawn(exe, linuxDirectory ? ['--cd', directory, ...args] : args, {
       name: 'xterm-256color', cols, rows, cwd, env,
     });
     const entry = {
@@ -132,13 +184,16 @@ module.exports = function registerTerminals({ handle, send }) {
     sessions.set(id, entry);
     session.onData(data => {
       if (sessions.get(id) !== entry) return;
+      if (!entry.ready) applyPendingSize(entry);
       entry.output.write(data);
     });
     session.onExit(({ exitCode }) => {
+      closing.delete(session);
       if (sessions.get(id) !== entry) return;
       entry.output.flush();
       sessions.delete(id);
       send('term:exit', id, exitCode);
+      releaseExited(session);
     });
     return linuxDirectory ? directory : cwd;
   });
@@ -147,13 +202,20 @@ module.exports = function registerTerminals({ handle, send }) {
   });
   handle('term:resize', (id, cols, rows) => {
     if (!isId(id) || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 1000 || rows > 500) return;
-    sessions.get(id)?.session.resize(cols, rows);
+    const entry = sessions.get(id);
+    if (entry?.ready) resize(entry, cols, rows);
+    else if (entry) entry.size = [cols, rows];
   });
   handle('term:close', id => {
     if (isId(id)) stop(id);
   });
 
   return {
+    // Quitting while node-pty still reports closed shells aborts the process, so the app waits for them briefly.
+    async settled(limit = 3000) {
+      const end = performance.now() + limit;
+      while (closing.size && performance.now() < end) await new Promise(resolve => setTimeout(resolve, 50));
+    },
     pids: () => [...sessions.values()].map(entry => entry.session.pid),
     stopAll() {
       starting.clear();
@@ -164,3 +226,4 @@ module.exports = function registerTerminals({ handle, send }) {
   };
 };
 module.exports.sshArgs = sshArgs;
+module.exports.commandLaunch = commandLaunch;

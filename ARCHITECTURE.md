@@ -9,8 +9,13 @@ JovTerm is a single-window Windows application using Electron, plain JavaScript 
 - `renderer.js` maintains the active tab, split tree, terminal sessions, directory tracking, selection, search and terminal/preview adapters. The shell starts only after its terminal has been mounted. PTY output reaches `term.write` in ordered batches. Active-prompt directory changes and terminal resizes update only relevant status fields.
 - `widgets.js` owns the trusted registry, workspace version reader, and widget lifecycle.
 - `spaces.js` owns live workspaces, the automatic session, and layout capture.
+- `commands.js` owns saved commands, the `command` widget type, snippets, and the shared library dialog. `projects.js` owns projects and how they open workspaces.
 - `chrome.js` defines icons, reusable action rows, the command palette and block launcher, the shared action catalog, tab interaction, widget bar, block metadata, and status bar. It invokes the same renderer actions as the terminal controls.
 - `style.css` defines theme, spacing, and typography tokens and loads a local Nerd Font symbols fallback only for private-use glyphs. Renderer settings map semantic tokens to xterm's options and pass the resolved title colors to the Windows overlay.
+
+Background media (`src/main/backgrounds.js`): the native picker copies a chosen image or video into `userData/backgrounds` under a random name. A privileged `jov-media:` scheme serves only those names, with byte ranges for video; the CSP allows it for images and media only. The renderer stores the id in `preferences` and optionally per tab (`media`, validated by `backgroundMediaId`; older readers ignore the field). Unreferenced copies are pruned once per launch. `src/main/media-links.js` downloads from a pasted link: https only, no cookies, local and private addresses refused at every redirect, 512 MB and ten-minute limits, one download at a time with cancel. It accepts direct media, else the page's preview tags (Pinterest images are tried at `originals` size, Pinterest videos from the page's MP4 variants), else an installed `yt-dlp` called with an argument array and `--ignore-config`. The saved type comes from the file's bytes. One media element at most exists, for the active tab.
+
+Updates (`src/main/updates.js`): only the packaged app loads `electron-updater`, on the first check. It reads GitHub Releases for `jovev961/jovterm`, downloads in the background, and installs on restart or quit; the renderer sees state through `update:status` and can check, configure periodic checks (launch plus every six hours) or install. Development runs never check.
 
 ## Modular workspace
 
@@ -27,6 +32,18 @@ Block headers expose actions and act as drag handles. Dropping on a block edge i
 Each built-in registers a label, context capabilities, config validator and version, and lazy factory. The current adapters cover terminals, preview, file explorer, System Monitor, and Process Manager. The host calls initialize on the first effective visibility or explicit tab activation, then activate/deactivate as focus changes and suspend/resume as tab, maximize, or document visibility changes. Closing aborts the instance and disposes its resources. Terminal suspension disconnects the fit observer while preserving live PTY output and ordered xterm parsing. First opening a restored hidden tab starts its shells. The active tab stays within the same Electron renderer.
 
 Execution context records can describe local, SSH, and container scopes. Terminal uses local and existing OpenSSH launch. Explorer and preview declare local only. Container scope is reserved for a later backend. The trusted explorer can request a preview in its own tab or a new terminal for the selected local folder through two named renderer commands. Explorer change events are internal to the leased service. Application code does not expose a generic IPC dispatcher.
+
+### Commands, snippets, and projects
+
+A `command` block reuses the terminal adapter. Its config stores a copy of the command, shell, folder, name, and icon with the library id. On restore the current library entry replaces the copy, so edits apply, and a deleted entry leaves the copy usable. Permission to run on restore is read only from the library entry. A layout therefore cannot start a command by itself, and only an explicit launch passes `run: true`. The block keeps its launch folder and ignores folder reports, so Run starts in the same place.
+
+`term:start` accepts an optional one-line `command` of at most 2,000 characters for a local profile and rejects it together with SSH or a container. This adds no privilege, because the renderer can already type into any terminal. `commandLaunch` avoids quoting problems per shell: PowerShell gets an encoded script that returns the command's exit code, cmd gets a raw `/s /c` line, and WSL passes the text as one argument to the user's login shell.
+
+Snippets go through xterm's paste path. Text with line breaks or tabs is refused for Insert while bracketed paste is off. Run adds a carriage return.
+
+A project stores a folder, look, and click behavior. A live workspace and a saved workspace carry an optional `project` id, so older records still load and deleting a project leaves its workspace open. Opening a project uses its live workspace, then a saved workspace linked to it, then a new one. Project folders never grant filesystem access. Only the native picker does.
+
+The `commandBlocks`, `snippets`, and `projects` lists are plain localStorage records, each limited to 64 entries and validated on load. Unknown fields are kept.
 
 ### Shared services
 

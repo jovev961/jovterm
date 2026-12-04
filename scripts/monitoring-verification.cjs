@@ -5,7 +5,9 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
-const { app, dialog } = require('electron');
+const { app, dialog, protocol } = require('electron');
+// main.js is loaded after the app is ready here, so the background media scheme is registered first.
+protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 const { powershellPath } = require('../src/main/util');
 
 // Covered windows report as hidden, which correctly suspends the widgets under test.

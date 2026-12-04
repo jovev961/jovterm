@@ -1,0 +1,206 @@
+'use strict';
+
+// Saved commands, snippets, and the form pattern shared by the library dialogs. A command block keeps
+// a copy of its command in the layout. Permission to run when a workspace reopens is read only from the
+// library entry, so a layout can never start a command by itself.
+const commandIcons = { run: 'Play', ...spaceIcons, file: 'File', processes: 'Processes' };
+const savedLimit = 64;
+
+function savedId(value) {
+  return typeof value === 'string' && /^[\w-]{1,80}$/.test(value) ? value : undefined;
+}
+
+function plainLine(value, limit) {
+  return typeof value === 'string' && value.length <= limit && !/[\x00-\x1f\x7f]/.test(value) ? value.trim() : '';
+}
+
+function commandConfig(value) {
+  const config = {
+    id: savedId(value?.id),
+    name: plainLine(value?.name, 48) || 'Command',
+    icon: Object.hasOwn(commandIcons, value?.icon) ? value.icon : 'run',
+    command: plainLine(value?.command, 2000),
+    profile: Object.hasOwn(profileNames, value?.profile) ? value.profile : 'powershell',
+  };
+  const directory = plainLine(value?.directory, 32767);
+  if (directory) config.directory = directory;
+  return config;
+}
+
+// Entries keep fields this version does not know, so a later version can read them back.
+function commandEntry(value) {
+  const entry = { ...value, ...commandConfig(value), autorun: value?.autorun === true, project: savedId(value?.project) };
+  return entry.id && entry.command ? entry : null;
+}
+
+function snippetText(value) {
+  if (typeof value !== 'string' || value.length > 8000) return '';
+  const text = value.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  return text.trim() && !/[\x00-\x08\x0b-\x1f\x7f]/.test(text) ? text : '';
+}
+
+function snippetEntry(value) {
+  const entry = { ...value, id: savedId(value?.id), name: plainLine(value?.name, 48), text: snippetText(value?.text), project: savedId(value?.project) };
+  return entry.id && entry.name && entry.text ? entry : null;
+}
+
+// Without bracketed paste a shell runs every pasted line and treats tabs as completion.
+function insertsSafely(text, bracketedPaste) {
+  return bracketedPaste || !/[\n\t]/.test(text);
+}
+
+// Items linked to the current project come first. Items linked to another project stay out of the way.
+function linkedEntries(values, project = currentProject()) {
+  return [...values.filter(entry => project && entry.project === project.id), ...values.filter(entry => !entry.project)];
+}
+
+function launchCommand(entry) {
+  const directory = entry.directory || projects.find(item => item.id === entry.project)?.directory || currentDirectory(active, entry.profile);
+  const record = widgetRecord('command', commandConfig({ ...entry, directory }), executionContext('local'));
+  addWidget(active, record, undefined, undefined, { run: true });
+}
+
+function registerCommandWidget() {
+  registerWidget('command', {
+    label: 'Command Block', short: 'command', icon: 'run', terminal: true, contexts: ['local'],
+    // Restoring picks up later edits to the saved command. Deleted commands keep the stored copy.
+    validate: value => commandConfig({ ...value, ...savedCommands.find(entry => entry.id === value?.id) }),
+    create(environment) {
+      const { id, command } = environment.record.config;
+      if (!command) throw new Error('This block has no command to run.');
+      const run = environment.initialData?.run === true || savedCommands.some(entry => entry.id === id && entry.autorun);
+      return initializeTerminal({ ...environment, waiting: !run });
+    },
+    heading: ({ name, icon: symbol }) => [name, symbol],
+    launch: () => openCommands(),
+  });
+}
+
+function useSnippet(entry, run) {
+  const session = activeSession();
+  if (session?.state !== 'running') return report('Focus a running terminal, then choose the snippet again.');
+  if (!run && !insertsSafely(entry.text, session.term.modes.bracketedPasteMode)) {
+    return report('This shell would run each line as it is inserted. Press Ctrl+Enter to run the snippet instead.');
+  }
+  session.term.paste(entry.text);
+  if (run) session.term.input('\r');
+  session.term.focus();
+}
+
+function invalidField(control, message) {
+  control.setCustomValidity(message);
+  control.reportValidity();
+  control.addEventListener('input', () => control.setCustomValidity(''), { once: true });
+}
+
+// Values chosen in a native picker clear earlier validation messages like typed ones.
+function fillField(control, value) {
+  control.value = value;
+  control.dispatchEvent(new Event('input'));
+}
+
+// A library dialog pairs a list of saved entries with a form, like the SSH profile dialog.
+function bindLibrary({ prefix, key, values, placeholder, detail, show, read, changed }) {
+  const list = $(prefix + '-list');
+  const name = $(prefix + '-name');
+  const status = $(prefix + '-status');
+  const select = entry => {
+    list.value = entry?.id || '';
+    $(prefix + '-delete').disabled = !entry;
+    status.textContent = '';
+    name.value = entry?.name || '';
+    show(entry);
+  };
+  list.onchange = () => select(values.find(entry => entry.id === list.value));
+  $(prefix + '-new').onclick = () => { select(); name.focus(); };
+  $(prefix + '-form').onsubmit = event => {
+    event.preventDefault();
+    for (const control of event.target.elements) control.setCustomValidity('');
+    const existing = values.find(entry => entry.id === list.value);
+    if (!name.value.trim()) return invalidField(name, 'Enter a name.');
+    if (!existing && values.length >= savedLimit) return invalidField(name, 'Delete an entry first. You can save up to ' + savedLimit + '.');
+    const entry = read({ ...existing, id: existing?.id || crypto.randomUUID(), name: name.value });
+    if (!entry) return;
+    try { saveNamed(values, key, entry); }
+    catch (error) { return invalidField(name, 'Could not save. ' + error.message); }
+    fillList(list, values, placeholder, detail);
+    select(entry);
+    status.textContent = 'Saved.';
+    changed(entry);
+  };
+  $(prefix + '-delete').onclick = () => {
+    const entry = values.find(item => item.id === list.value);
+    if (!entry || !window.confirm('Delete ' + entry.name + '?')) return;
+    deleteNamed(values, key, list);
+    changed(entry, true);
+  };
+  return entry => {
+    fillList(list, values, placeholder, detail);
+    select(entry);
+    $(prefix + '-dialog').showModal();
+    if (!entry) name.focus();
+  };
+}
+
+function fillProjects(select, value) {
+  fillList(select, projects, 'Any project');
+  select.value = projects.some(item => item.id === value) ? value : '';
+}
+
+let openCommands;
+let openSnippets;
+function initCommands() {
+  for (const [value, label] of Object.entries(commandIcons)) $('saved-command-icon').add(new Option(label, value));
+  for (const [value, label] of Object.entries(profileNames)) $('saved-command-profile').add(new Option(label, value));
+  openCommands = bindLibrary({
+    prefix: 'saved-command', key: 'commandBlocks', values: savedCommands, placeholder: 'New command', detail: entry => entry.command,
+    show(entry) {
+      $('saved-command-text').value = entry?.command || '';
+      $('saved-command-profile').value = entry?.profile || settings.profile;
+      $('saved-command-folder').value = entry?.directory || '';
+      $('saved-command-icon').value = entry?.icon || 'run';
+      $('saved-command-bar').checked = !entry || !settings.widgetHidden.includes('command:' + entry.id);
+      $('saved-command-autorun').checked = entry?.autorun === true;
+      fillProjects($('saved-command-project'), entry?.project);
+    },
+    read(base) {
+      const folder = $('saved-command-folder');
+      const directory = unquotedPath(folder.value);
+      if (directory && !/^(?:[a-z]:[\\/]|\\\\|\/)/i.test(directory)) {
+        invalidField(folder, 'Enter a full path, or leave this empty.');
+        return null;
+      }
+      const entry = commandEntry({
+        ...base, directory, command: $('saved-command-text').value, profile: $('saved-command-profile').value, icon: $('saved-command-icon').value,
+        autorun: $('saved-command-autorun').checked, project: $('saved-command-project').value,
+      });
+      if (!entry) invalidField($('saved-command-text'), 'Enter a one-line command.');
+      else if (!directory) delete entry.directory;
+      return entry;
+    },
+    changed(entry, deleted) {
+      const key = 'command:' + entry.id;
+      if (deleted) settings.widgetOrder = settings.widgetOrder.filter(item => item !== key);
+      hideWidgetType(key, !deleted && !$('saved-command-bar').checked);
+    },
+  });
+  $('saved-command-browse').onclick = async () => {
+    try {
+      const directory = await window.jov.pickFolder(unquotedPath($('saved-command-folder').value) || currentDirectory());
+      if (directory) fillField($('saved-command-folder'), directory);
+    } catch (error) { report(error); }
+  };
+  openSnippets = bindLibrary({
+    prefix: 'snippet', key: 'snippets', values: snippets, placeholder: 'New snippet', detail: entry => entry.text.split('\n')[0],
+    show(entry) {
+      $('snippet-text').value = entry?.text || '';
+      fillProjects($('snippet-project'), entry?.project);
+    },
+    read(base) {
+      const entry = snippetEntry({ ...base, text: $('snippet-text').value, project: $('snippet-project').value });
+      if (!entry) invalidField($('snippet-text'), 'Enter text without control characters.');
+      return entry;
+    },
+    changed() {},
+  });
+}

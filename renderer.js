@@ -5,6 +5,7 @@ let active;
 const defaults = {
   profile: 'powershell', theme: 'dark', font: 15, fontFamily: 'Cascadia Mono', cursor: 'block',
   showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false,
+  backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true,
   restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
 };
 let saved;
@@ -18,8 +19,22 @@ for (const key of ['widgetOrder', 'widgetHidden']) {
 if (!Object.hasOwn(profileNames, settings.profile)) settings.profile = defaults.profile;
 if (!['dark', 'light', 'midnight'].includes(settings.theme)) settings.theme = defaults.theme;
 if (!Number.isInteger(settings.font) || settings.font < 10 || settings.font > 32) settings.font = defaults.font;
+settings.backgroundMedia = backgroundMediaId(settings.backgroundMedia, false) || '';
+settings.backgroundName = settings.backgroundMedia && typeof settings.backgroundName === 'string' ? settings.backgroundName.slice(0, 120) : '';
+if (!['cover', 'contain', 'center', 'tile'].includes(settings.backgroundFit)) settings.backgroundFit = defaults.backgroundFit;
+for (const [key, low, high] of [['backgroundOpacity', 0, 100], ['backgroundDim', 0, 80]]) {
+  if (!Number.isInteger(settings[key]) || settings[key] < low || settings[key] > high) settings[key] = defaults[key];
+}
+settings.backgroundBlur = settings.backgroundBlur === true;
+settings.autoUpdate = settings.autoUpdate !== false;
+// Rotation is kept per background file, for images and videos saved sideways.
+settings.mediaRotation = Object.fromEntries(Object.entries(settings.mediaRotation && typeof settings.mediaRotation === 'object' ? settings.mediaRotation : {})
+  .filter(([id, turn]) => backgroundMediaId(id, false) && [90, 180, 270].includes(turn)).slice(0, 256));
 const workspaces = readList('workspaces');
 const sshProfiles = readList('sshProfiles');
+const savedCommands = readList('commandBlocks').map(commandEntry).filter(Boolean);
+const snippets = readList('snippets').map(snippetEntry).filter(Boolean);
+const projects = readList('projects').map(projectEntry).filter(Boolean);
 let searchSession;
 
 function readList(key) {
@@ -48,7 +63,7 @@ function localTerminalDirectory(tab) {
 }
 
 function currentDirectory(tab = active, profile) {
-  const directory = activeSession(tab)?.directory;
+  const directory = activeSession(tab)?.directory || currentProject()?.directory;
   return directory?.startsWith('/') && profile !== 'wsl' ? undefined : directory;
 }
 
@@ -67,6 +82,7 @@ function terminalOptions() {
     fontSize: settings.font,
     fontFamily: '"' + settings.fontFamily + '", "Cascadia Mono", Consolas, "JovTerm Symbols", monospace',
     cursorStyle: settings.cursor,
+    allowTransparency: document.documentElement.hasAttribute('data-backdrop'),
     theme: terminalTheme,
   };
 }
@@ -78,7 +94,10 @@ function applySettings() {
   const styles = getComputedStyle(root);
   const token = name => styles.getPropertyValue('--' + name).trim();
   terminalTheme = {
-    background: token('bg'), foreground: token('fg'), cursor: token('accent'),
+    // Over a background image the block paints the canvas so it can be translucent. Inverse text still uses
+    // the opaque color, because xterm drops the alpha for it. Without an image the canvas stays opaque,
+    // because transparency measurably slows heavy output.
+    background: token('bg') + (root.hasAttribute('data-backdrop') ? '00' : ''), foreground: token('fg'), cursor: token('accent'),
     selectionBackground: token('accent') + token('selection-opacity'),
     scrollbarSliderBackground: token('terminal-scroll'),
     scrollbarSliderHoverBackground: token('terminal-scroll-hover'),
@@ -138,6 +157,7 @@ function activate(tab, focus = true) {
   syncWidgets(tab, true);
   if (tab.current && focus) focusPane(tab, tab.current);
   tab.label.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  updateBackdrop();
   layoutChanged();
   statusMetadata();
   if (!$('find-bar').hidden) find(true, true);
@@ -210,7 +230,9 @@ function paneFrame(tab, title, symbol) {
   label.textContent = title;
   const heading = document.createElement('button');
   heading.type = 'button';
-  heading.draggable = true;
+  // The whole header is the drag handle. Text fields in it, such as the explorer path, keep text selection.
+  bar.draggable = true;
+  bar.addEventListener('pointerdown', event => { bar.draggable = !event.target.closest('input, textarea'); });
   heading.setAttribute('aria-label', title + ' widget actions');
   heading.setAttribute('aria-haspopup', 'true');
   heading.onclick = () => {
@@ -222,13 +244,15 @@ function paneFrame(tab, title, symbol) {
     event.preventDefault();
     heading.click();
   };
-  heading.ondragstart = event => {
-    if (tab.maximized) { event.preventDefault(); return; }
+  bar.ondragstart = event => {
+    if (tab.maximized || event.target !== bar) { event.preventDefault(); return; }
     draggedWidget = pane;
+    pane.dataset.dragging = '';
     event.dataTransfer.setData('application/x-jovterm-widget', pane.dataset.id);
     event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setDragImage(bar, event.clientX - bar.getBoundingClientRect().left, event.clientY - bar.getBoundingClientRect().top);
   };
-  heading.ondragend = () => { draggedWidget = undefined; };
+  bar.ondragend = () => { draggedWidget = undefined; delete pane.dataset.dragging; };
   const dropEdge = event => {
     const bounds = pane.getBoundingClientRect();
     const x = (event.clientX - bounds.left) / bounds.width;
@@ -275,6 +299,29 @@ function paneFrame(tab, title, symbol) {
   return pane;
 }
 
+// Remembers the splits beside a divider, so moving it changes only the blocks that touch it. The returned
+// function takes the new size of that side. Blocks further away keep their size until a ratio limit is hit.
+function holdFarBlocks(node, vertical, before) {
+  if (!node.matches('.split')) return () => {};
+  const first = node.firstElementChild;
+  const last = node.lastElementChild;
+  if (node.matches('.vertical') !== vertical) {
+    const sides = [first, last].map(child => holdFarBlocks(child, vertical, before));
+    return size => sides.forEach(apply => apply(size));
+  }
+  const length = vertical ? node.offsetHeight : node.offsetWidth;
+  const divider = node.children[1];
+  const gap = vertical ? divider.offsetHeight : divider.offsetWidth;
+  const ratio = Number(node.dataset.ratio);
+  const near = holdFarBlocks(before ? last : first, vertical, before);
+  return size => {
+    if (length <= 0 || size <= 0) return;
+    node.setRatio(before ? ratio * length / size : 100 - (100 - ratio) * length / size);
+    const start = size * Number(node.dataset.ratio) / 100;
+    near(before ? size - start - gap : start);
+  };
+}
+
 function makeSplit(orientation, initialRatio = 50) {
   const split = document.createElement('div');
   split.className = 'split ' + orientation;
@@ -285,29 +332,47 @@ function makeSplit(orientation, initialRatio = 50) {
   const vertical = orientation === 'vertical';
   divider.setAttribute('aria-orientation', vertical ? 'horizontal' : 'vertical');
   divider.setAttribute('aria-label', 'Resize split panes');
-  divider.setAttribute('aria-valuemin', '15');
-  divider.setAttribute('aria-valuemax', '85');
+  divider.setAttribute('aria-valuemin', '10');
+  divider.setAttribute('aria-valuemax', '90');
   let ratio;
-  function resize(value) {
-    ratio = Math.max(15, Math.min(85, value));
+  split.setRatio = value => {
+    ratio = Math.max(10, Math.min(90, value));
     split.style.setProperty('--ratio', ratio + '%');
     split.dataset.ratio = ratio;
     divider.setAttribute('aria-valuenow', String(Math.round(ratio)));
+  };
+  // A drag measures once at its start, so dragging back restores the original sizes.
+  function beginResize() {
+    const length = vertical ? split.offsetHeight : split.offsetWidth;
+    const gap = vertical ? divider.offsetHeight : divider.offsetWidth;
+    const before = holdFarBlocks(split.firstElementChild, vertical, true);
+    const after = holdFarBlocks(split.lastElementChild, vertical, false);
+    return value => {
+      split.setRatio(value);
+      const start = length * ratio / 100;
+      before(start);
+      after(length - start - gap);
+    };
   }
-  divider.onpointerdown = event => divider.setPointerCapture(event.pointerId);
-  divider.onlostpointercapture = divider.onkeyup = () => layoutChanged();
+  let resize;
+  divider.onpointerdown = event => {
+    divider.setPointerCapture(event.pointerId);
+    resize = beginResize();
+  };
+  divider.onlostpointercapture = () => { resize = undefined; layoutChanged(); };
+  divider.onkeyup = () => layoutChanged();
   divider.onpointermove = event => {
-    if (!divider.hasPointerCapture(event.pointerId)) return;
+    if (!resize || !divider.hasPointerCapture(event.pointerId)) return;
     const box = split.getBoundingClientRect();
     resize(100 * (vertical ? (event.clientY - box.top) / box.height : (event.clientX - box.left) / box.width));
   };
   divider.onkeydown = event => {
-    if (event.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) resize(ratio - 5);
-    else if (event.key === (vertical ? 'ArrowDown' : 'ArrowRight')) resize(ratio + 5);
+    if (event.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) beginResize()(ratio - 5);
+    else if (event.key === (vertical ? 'ArrowDown' : 'ArrowRight')) beginResize()(ratio + 5);
     else return;
     event.preventDefault();
   };
-  resize(initialRatio);
+  split.setRatio(initialRatio);
   split.append(divider);
   return split;
 }
@@ -482,8 +547,13 @@ function dispatchWidgetCommand(source, tab, command, payload) {
   if (command === 'terminal.openFolder' && typeof payload === 'string') addTab({ directory: payload });
 }
 
+function explorerRecord(config) {
+  return widgetRecord('explorer', widgetRegistry.get('explorer').validate(config), executionContext('local'));
+}
+
 function registerBuiltInWidgets() {
   registerMonitoringWidgets();
+  registerCommandWidget();
   registerWidget('terminal', {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh'],
     contextFor: terminalContext,
@@ -515,7 +585,7 @@ function registerBuiltInWidgets() {
     }),
     create: initializeFileExplorer,
     heading: () => ['File Explorer', 'folder'],
-    launch: () => addWidget(active, widgetRecord('explorer', widgetRegistry.get('explorer').validate({ showHidden: true }), executionContext('local'))),
+    launch: () => addWidget(active, explorerRecord({ showHidden: true })),
   });
 }
 
@@ -524,9 +594,10 @@ function addTerminal(tab, orientation, options = {}, mount) {
   return addWidget(tab, widgetRecord('terminal', config, terminalContext(config)), orientation, mount);
 }
 
-function initializeTerminal({ tab, pane, record, signal }) {
+// `waiting` holds a restored command block until the user runs it.
+function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const options = record.config;
-  const { profile, remote } = options;
+  const { profile, remote, command } = options;
   const id = pane.dataset.id;
   const host = document.createElement('div');
   host.className = 'terminal';
@@ -543,6 +614,7 @@ function initializeTerminal({ tab, pane, record, signal }) {
     if (host.clientWidth && host.clientHeight) fit.fit();
   });
   const session = { term, observer, fit, profile, remote, directory: options.directory, state: 'Starting' };
+  if (command) Object.assign(session, { name: options.name, icon: options.icon });
   terminals.set(id, session);
   const describe = () => {
     paneMetadata(pane, session);
@@ -560,7 +632,7 @@ function initializeTerminal({ tab, pane, record, signal }) {
         if (windows && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
         session.branch = undefined;
         layoutChanged();
-        pane.querySelector('.pane-title').title = value;
+        pane.querySelector('.pane-title').title = command ? command + '\n' + value : value;
         describe();
       }
       const now = performance.now();
@@ -584,9 +656,11 @@ function initializeTerminal({ tab, pane, record, signal }) {
     }
   });
   tab.primarySession ||= session;
+  // A command block keeps its launch folder, so running it again starts in the same place.
+  const followDirectory = value => { if (!command) updateDirectory(value); };
   term.parser.registerOscHandler(9, value => {
     if (!value.startsWith('9;')) return false;
-    updateDirectory(value.slice(2));
+    followDirectory(value.slice(2));
     return true;
   });
   term.parser.registerOscHandler(7, value => {
@@ -595,26 +669,31 @@ function initializeTerminal({ tab, pane, record, signal }) {
       if (url.protocol === 'file:') {
         const directory = decodeURIComponent(url.pathname);
         if (/^\/[a-z]:\//i.test(directory) && (!url.hostname || url.hostname === 'localhost')) {
-          updateDirectory(directory.slice(1).replaceAll('/', '\\'));
+          followDirectory(directory.slice(1).replaceAll('/', '\\'));
         } else if (profile === 'wsl') {
-          updateDirectory(directory);
+          followDirectory(directory);
         }
       }
     } catch {}
     return true;
   });
   fit.fit();
-  const restart = button('Restart', start, 'Restart shell');
+  const restart = button('', start);
   restart.className = 'pane-restart';
   restart.hidden = true;
   pane.querySelector('.pane-actions').prepend(restart);
+  function offerStart(text = command ? 'Run' : 'Restart') {
+    restart.textContent = text;
+    restart.title = text + ' ' + (command ? options.name : remote?.name || 'shell') + ' (Ctrl+Shift+R)';
+    restart.setAttribute('aria-label', restart.title);
+    restart.hidden = false;
+  }
   let started;
   function start() {
     restart.hidden = true;
-    restart.textContent = 'Restart';
     session.state = 'Starting';
     describe();
-    started = window.jov.start(id, { profile, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote }).then(directory => {
+    started = window.jov.start(id, { profile, command, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote }).then(directory => {
       if (signal.aborted) return;
       updateDirectory(session.directory || directory || '');
       if (!remote && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
@@ -624,28 +703,40 @@ function initializeTerminal({ tab, pane, record, signal }) {
       if (terminals.has(id)) {
         session.state = 'Failed';
         describe();
-        term.writeln('Could not start shell. ' + error.message);
-        restart.hidden = false;
+        term.writeln((command ? 'Could not run ' + options.name + '. ' : 'Could not start shell. ') + error.message);
+        offerStart();
       }
     });
     if (tab === active && tab.current === pane) term.focus();
   }
+  // Windows shells report Ctrl+C as an ordinary failure, so a recent one labels the command as stopped.
+  let interrupted = -Infinity;
+  if (command) term.onData(value => { if (value === '\x03') interrupted = performance.now(); });
   term.onData(value => started?.then(() => { if (!signal.aborted) return window.jov.input(id, value); }).catch(report));
   term.onResize(({ cols, rows }) => {
     started?.then(() => { if (!signal.aborted) return window.jov.resize(id, cols, rows); }).catch(report);
     if (activeSession() === session) $('grid-status').textContent = cols + ' × ' + rows;
   });
   session.onExit = code => {
-    session.state = 'Exited';
+    const stopped = performance.now() - interrupted < 10000;
+    session.state = !command ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
     describe();
-    term.writeln('\r\nShell exited (' + code + ').');
-    restart.hidden = false;
+    term.writeln('\r\n' + (!command ? 'Shell exited (' + code + ').' :
+      options.name + (stopped ? ' stopped.' : code === 0 ? ' finished.' : ' ended with exit code ' + code + '.')));
+    offerStart();
   };
   function initialize() {
+    if (waiting) {
+      session.state = 'Ready';
+      offerStart();
+      term.writeln(command);
+      term.writeln('Reopened with the workspace. Choose Run or press Ctrl+Shift+R to start it.');
+      if (session.directory) pane.querySelector('.pane-title').title = command + '\n' + session.directory;
+      return describe();
+    }
     if (!deferredRemotes.delete(record)) return start();
     session.state = 'Disconnected';
-    restart.textContent = 'Connect';
-    restart.hidden = false;
+    offerStart('Connect');
     term.writeln('Reopened from your last session. Choose Connect to start SSH.');
     describe();
   }
@@ -699,6 +790,7 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   $('workspace').append(page);
   tabs.push(tab);
   if (restored?.background) setTabBackground(tab, restored.background);
+  tab.media = backgroundMediaId(restored?.media);
   if (layout) {
     page.hidden = true;
     restoreLayout(tab, layout, pane => page.append(pane));
@@ -713,6 +805,14 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
     addTerminal(tab, undefined, { ...options, directory });
   }
   return tab;
+}
+
+// Runs a waiting or finished command, restarts an exited shell, or connects a waiting SSH block.
+function runBlock() {
+  const control = active.current?.querySelector('.pane-restart');
+  if (!control) report('Focus a terminal or command block first.');
+  else if (control.hidden) report('This block is already running.');
+  else control.click();
 }
 
 function find(next, incremental = false) {
@@ -797,7 +897,8 @@ function restoreLayout(tab, layout, mount) {
   restoreLayout(tab, layout.second, pane => split.append(pane));
 }
 
-function fillList(select, values, placeholder) {
+function fillList(select, values, placeholder, detail) {
+  if (select instanceof LibraryList) return select.fill(values, detail);
   select.replaceChildren(new Option(placeholder, ''));
   for (const entry of values) select.add(new Option(entry.name, entry.id));
 }
@@ -817,8 +918,8 @@ function deleteNamed(values, key, select) {
   if (index === -1) return;
   values.splice(index, 1);
   localStorage.setItem(key, JSON.stringify(values));
-  select.selectedOptions[0].remove();
   select.value = '';
+  select.fill(values);
   select.dispatchEvent(new Event('change'));
 }
 
@@ -844,15 +945,27 @@ $('query').oninput = () => find(true, true);
 $('find-prev').onclick = () => find(false);
 $('find-close').onclick = hideFind;
 $('find-bar').onsubmit = event => { event.preventDefault(); find(true); };
+const workspaceDetail = entry => {
+  const count = Array.isArray(entry.layout) ? entry.layout.length : 0;
+  return count + (count === 1 ? ' tab' : ' tabs');
+};
 function openWorkspaces() {
-  fillList($('workspace-list'), workspaces, 'Select a workspace');
-  $('workspace-name').value = space.name;
+  fillList($('workspace-list'), workspaces, '', workspaceDetail);
+  $('workspace-list').value = '';
+  $('workspace-list').onchange();
   $('workspace-icon').value = space.icon;
   $('workspace-color').value = space.color;
   $('workspace-dialog').showModal();
 }
 $('workspace-list').onchange = () => {
-  $('workspace-name').value = workspaces.find(entry => entry.id === $('workspace-list').value)?.name || space.name;
+  const entry = workspaces.find(item => item.id === $('workspace-list').value);
+  $('workspace-name').value = entry?.name || space.name;
+  $('workspace-open').disabled = $('workspace-delete').disabled = !entry;
+};
+$('workspace-new').onclick = () => {
+  $('workspace-list').value = '';
+  $('workspace-list').onchange();
+  $('workspace-name').focus();
 };
 $('workspace-form').onsubmit = event => {
   event.preventDefault();
@@ -866,12 +979,12 @@ $('workspace-form').onsubmit = event => {
     return;
   }
   const look = { name, icon: $('workspace-icon').value, color: $('workspace-color').value };
-  const snapshot = { id, ...look, ...captured };
+  const snapshot = { id, ...look, project: space.project, ...captured };
   try {
     normalizeWorkspace(snapshot);
     saveNamed(workspaces, 'workspaces', snapshot);
   } catch (error) { report(error); return; }
-  fillList($('workspace-list'), workspaces, 'Select a workspace');
+  fillList($('workspace-list'), workspaces, '', workspaceDetail);
   $('workspace-list').value = id;
   if (!spaces.some(item => item !== space && item.id === id)) space.id = id;
   Object.assign(space, look);
@@ -889,22 +1002,30 @@ $('workspace-delete').onclick = () => {
   if (!$('workspace-list').value || !window.confirm('Delete the selected workspace?')) return;
   deleteNamed(workspaces, 'workspaces', $('workspace-list'));
 };
+const sshDetail = entry => (entry.user ? entry.user + '@' : '') + entry.host + (entry.port ? ':' + entry.port : '');
 function openSsh() {
-  fillList($('ssh-list'), sshProfiles, 'New profile');
+  fillList($('ssh-list'), sshProfiles, '', sshDetail);
   $('ssh-list').onchange();
   $('ssh-dialog').showModal();
 }
 $('ssh-list').onchange = () => {
   const ssh = sshProfiles.find(item => item.id === $('ssh-list').value);
   for (const key of ['name', 'host', 'user', 'port']) $('ssh-' + key).value = ssh?.[key] ?? '';
+  $('ssh-delete').disabled = !ssh;
+};
+$('ssh-new').onclick = () => {
+  $('ssh-list').value = '';
+  $('ssh-list').onchange();
+  $('ssh-name').focus();
 };
 $('ssh-form').onsubmit = event => {
   event.preventDefault();
   const profile = readSsh();
   if (!profile) return;
   saveNamed(sshProfiles, 'sshProfiles', profile);
-  fillList($('ssh-list'), sshProfiles, 'New profile');
+  fillList($('ssh-list'), sshProfiles, '', sshDetail);
   $('ssh-list').value = profile.id;
+  $('ssh-delete').disabled = false;
 };
 $('ssh-connect').onclick = () => {
   const remote = readSsh();
@@ -952,6 +1073,115 @@ $('font').onchange = () => {
   applySettings();
 };
 $('settings').onclick = () => $('preferences').showModal();
+
+// Updates: the main process reports its state; the About page and a small notice show it.
+let updateDismissed = false;
+function updateText(status) {
+  return {
+    unavailable: status.message, idle: 'Not checked yet.', checking: 'Checking…', current: 'JovTerm is up to date.',
+    downloading: 'Downloading ' + status.next + (status.percent ? ' · ' + status.percent + '%' : '') + '…',
+    ready: 'Version ' + status.next + ' is ready. It installs when you restart or quit.', error: 'Could not check. ' + status.message,
+  }[status.state] || '';
+}
+
+function showUpdate(status) {
+  if (!status) return;
+  $('app-version').textContent = 'Version ' + status.version;
+  $('update-state').textContent = updateText(status);
+  $('update-check').disabled = ['unavailable', 'checking', 'downloading'].includes(status.state);
+  $('update-install').hidden = status.state !== 'ready';
+  const notice = $('update-notice');
+  notice.querySelector('span').textContent = 'JovTerm ' + status.next + ' is ready to install.';
+  notice.hidden = status.state !== 'ready' || updateDismissed;
+}
+
+function initUpdates() {
+  const install = () => window.jov.installUpdate().catch(report);
+  $('auto-update').checked = settings.autoUpdate;
+  $('auto-update').onchange = () => {
+    settings.autoUpdate = $('auto-update').checked;
+    saveSettings();
+    window.jov.configureUpdates(settings.autoUpdate).catch(report);
+  };
+  $('update-check').onclick = () => window.jov.checkForUpdates().then(showUpdate).catch(report);
+  $('update-install').onclick = install;
+  $('update-notice').querySelector('.primary').onclick = install;
+  $('update-notice').querySelector('[data-icon]').onclick = () => { updateDismissed = true; $('update-notice').hidden = true; };
+  $('open-repo').onclick = () => window.jov.openLink('https://github.com/jovev961/jovterm').catch(report);
+  window.jov.onUpdateStatus(showUpdate);
+  window.jov.updateStatus().then(showUpdate).catch(() => {});
+  window.jov.configureUpdates(settings.autoUpdate).catch(() => {});
+}
+
+function showBackgroundSettings() {
+  $('background-name').textContent = settings.backgroundMedia
+    ? settings.backgroundName || 'Custom' : 'None. Tabs can also choose their own from the tab menu.';
+  $('background-clear').disabled = !settings.backgroundMedia;
+  $('background-fit').value = settings.backgroundFit;
+  $('background-opacity').value = settings.backgroundOpacity;
+  $('background-dim').value = settings.backgroundDim;
+  $('background-opacity-value').value = settings.backgroundOpacity + '%';
+  $('background-dim-value').value = settings.backgroundDim + '%';
+  $('background-blur').checked = settings.backgroundBlur;
+  const named = settings.backgroundMedia;
+  if (named) {
+    mediaSize(named).then(size => {
+      const quality = mediaQuality(named, size);
+      if (quality && settings.backgroundMedia === named) $('background-name').textContent = (settings.backgroundName || 'Custom') + ' · ' + quality;
+    });
+  }
+  $('background-rotate').value = String(settings.mediaRotation[backdropMedia] || 0);
+  $('background-rotate').disabled = !backdropMedia;
+}
+
+function setBackground(values) {
+  Object.assign(settings, values);
+  saveSettings();
+  showBackgroundSettings();
+  updateBackdrop();
+}
+
+function initBackgroundSettings() {
+  showBackgroundSettings();
+  $('background-choose').onclick = async () => {
+    try {
+      const chosen = await window.jov.chooseBackground();
+      if (chosen) setBackground({ backgroundMedia: chosen.id, backgroundName: chosen.name });
+    } catch (error) { report(error); }
+  };
+  $('background-clear').onclick = () => setBackground({ backgroundMedia: '', backgroundName: '' });
+  $('background-link').onclick = () => openBackgroundLink();
+  initBackgroundLink();
+  $('background-fit').onchange = () => setBackground({ backgroundFit: $('background-fit').value });
+  $('background-rotate').onchange = () => rotateBackdrop(Number($('background-rotate').value));
+  // Sliders preview while dragging and save once they are released.
+  for (const [id, key] of [['background-opacity', 'backgroundOpacity'], ['background-dim', 'backgroundDim']]) {
+    $(id).oninput = () => {
+      settings[key] = Number($(id).value);
+      $(id + '-value').value = settings[key] + '%';
+      updateBackdrop();
+    };
+    $(id).onchange = () => setBackground({ [key]: Number($(id).value) });
+  }
+  $('background-blur').onchange = () => setBackground({ backgroundBlur: $('background-blur').checked });
+}
+
+// Copies that no setting, saved workspace, or open tab uses are removed once per launch.
+function pruneBackgrounds() {
+  const keep = new Set([settings.backgroundMedia]);
+  const collect = layout => { for (const tab of Array.isArray(layout) ? layout : []) keep.add(tab?.media); };
+  for (const entry of workspaces) collect(entry?.layout);
+  for (const item of spaces) {
+    for (const tab of item.tabs) keep.add(tab.media);
+    collect(item.pending?.layout);
+  }
+  for (const tab of tabs) keep.add(tab.media);
+  try { for (const item of JSON.parse(localStorage.getItem('session'))?.spaces || []) collect(item?.layout); } catch {}
+  try { collect(JSON.parse(localStorage.getItem('sessionBackup'))?.layout); } catch {}
+  for (const id of Object.keys(settings.mediaRotation)) if (!keep.has(id)) delete settings.mediaRotation[id];
+  saveSettings();
+  window.jov.pruneBackgrounds([...keep].filter(id => backgroundMediaId(id, false)).slice(0, 1024)).catch(() => {});
+}
 $('rename-form').onsubmit = event => {
   event.preventDefault();
   const name = $('tab-name').value.trim();
@@ -1018,6 +1248,9 @@ window.addEventListener('keydown', event => {
   else if (event.code === 'KeyB') toggleWidgetBar();
   else if (event.code === 'KeyN') openPalette('blocks');
   else if (event.code === 'KeyO') openSpaceMenu();
+  else if (event.code === 'KeyG') openProjectMenu();
+  else if (event.code === 'KeyS') openPalette('snippets');
+  else if (event.code === 'KeyR') runBlock();
   else if (event.code === 'KeyM') setMaximized(active, active.maximized ? undefined : active.current);
   else if (event.code === 'KeyD') splitActive('horizontal');
   else if (event.code === 'KeyE') splitActive('vertical');
@@ -1042,6 +1275,12 @@ document.addEventListener('visibilitychange', () => {
   if (active) syncWidgets(active);
 });
 applySettings();
+initCommands();
+initProjects();
 initChrome();
+initBackgroundSettings();
+initUpdates();
 restoreSession();
+updateBackdrop();
+pruneBackgrounds();
 window.addEventListener('pagehide', saveSession);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, dialog, clipboard, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, clipboard, shell, protocol } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { createHelper } = require('./src/main/helper');
@@ -6,6 +6,15 @@ const Grants = require('./src/main/grants');
 const registerFiles = require('./src/main/files');
 const registerMetrics = require('./src/main/metrics');
 const registerTerminals = require('./src/main/terminal');
+const registerBackgrounds = require('./src/main/backgrounds');
+const registerUpdates = require('./src/main/updates');
+
+// Background media is served from the app's own copies over a scheme that supports range requests for video.
+// Verification harnesses register it themselves, because they load this file after the app is ready.
+if (!app.isReady()) protocol.registerSchemesAsPrivileged([registerBackgrounds.privilegedScheme]);
+
+// The installed app is named JovTerm, but keeps the settings, workspaces and backgrounds of `npm start`.
+if (app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'jovterm'));
 
 let win;
 
@@ -99,6 +108,8 @@ async function readPreview(filename) {
   return registerFiles.readFile(real);
 }
 
+const updates = registerUpdates({ app, handle, send });
+handle('app:version', () => app.getVersion());
 const filesystem = registerFiles({ handle, send, grants: filesystemGrants, getWindow: () => win });
 
 // A second window would share storage and overwrite the saved session, so focus the first one.
@@ -115,6 +126,7 @@ app.whenReady().then(async () => {
   // The default menu binds Ctrl+R and Ctrl+W, which would reload or close every running shell.
   Menu.setApplicationMenu(null);
   await filesystemGrants.load();
+  registerBackgrounds({ handle, protocol, dialog, getWindow: () => win, directory: path.join(app.getPath('userData'), 'backgrounds') });
   win = new BrowserWindow({
     title: 'JovTerm', width: 1200, height: 800, minWidth: 650, minHeight: 420,
     icon: path.join(__dirname, 'assets', 'jovterm.png'),
@@ -141,10 +153,14 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('closed', () => {
     win = undefined;
+    updates.stop();
     filesystem.stopAll();
     monitoring.stopAll();
     terminals.stopAll();
   });
   win.loadFile(path.join(__dirname, 'index.html'));
 });
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', async () => {
+  await terminals.settled();
+  app.quit();
+});

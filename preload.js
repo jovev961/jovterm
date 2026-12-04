@@ -33,6 +33,20 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('metrics:sample', listener);
     return () => ipcRenderer.removeListener('metrics:sample', listener);
   },
+  chooseBackground: () => ipcRenderer.invoke('background:choose'),
+  pruneBackgrounds: keep => ipcRenderer.invoke('background:prune', keep),
+  backgroundFromLink: url => ipcRenderer.invoke('background:fetch', url),
+  cancelBackgroundLink: () => ipcRenderer.invoke('background:cancel'),
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  configureUpdates: enabled => ipcRenderer.invoke('update:configure', enabled),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  onUpdateStatus: callback => {
+    const listener = (_, status) => callback(status);
+    ipcRenderer.on('update:status', listener);
+    return () => ipcRenderer.removeListener('update:status', listener);
+  },
   openLink: url => ipcRenderer.invoke('link:open', url),
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   writeClipboard: value => ipcRenderer.invoke('clipboard:write', value),

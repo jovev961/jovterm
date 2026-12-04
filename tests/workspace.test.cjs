@@ -14,7 +14,7 @@ const leaf = (id, extra) => ({ id, type: 'terminal', version: 1, config: {}, con
 
 test('legacy layouts migrate to widget records', () => {
   const [tab] = normalize({ layout: [{ title: 'Old', root: { orientation: 'vertical', ratio: 95, first: { profile: 'cmd' }, second: {} } }] });
-  assert.equal(tab.root.ratio, 85);
+  assert.equal(tab.root.ratio, 90);
   assert.deepEqual([tab.root.first.type, tab.root.first.config.profile], ['terminal', 'cmd']);
 });
 
@@ -31,4 +31,11 @@ test('invalid layouts are rejected before anything opens', () => {
     { version: 1, layout: [{ root: { orientation: 'vertical', ratio: 50, first: leaf('a'), second: leaf('a') } }] }]) {
     assert.throws(() => normalize(entry));
   }
+});
+
+test('tab background media survives only as an app copy id or none', () => {
+  const id = '0f8fad5b-d9cb-469f-a165-70867728950e.webm';
+  const layout = [id, 'none', '../secret.png', 'C:/x.png', 7].map((media, index) => ({ root: leaf('m' + index), media }));
+  assert.deepEqual(normalize({ version: 2, layout }).map(tab => tab.media), [id, 'none', undefined, undefined, undefined]);
+  assert.equal(context.backgroundMediaId('none', false), undefined);
 });

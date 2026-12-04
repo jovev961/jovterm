@@ -1,5 +1,27 @@
 # JovTerm verification
 
+## Wave phase 2: commands, snippets, and projects
+
+`npm run check` and `npm test` (17 tests) passed on the final code. `verify:shell` passed once on the final code. A planned series of ten, `verify:widgets`, `verify:monitoring`, and the three benchmark runs after the phase were stopped by low memory on the host and **have not run on the final code**.
+
+`verify:shell` now also runs real PowerShell and Command Prompt commands with quotes, pipes, `&`, variables, and non-ASCII text, and checks exit codes, Ctrl+C, and Run again. It checks widget bar order and cleanup, that inserting a snippet does not run it, the multi-line refusal, project workspaces, linked items, and deletion. After a reload it checks that only a command allowed by the library starts by itself.
+
+Defects found by this work:
+
+- A command that exited before its first output raised `Cannot resize a pty that has already exited` in a blocking dialog. Reproduced in `tests/terminal.test.cjs` and fixed by applying the size after the first output.
+- Exited shells leaked memory, a thread, and a console host. Fixed and covered by the same test. See [PERFORMANCE.md](PERFORMANCE.md).
+- Closing the app sometimes aborted the process. The phase 1 commit failed this way in 2 of 12 runs, one of them before the suite finished. Its suite with only the new terminal module exited abnormally in 8 of 34 runs, one of them a hang. After the app waits for closed shells before quitting, all 34 runs exited cleanly. The wait took 104 to 248 ms with the window already closed.
+
+One intermittent failure is unexplained. A Phase 1 step that types into a parked shell timed out once in 18 runs of the suite before the exit fix. It did not recur in 12 runs of the phase 1 commit or in 68 runs of that commit's suite with the new terminal module. The suite now prints every terminal's contents on a timeout. One other run failed on a screenshot with `UnknownVizError` from Electron.
+
+| Surface | Captures |
+| --- | --- |
+| Running command | [Graphite](screenshots/wave/command-running-dark.png), [Porcelain](screenshots/wave/command-running-light.png), [Midnight](screenshots/wave/command-running-midnight.png) |
+| Other states | [failed](screenshots/wave/command-failed.png), [waiting](screenshots/wave/command-waiting.png), [compact](screenshots/wave/command-compact.png) |
+| Dialogs and menus | [command](screenshots/wave/command-dialog.png), [snippet](screenshots/wave/snippet-dialog.png), [snippet picker](screenshots/wave/snippet-picker.png), [project actions](screenshots/wave/project-options.png) |
+
+The project dialog and menu are captured in all three themes as `project-dialog-*.png` and `project-menu-*.png`. Not checked: WSL commands beyond their arguments, because this PC has only Docker's internal distribution, a snippet into an SSH session, native folder pickers, and a screen reader. The Web Interface Guidelines informed the dialogs. The `design-taste-frontend` and `playwright-cli` skills are not installed, so Electron drove input and captures.
+
 ## Wave layout, phases 0 and 1
 
 Run `npm run check`, `npm test`, `npm run verify:shell`, `npm run verify:widgets`, and `npm run verify:monitoring`. All passed on Windows 26200. Suites write captures to `screenshots/wave/` and leave the earlier reference captures untouched.
@@ -13,6 +35,8 @@ Run `npm run check`, `npm test`, `npm run verify:shell`, `npm run verify:widgets
 | Graphite | [1280 × 800](screenshots/wave/shell-dark-wide.png) | [760 × 530](screenshots/wave/shell-dark-compact.png) |
 | Porcelain | [1280 × 800](screenshots/wave/shell-light-wide.png) | [760 × 530](screenshots/wave/shell-light-compact.png) |
 | Midnight | [1280 × 800](screenshots/wave/shell-midnight-wide.png) | [760 × 530](screenshots/wave/shell-midnight-compact.png) |
+
+Background media: [settings](screenshots/wave/backdrop-settings.png), [Graphite](screenshots/wave/backdrop-dark.png), [Porcelain](screenshots/wave/backdrop-light.png), [Midnight](screenshots/wave/backdrop-midnight.png), [blur](screenshots/wave/backdrop-blur.png), and [tab video](screenshots/wave/backdrop-video.png). `verify:shell` draws a test image and WebM, checks the scheme refuses other paths, per-tab override and hiding, video playback, and release of the media element.
 
 Also captured: [magnified block](screenshots/wave/shell-magnified.png), [launcher](screenshots/wave/shell-launcher.png), [workspaces](screenshots/wave/shell-workspaces.png), [tab background](screenshots/wave/shell-background.png), [tab menu](screenshots/wave/shell-tab-menu.png), and [settings](screenshots/wave/shell-settings.png).
 
@@ -110,3 +134,5 @@ These measurements are from one Windows machine using an isolated profile with t
 The original PTY registration defect prevented a comparable baseline for terminal I/O. The measurements cover a short synthetic run. Longer sessions, IME behavior, and memory over time need further measurement. The default node-pty backend emitted an `AttachConsole failed` cleanup diagnostic during the run. All tracked shells had exited by the process check. The bundled alternative ConPTY backend crashed under this workload and was reverted.
 
 The installed accessibility guidelines informed the implementation and review. The bundled design references covered Linear, Raycast, Cursor, and Warp. Wave's workspace documentation informed navigation. The dedicated `awesome-design-md`, `design-taste-frontend`, and `playwright-cli` skills were unavailable locally. The Windows computer-use helper could not connect to its native pipe, so verification used Electron's desktop capture, input, and renderer APIs. React guidance was inapplicable to this plain JavaScript renderer.
+
+`verify:shell` drags both dividers of a stacked column beside a File Explorer and checks that only the blocks touching the held divider change size. Capture: `screenshots/wave/shell-resize.png`.

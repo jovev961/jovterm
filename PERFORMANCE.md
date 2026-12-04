@@ -176,4 +176,23 @@ The trial attached `@xterm/addon-webgl` 0.19.0 to visible terminals and released
 
 One `--monitoring` run passed on the new layout. Four monitoring widgets used 481.0 MiB and 8.9% CPU. Magnifying the terminal over them released every lease. Memory retained after closing panes is still unexplained and remains the next performance investigation. Raw reports are in [performance/wave](performance/wave/).
 
+### Phase 2 commands, snippets, and projects
+
+Three runs before the phase passed every gate ([phase2-before-1.json](performance/wave/phase2-before-1.json) to `phase2-before-3.json`). Medians were 735.1 ms startup, 30.3 ms input, 296.0 / 390.8 / 493.2 MiB for one / four / eight panes, a 782.4 ms burst, 41.3 MiB churn growth, 142.8 ms restore, 112.7 ms for 30 switches, and 415.3 MiB settled. **The matching runs after the phase are still outstanding.** The host ran low on memory and the run was stopped, so no before/after comparison exists yet.
+
+Shells and commands that exited by themselves were never released by node-pty 1.1.0, because it frees them only in `kill()`. Thirty short `cmd` commands in a plain Node process, sampled 7 seconds after each batch of ten:
+
+| After 30 exits | Before | After |
+| --- | ---: | ---: |
+| Private memory (17 MiB at start) | 454 MiB | 21 MiB |
+| Threads (13 at start) | 41 | 11 |
+| Surviving `conhost.exe` | 30 | 0 |
+| Process handles (192 at start) | 623 | 293 |
+
+The After column was measured on a scratch copy with the same release steps. About three native handles per exit remain inside node-pty. The benchmark closes panes instead of letting shells exit, so this does not explain the memory it retains.
+
 Three runs after the File Explorer rebuild passed every gate ([performance/wave/explorer-1.json](performance/wave/explorer-1.json) to `explorer-3.json`). Medians were 704.4 ms startup, 30.1 ms input, 293.4 / 388.7 / 491.4 MiB for one / four / eight panes, and a 685.1 ms burst. Four-terminal restore measured 309.1 ms (270.9 to 314.2) against 143.8 ms in the Phase 1 runs and 273.2 ms in the original baseline. The workload opens no explorer, and restore time has varied between sessions, but the cause was not isolated. Recheck it with the pane-retention investigation.
+
+## UI refresh and background media
+
+One clean run with terminals always transparent ([ui-transparent-terminals.json](performance/wave/ui-transparent-terminals.json)) passed every gate but measured a 1123 ms burst, against 773–891 ms in `phase2-before-*`; an earlier run of the same build measured 1029 ms. Terminals therefore use a transparent canvas only while a background image or video is shown, and the default path keeps the opaque canvas. **The after-change runs for the default path are still outstanding:** later runs on 2026-12-04 overlapped heavy IDE and browser load (startup up to 1952 ms, idle CPU about 19%) and were discarded. Background media itself (image, video, blur) has not been benchmarked; measure it separately before relying on it for long sessions.

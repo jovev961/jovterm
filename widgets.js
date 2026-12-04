@@ -21,6 +21,13 @@ function widgetRecord(type, config, context, id = crypto.randomUUID()) {
   return { id, type, version: widgetRegistry.get(type).version, config, context };
 }
 
+// A tab's own background image or video: a copy in the app's background folder, or 'none' to hide the
+// default one. Anything else reads as no override, so older and newer layouts open either way.
+const backgroundMediaPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|gif|webp|avif|bmp|mp4|m4v|webm)$/;
+function backgroundMediaId(value, allowNone = true) {
+  return typeof value === 'string' && (backgroundMediaPattern.test(value) || (allowNone && value === 'none')) ? value : undefined;
+}
+
 function normalizeWorkspace(entry) {
   if (entry?.version !== undefined && ![1, workspaceVersion].includes(entry.version)) throw new Error('Unsupported workspace version.');
   if (!Array.isArray(entry?.layout) || !entry.layout.length || entry.layout.length > 64) throw new Error('Invalid workspace tabs.');
@@ -30,7 +37,7 @@ function normalizeWorkspace(entry) {
     if (!node || typeof node !== 'object' || depth > 16 || ++nodes > 511) throw new Error('Invalid workspace layout.');
     if (node.first || node.second) {
       if (!['vertical', 'horizontal'].includes(node.orientation) || !Number.isFinite(node.ratio)) throw new Error('Invalid workspace split.');
-      return { orientation: node.orientation, ratio: Math.max(15, Math.min(85, node.ratio)),
+      return { orientation: node.orientation, ratio: Math.max(10, Math.min(90, node.ratio)),
         first: read(node.first, depth + 1), second: read(node.second, depth + 1) };
     }
     if (!node.type && entry.version === undefined) {
@@ -50,6 +57,7 @@ function normalizeWorkspace(entry) {
     root: read(tab?.root, 0), current: tab?.current, maximized: tab?.maximized,
     renamed: typeof tab?.renamed === 'boolean' ? tab.renamed : undefined,
     background: typeof tab?.background === 'string' ? tab.background : undefined,
+    media: backgroundMediaId(tab?.media),
   }));
 }
 

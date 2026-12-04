@@ -38,6 +38,9 @@ const glyphs = {
   magnify: '<path d="M12 4h4v4M8 16H4v-4m12-8-5 5m-7 7 5-5"/>',
   restore: '<path d="M16 8h-4V4M4 12h4v4m4-8 4-4M8 12l-4 4"/>',
   grid: '<path d="M4 4h5v5H4zm7 0h5v5h-5zM4 11h5v5H4zm9.5 0v5M11 13.5h5"/>',
+  run: '<path d="M6.5 4.5v11l9-5.5Z"/>',
+  snippet: '<path d="m7 6-4 4 4 4m6-8 4 4-4 4"/>',
+  project: '<path d="M3 5h5l2 2h7v9H3V5Z"/><path d="m8 10.5 1.6 1.5L8 13.5m3.4 0h1.6"/>',
   options: '<circle cx="5" cy="10" r=".6"/><circle cx="10" cy="10" r=".6"/><circle cx="15" cy="10" r=".6"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
@@ -145,12 +148,25 @@ function group(container, title, rows, fallback) {
   container.append(list);
 }
 
-// The widget bar lists every registered widget. Preferences store only its order and hidden entries,
-// so widgets added in later versions appear without a migration.
+// The widget bar lists every registered widget, projects, and saved commands. Preferences store only its
+// order and hidden entries, so widgets added in later versions appear without a migration.
+function widgetBarItems() {
+  const items = new Map([...widgetRegistry].map(([type, { label, short, icon: symbol }]) =>
+    [type, { title: 'Open ' + label, short: short || label, symbol, launch: () => launchWidget(type) }]));
+  items.set('projects', { title: 'Open Projects', short: 'projects', symbol: 'project', launch: openProjectMenu, menu: 'project-menu' });
+  for (const entry of savedCommands) {
+    items.set('command:' + entry.id, { title: 'Run ' + entry.name, short: entry.name, symbol: entry.icon, launch: () => launchCommand(entry), entry });
+  }
+  return items;
+}
+
 function widgetBarTypes(includeHidden = false) {
-  const order = settings.widgetOrder.filter(type => widgetRegistry.has(type));
-  const types = [...order, ...[...widgetRegistry.keys()].filter(type => !order.includes(type))];
-  return includeHidden ? types : types.filter(type => !settings.widgetHidden.includes(type));
+  const items = widgetBarItems();
+  const order = settings.widgetOrder.filter(type => items.has(type));
+  const types = [...order, ...[...items.keys()].filter(type => !order.includes(type))];
+  if (includeHidden) return types;
+  const linked = linkedEntries(savedCommands);
+  return types.filter(type => !settings.widgetHidden.includes(type) && (!items.get(type).entry || linked.includes(items.get(type).entry)));
 }
 
 function moveWidgetType(type, target) {
@@ -183,9 +199,11 @@ function renderWidgetBar() {
     return control;
   };
   list.replaceChildren();
+  const items = widgetBarItems();
   for (const type of widgetBarTypes()) {
-    const definition = widgetRegistry.get(type);
-    const control = entry(definition.icon, definition.short || definition.label, 'Open ' + definition.label, () => launchWidget(type));
+    const item = items.get(type);
+    const control = entry(item.symbol, item.short, item.title, item.menu ? null : item.launch);
+    if (item.menu) control.popoverTargetElement = $(item.menu);
     control.dataset.widgetType = type;
     control.draggable = true;
     control.ondragstart = event => {
@@ -219,14 +237,16 @@ function renderWidgetBar() {
 function widgetBarMenu(type, x, y) {
   const types = widgetBarTypes();
   const index = types.indexOf(type);
+  const item = widgetBarItems().get(type);
   const rows = [
-    actionRow('plus', 'Open ' + widgetRegistry.get(type).label, () => launchWidget(type)),
+    actionRow(item.entry ? 'run' : 'plus', item.title, item.launch),
     actionRow('up', 'Move Up', () => moveWidgetType(type, types[index - 1])),
     actionRow('down', 'Move Down', () => moveWidgetType(type, types[index + 2])),
     actionRow('close', 'Remove from Bar', () => hideWidgetType(type, true)),
   ];
   rows[1].disabled = index === 0;
   rows[2].disabled = index === types.length - 1;
+  if (item.entry) rows.push(actionRow('edit', 'Edit Command…', () => openCommands(item.entry)));
   showMenu($('widget-bar-menu'), rows, x, y);
 }
 
@@ -262,18 +282,35 @@ const commands = [
   ['Close workspace', 'close', '', () => closeSpace()],
   ['Save or edit workspace', 'stack', '', () => openWorkspaces()],
   ['Manage SSH profiles', 'remote', '', () => openSsh()],
+  ['Open projects', 'project', 'Ctrl+Shift+G', () => openProjectMenu()],
+  ['Manage projects', 'project', '', () => openProjects()],
+  ['Insert snippet', 'snippet', 'Ctrl+Shift+S', () => openPalette('snippets')],
+  ['Manage snippets', 'snippet', '', () => openSnippets()],
+  ['Run or restart block', 'run', 'Ctrl+Shift+R', () => runBlock()],
+  ['Manage saved commands', 'run', '', () => openCommands()],
   ['Toggle widget bar', 'collapse', 'Ctrl+Shift+B', () => toggleWidgetBar()],
   ['Show all widgets in the widget bar', 'grid', '', () => { settings.widgetHidden = []; saveSettings(); renderWidgetBar(); }],
   ['Toggle status bar', 'collapse', '', () => updateChromeSetting('showStatus', !settings.showStatus)],
   ['Toggle distraction-free mode', 'terminal', 'Ctrl+Shift+J', () => updateChromeSetting('zen', !settings.zen)],
   ['Settings', 'settings', '', () => $('preferences').showModal()],
+  ['Check for updates', 'refresh', '', () => window.jov.checkForUpdates().then(showUpdate).catch(report)],
 ];
 
+// Rows are [title, icon, shortcut, action, detail]. The detail is searched too. An action receives true
+// when Ctrl was held, which only snippets use.
 function commandResults() {
   const words = $('command-query').value.toLowerCase().trim().split(/\s+/);
   const blocks = paletteMode === 'blocks';
-  const matching = rows => rows.filter(([title]) => words.every(word => title.toLowerCase().includes(word)));
-  const widgets = [...widgetRegistry].filter(([, definition]) => !blocks || !definition.terminal).map(([type, definition]) =>
+  const matching = rows => rows.filter(([title, , , , detail = '']) => {
+    const text = (title + ' ' + detail).toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+  if (paletteMode === 'snippets') {
+    const rows = linkedEntries(snippets).map(entry => [entry.name, 'snippet', '', run => useSnippet(entry, run), entry.text]);
+    return [...matching(rows), ['Manage Snippets…', 'edit', '', () => openSnippets()]];
+  }
+  const saved = linkedEntries(savedCommands).map(entry => [(blocks ? '' : 'Run: ') + entry.name, entry.icon, '', () => launchCommand(entry), entry.command]);
+  const widgets = [...widgetRegistry].filter(([type]) => !blocks || type !== 'terminal').map(([type, definition]) =>
     [(blocks ? '' : 'Add Widget: ') + definition.label, definition.icon, '', () => launchWidget(type)]);
   const connections = sshProfiles.map(entry => {
     const options = { remote: entry, profile: 'powershell' };
@@ -282,16 +319,17 @@ function commandResults() {
   if (blocks) {
     const shells = Object.entries(profileNames).map(([profile, name]) =>
       [name, profile, '', () => addTerminal(active, undefined, { profile, directory: currentDirectory(active, profile) })]);
-    return matching([...shells, ...widgets, ...connections]);
+    return matching([...shells, ...widgets, ...saved, ...connections]);
   }
-  const saved = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
-  return matching([...commands, ...widgets, ...connections, ...saved]);
+  const folders = projects.map(entry => ['Open project: ' + entry.name, entry.icon, '', () => openProject(entry), entry.directory]);
+  const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
+  return matching([...commands, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
 }
 
-function executeCommand(command) {
+function executeCommand(command, alternate = false) {
   if (!command) return;
   $('palette').close();
-  command[3]();
+  command[3](alternate);
 }
 
 function highlightCommand() {
@@ -311,8 +349,8 @@ function renderCommands() {
   list.replaceChildren();
   commandIndex = 0;
   for (const command of commandResults()) {
-    const [title, symbol, shortcut] = command;
-    const row = actionRow(symbol, title, () => executeCommand(command));
+    const [title, symbol, shortcut, , detail] = command;
+    const row = actionRow(symbol, title, event => executeCommand(command, event.ctrlKey), detail?.slice(0, 200).replaceAll('\n', ' ⏎ '));
     row.className = 'command-row';
     row.id = 'command-' + list.childElementCount;
     row.setAttribute('role', 'option');
@@ -332,7 +370,10 @@ function renderCommands() {
 function openPalette(mode = 'all') {
   paletteMode = mode;
   $('command-query').value = '';
-  $('command-query').placeholder = mode === 'blocks' ? 'Add a block…' : 'Search commands…';
+  const label = { blocks: 'Add a block…', snippets: 'Search snippets…' }[mode] || 'Search commands…';
+  $('command-query').placeholder = label;
+  $('command-query').setAttribute('aria-label', label.slice(0, -1));
+  $('command-hint').hidden = mode !== 'snippets';
   $('palette').showModal();
   renderCommands();
   $('command-query').focus();
@@ -370,8 +411,196 @@ function tabMenu(tab, x, y) {
     if (name === (tab.background || '')) row.setAttribute('aria-current', 'true');
     actions.push(row);
   }
+  actions.push(actionRow('image', 'Image or Video for This Tab…', () => chooseTabMedia(tab)));
+  actions.push(actionRow('image', 'Image or Video from Link…', () => openBackgroundLink(tab)));
+  if (tab.media && tab.media !== 'none') {
+    actions.push(actionRow('close', 'Remove Tab Image', () => setTabMedia(tab, settings.backgroundMedia ? 'none' : undefined)));
+  }
+  if (tab.media && settings.backgroundMedia) actions.push(actionRow('restore', 'Use Default Image', () => setTabMedia(tab, undefined)));
+  else if (!tab.media && settings.backgroundMedia) actions.push(actionRow('eyeOff', 'Hide Default Image', () => setTabMedia(tab, 'none')));
+  if (tab === active && backdropMedia) {
+    actions.push(actionRow('refresh', 'Rotate Background 90°', () => rotateBackdrop(((settings.mediaRotation[backdropMedia] || 0) + 90) % 360)));
+  }
   showMenu($('tab-menu'), actions, x, y);
 }
+
+function setTabMedia(tab, media) {
+  tab.media = backgroundMediaId(media);
+  if (tab === active) updateBackdrop();
+  layoutChanged();
+}
+
+async function chooseTabMedia(tab) {
+  try {
+    const chosen = await window.jov.chooseBackground();
+    if (chosen && tabs.includes(tab)) setTabMedia(tab, chosen.id);
+  } catch (error) { report(error); }
+}
+
+// Turns the background showing now. The turn is saved for that file wherever it is used.
+function rotateBackdrop(turn) {
+  if (!backdropMedia) return;
+  if ([90, 180, 270].includes(turn)) settings.mediaRotation[backdropMedia] = turn;
+  else delete settings.mediaRotation[backdropMedia];
+  saveSettings();
+  updateBackdrop();
+  showBackgroundSettings();
+}
+
+// Downloads a background from a pasted link, for every tab or for the tab whose menu opened the dialog.
+// After applying, the dialog stays open to show the resolution and, for a pin that links to its
+// creator's page, to offer that page's version when it is sharper.
+let linkTab;
+let linkResult;
+function openBackgroundLink(tab) {
+  linkTab = tab;
+  linkResult = undefined;
+  $('link-target').value = tab ? 'tab' : 'all';
+  $('link-status').textContent = '';
+  $('link-original').hidden = true;
+  $('link-dialog').showModal();
+  $('link-url').select();
+}
+
+// Pixel size of a background file, read once per file from the file itself.
+const mediaSizes = new Map();
+function mediaSize(id) {
+  if (!mediaSizes.has(id)) {
+    mediaSizes.set(id, new Promise(resolve => {
+      const source = 'jov-media://media/' + id;
+      if (/\.(mp4|m4v|webm)$/.test(id)) {
+        const video = Object.assign(document.createElement('video'), { preload: 'metadata', muted: true });
+        video.onloadedmetadata = () => {
+          resolve(video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null);
+          video.removeAttribute('src');
+          video.load();
+        };
+        video.onerror = () => resolve(null);
+        video.src = source;
+      } else {
+        const image = new Image();
+        image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+        image.onerror = () => resolve(null);
+        image.src = source;
+      }
+    }));
+  }
+  return mediaSizes.get(id);
+}
+
+// "720 × 1280 · stretched 1.5× here" for the current window, fit, rotation and display scale.
+function mediaQuality(id, size) {
+  if (!size) return '';
+  const turned = [90, 270].includes(settings.mediaRotation[id]);
+  const [width, height] = turned ? [size.height, size.width] : [size.width, size.height];
+  const windowWidth = innerWidth * devicePixelRatio;
+  const windowHeight = Math.max(1, innerHeight - 40) * devicePixelRatio;
+  const scale = { cover: Math.max(windowWidth / width, windowHeight / height), contain: Math.min(windowWidth / width, windowHeight / height) }[settings.backgroundFit] ?? 1;
+  const text = size.width + ' × ' + size.height;
+  return scale > 1.05 ? text + ' · stretched ' + scale.toFixed(1) + '× here' : text + ' · sharp at this size';
+}
+
+function initBackgroundLink() {
+  const status = $('link-status');
+  const original = $('link-original');
+  const say = (text, error) => {
+    status.textContent = text;
+    status.toggleAttribute('data-error', Boolean(error));
+  };
+  const busy = value => {
+    $('link-submit').disabled = original.disabled = $('link-url').readOnly = value;
+    $('link-submit').textContent = value ? 'Downloading…' : 'Download';
+    $('link-cancel').textContent = value ? 'Cancel' : 'Close';
+  };
+  const failure = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const apply = result => {
+    if ($('link-target').value === 'tab') setTabMedia(tabs.includes(linkTab) ? linkTab : active, result.id);
+    else setBackground({ backgroundMedia: result.id, backgroundName: result.name });
+  };
+  const download = async value => {
+    busy(true);
+    say('Looking for the full-size file…');
+    try { return await window.jov.backgroundFromLink(value); } finally { busy(false); }
+  };
+  $('link-form').onsubmit = async event => {
+    event.preventDefault();
+    const value = $('link-url').value.trim();
+    if (!/^https:\/\/\S+$/i.test(value)) return invalidField($('link-url'), 'Paste an https:// link.');
+    original.hidden = true;
+    try {
+      linkResult = await download(value);
+      apply(linkResult);
+      say('Applied · ' + (mediaQuality(linkResult.id, await mediaSize(linkResult.id)) || 'size unknown'));
+      if (linkResult.source) {
+        original.textContent = 'Try Original from ' + linkResult.source.domain;
+        original.title = linkResult.source.url;
+        original.hidden = false;
+      }
+    } catch (error) { say(failure(error), true); }
+  };
+  // The creator's version replaces the pin's only when it has clearly more pixels.
+  original.onclick = async () => {
+    const pinned = linkResult;
+    if (!pinned?.source) return;
+    try {
+      const found = await download(pinned.source.url);
+      const [before, after] = await Promise.all([mediaSize(pinned.id), mediaSize(found.id)]);
+      original.hidden = true;
+      if (after && (!before || after.width * after.height > before.width * before.height * 1.2)) {
+        linkResult = { ...found, name: pinned.source.domain };
+        apply(linkResult);
+        say('Using the original · ' + mediaQuality(found.id, after));
+      } else say('The version on ' + pinned.source.domain + ' is not sharper. Keeping the pin’s version.');
+    } catch (error) { say(failure(error), true); }
+  };
+  $('link-cancel').onclick = () => $('link-dialog').close();
+  $('link-dialog').addEventListener('close', () => window.jov.cancelBackgroundLink().catch(() => {}));
+}
+
+// One media element at most, for the active tab: its own image or video, else the default one.
+let backdropMedia = '';
+function updateBackdrop() {
+  const root = document.documentElement;
+  const own = active?.media;
+  const media = own === 'none' ? '' : own || settings.backgroundMedia;
+  const backdrop = $('backdrop');
+  backdrop.dataset.fit = settings.backgroundFit;
+  backdrop.dataset.rotate = settings.mediaRotation[media] || 0;
+  if (media !== backdropMedia) queueMicrotask(showBackgroundSettings);
+  root.style.setProperty('--pane-alpha', settings.backgroundOpacity + '%');
+  root.style.setProperty('--backdrop-dim', settings.backgroundDim + '%');
+  root.toggleAttribute('data-blur', settings.backgroundBlur);
+  if (media === backdropMedia) return;
+  const shown = Boolean(backdropMedia);
+  backdropMedia = media;
+  root.toggleAttribute('data-backdrop', Boolean(media));
+  if (shown !== Boolean(media)) applySettings();
+  if (!media) return backdrop.replaceChildren();
+  const source = 'jov-media://media/' + media;
+  let node;
+  if (/\.(mp4|m4v|webm)$/.test(media)) {
+    node = document.createElement('video');
+    Object.assign(node, { muted: true, loop: true, playsInline: true, disablePictureInPicture: true, preload: 'auto' });
+    node.setAttribute('disableremoteplayback', '');
+    node.src = source;
+    node.onerror = () => report('The background video could not be played. Choose an MP4 (H.264) or WebM file.');
+    syncBackdropPlayback(node);
+  } else {
+    node = document.createElement('div');
+    node.style.backgroundImage = 'url("' + source + '")';
+  }
+  backdrop.replaceChildren(node);
+}
+
+// Video plays only while the window is visible and reduced motion is not requested.
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function syncBackdropPlayback(node = $('backdrop').querySelector('video')) {
+  if (!node) return;
+  if (document.visibilityState === 'visible' && !reducedMotion.matches) node.play().catch(() => {});
+  else node.pause();
+}
+document.addEventListener('visibilitychange', () => syncBackdropPlayback());
+reducedMotion.addEventListener('change', () => syncBackdropPlayback());
 
 function setTabBackground(tab, name) {
   tab.background = Object.hasOwn(tabBackgrounds, name) ? name : '';
@@ -433,7 +662,10 @@ function paneMetadata(pane, session) {
     node.append(text);
     meta.append(node);
   };
-  if (session.state !== 'running') part(session.state, 'pane-state');
+  if (session.state !== 'running') {
+    part(session.state, 'pane-state');
+    meta.firstElementChild.dataset.state = session.state;
+  }
   if (session.remote) part((session.remote.user ? session.remote.user + '@' : '') + session.remote.host, 'pane-path');
   else if (session.directory) {
     const parts = session.directory.split(/[\\/]/).filter(Boolean);
@@ -447,14 +679,14 @@ function statusMetadata() {
   const pane = active?.current;
   const widget = workspaceWidgets.get(pane);
   const definition = widgetRegistry.get(widget?.record.type);
-  const title = session ? session.remote?.name || profileNames[session.profile] : definition?.label || widget?.record.type || '';
+  const title = session ? session.name || session.remote?.name || profileNames[session.profile] : definition?.label || widget?.record.type || '';
   const label = $('session-status');
   label.replaceChildren();
   if (title) {
     const name = document.createElement('span');
     name.className = 'status-name';
     name.title = name.textContent = title;
-    label.append(icon(session ? session.remote ? 'remote' : session.profile : definition?.icon || 'stack'), name);
+    label.append(icon(session ? session.icon || (session.remote ? 'remote' : session.profile) : definition?.icon || 'stack'), name);
     if (session) {
       const scope = document.createElement('span');
       scope.className = 'status-scope';
@@ -525,7 +757,7 @@ function initChrome() {
     const results = commandResults();
     if (event.key === 'Enter' && event.target !== $('command-query')) return;
     event.preventDefault();
-    if (event.key === 'Enter') executeCommand(results[commandIndex]);
+    if (event.key === 'Enter') executeCommand(results[commandIndex], event.ctrlKey);
     else if (results.length) {
       commandIndex = (commandIndex + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length;
       $('command-query').focus({ preventScroll: true });
@@ -548,7 +780,17 @@ function initChrome() {
     positionPopup(spaceMenu, anchor.left, anchor.bottom + 4);
     (spaceMenu.querySelector('[aria-current]') || spaceMenu.querySelector('button')).focus();
   });
-  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu')]) menu.onkeydown = event => {
+  const projectMenu = $('project-menu');
+  projectMenu.addEventListener('beforetoggle', event => { if (event.newState === 'open') renderProjectMenu(); });
+  projectMenu.addEventListener('toggle', event => {
+    if (event.newState !== 'open') return;
+    const item = document.querySelector('[data-widget-type="projects"]');
+    const anchor = item?.getClientRects()[0];
+    if (anchor) positionPopup(projectMenu, anchor.left - projectMenu.offsetWidth - 6, anchor.top);
+    else positionPopup(projectMenu, $('space-switch').getBoundingClientRect().left, $('space-switch').getBoundingClientRect().bottom + 4);
+    (projectMenu.querySelector('[aria-current]') || projectMenu.querySelector('button')).focus();
+  });
+  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options')]) menu.onkeydown = event => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     const rows = [...menu.querySelectorAll('button:not(:disabled)')];
@@ -578,5 +820,88 @@ function initChrome() {
   }
   $('settings-workspaces').onclick = () => { $('preferences').close(); openWorkspaces(); };
   $('settings-ssh').onclick = () => { $('preferences').close(); openSsh(); };
+  $('settings-projects').onclick = () => { $('preferences').close(); openProjects(); };
+  $('settings-commands').onclick = () => { $('preferences').close(); openCommands(); };
+  $('settings-snippets').onclick = () => { $('preferences').close(); openSnippets(); };
   applyChromeSettings();
 }
+
+// The saved-entry list in library dialogs. It keeps the value and change event of a select, so the forms
+// treat it like one, and adds a second line of detail and keyboard selection.
+class LibraryList extends HTMLElement {
+  #value = '';
+  #values = [];
+  #detail = () => '';
+  #bound = false;
+
+  connectedCallback() {
+    this.setAttribute('role', 'listbox');
+    if (!this.hasAttribute('tabindex')) this.tabIndex = 0;
+    if (this.#bound) return;
+    this.#bound = true;
+    this.addEventListener('click', event => {
+      const row = event.target.closest('[role="option"]');
+      if (row) this.#choose(row.dataset.id);
+    });
+    this.addEventListener('keydown', event => {
+      const ids = this.#values.map(entry => entry.id);
+      if (!ids.length) return;
+      const index = ids.indexOf(this.#value);
+      const next = { ArrowDown: index + 1, ArrowUp: index < 0 ? ids.length - 1 : index - 1, Home: 0, End: ids.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      this.#choose(ids[Math.max(0, Math.min(ids.length - 1, next))]);
+    });
+  }
+
+  get value() { return this.#value; }
+
+  set value(id) {
+    this.#value = this.#values.some(entry => entry.id === id) ? id : '';
+    for (const row of this.children) {
+      const selected = row.dataset.id === this.#value;
+      row.setAttribute('aria-selected', String(selected));
+      if (selected) {
+        this.setAttribute('aria-activedescendant', row.id);
+        row.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    if (!this.#value) this.removeAttribute('aria-activedescendant');
+  }
+
+  fill(values, detail = this.#detail) {
+    this.#values = values;
+    this.#detail = detail;
+    const rows = values.map(entry => {
+      const row = document.createElement('div');
+      row.setAttribute('role', 'option');
+      row.id = this.id + '-' + entry.id;
+      row.dataset.id = entry.id;
+      const name = document.createElement('span');
+      name.textContent = entry.name;
+      row.append(name);
+      const text = detail(entry);
+      if (text) {
+        const small = document.createElement('small');
+        small.textContent = text;
+        row.append(small);
+      }
+      return row;
+    });
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'library-empty';
+      empty.textContent = this.dataset.empty || 'Nothing saved yet.';
+      rows.push(empty);
+    }
+    this.replaceChildren(...rows);
+    this.value = this.#value;
+  }
+
+  #choose(id) {
+    if (id === this.#value) return;
+    this.value = id;
+    this.dispatchEvent(new Event('change'));
+  }
+}
+customElements.define('jov-list', LibraryList);

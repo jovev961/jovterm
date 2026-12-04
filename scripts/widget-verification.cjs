@@ -3,7 +3,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
-const { app, dialog } = require('electron');
+const { app, dialog, protocol } = require('electron');
+// main.js is loaded after the app is ready here, so the background media scheme is registered first.
+protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 
 (async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-widgets-'));
@@ -55,12 +57,12 @@ const { app, dialog } = require('electron');
           window.secondTerm = activeSession();
           window.originalPanes = [...active.page.querySelectorAll('.pane')];
           const transfer = new DataTransfer();
-          originalPanes[1].querySelector('.pane-title').dispatchEvent(new DragEvent('dragstart', { dataTransfer: transfer }));
+          originalPanes[1].querySelector('.pane-bar').dispatchEvent(new DragEvent('dragstart', { dataTransfer: transfer }));
           const bounds = originalPanes[0].getBoundingClientRect();
           originalPanes[0].dispatchEvent(new DragEvent('drop', {
             dataTransfer: transfer, clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height / 2,
           }));
-          originalPanes[1].querySelector('.pane-title').dispatchEvent(new DragEvent('dragend', { dataTransfer: transfer }));
+          originalPanes[1].querySelector('.pane-bar').dispatchEvent(new DragEvent('dragend', { dataTransfer: transfer }));
         })()`);
         assert.equal(await js('active.page.querySelector(".pane") === originalPanes[1] && activeSession() === secondTerm'), true);
         await js(`(() => {
