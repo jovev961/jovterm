@@ -13,8 +13,7 @@
     "verify:monitoring": "electron scripts/monitoring-verification.cjs",
     "icon": "electron scripts/make-icon.cjs",
     "dist": "electron-builder --win nsis",
-    "pack": "electron-builder --win dir",
-    "release": "electron-builder --win nsis --publish always"
+    "pack": "electron-builder --win dir"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

@@ -58,7 +58,7 @@ Installed copies check [GitHub Releases](https://github.com/jovev961/jovterm/rel
 1. Raise the version and tag it: `npm version patch` (or `minor`). Installed copies only update to a higher version.
 2. Push the commit and tag: `git push --follow-tags`.
 
-The [Release workflow](.github/workflows/release.yml) then checks that the tag matches `package.json`, runs `npm run check` and `npm test`, builds the installer on a Windows runner, and publishes it with `latest.yml` using the workflow's own token. Follow it under the repository's Actions tab. `npm run release` still publishes from this machine if `GH_TOKEN` is set.
+The [Release workflow](.github/workflows/release.yml) then checks that the tag matches `package.json`, runs `npm run check` and `npm test`, builds the installer on a Windows runner, and publishes it with `latest.yml` using the workflow's own token. Follow it under the repository's Actions tab. Releases are published only by the workflow, so every release carries the installer, `latest.yml` and the block map together.
 
 Updates are verified against the SHA-512 in `latest.yml` and downloaded over HTTPS. The app is not code-signed, so a signature is not checked; anyone who can publish releases on the repository can ship an update.
 
