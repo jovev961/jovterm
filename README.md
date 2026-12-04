@@ -55,9 +55,10 @@ The installer is not code-signed, so Windows SmartScreen asks for confirmation o
 
 Installed copies check [GitHub Releases](https://github.com/jovev961/jovterm/releases) at launch and every six hours (Settings › About can turn this off or check now). A newer version downloads in the background and installs when you restart or quit.
 
-1. Create a fine-grained GitHub token with **Contents: Read and write** on `jovev961/jovterm`, then set it for the session: `$env:GH_TOKEN = "<token>"`. Never commit it.
-2. Raise the version: `npm version patch` (or `minor`). Installed copies only update to a higher version.
-3. Publish: `npm run release`. It builds the installer and uploads it with `latest.yml` and the block map to a release named after the version.
+1. Raise the version and tag it: `npm version patch` (or `minor`). Installed copies only update to a higher version.
+2. Push the commit and tag: `git push --follow-tags`.
+
+The [Release workflow](.github/workflows/release.yml) then checks that the tag matches `package.json`, runs `npm run check` and `npm test`, builds the installer on a Windows runner, and publishes it with `latest.yml` using the workflow's own token. Follow it under the repository's Actions tab. `npm run release` still publishes from this machine if `GH_TOKEN` is set.
 
 Updates are verified against the SHA-512 in `latest.yml` and downloaded over HTTPS. The app is not code-signed, so a signature is not checked; anyone who can publish releases on the repository can ship an update.
 
