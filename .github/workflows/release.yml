@@ -18,9 +18,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -42,7 +42,17 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Build and publish
-        run: npx electron-builder --win nsis --publish always
+      - name: Build
+        run: npx electron-builder --win nsis --publish never
+
+      # One release with every file, created in a single step. Letting the builder publish uploads files in
+      # parallel, and each upload can create its own release for the same tag.
+      - name: Publish
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $files = @("dist/JovTerm-Setup-$version.exe", "dist/JovTerm-Setup-$version.exe.blockmap", 'dist/latest.yml')
+          foreach ($file in $files) { if (-not (Test-Path $file)) { throw "Missing $file" } }
+          gh release create "${{ github.ref_name }}" @files --title $version --generate-notes --verify-tag
