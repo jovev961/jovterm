@@ -5,7 +5,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
-const { app, protocol } = require('electron');
+const { app, dialog, protocol } = require('electron');
+// Native confirmations (delete, close workspace) answer with their action button.
+dialog.showMessageBox = async () => ({ response: 1 });
 // main.js is loaded after the app is ready here, so the background media scheme is registered first.
 protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 
@@ -112,7 +114,9 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
       assert.deepEqual(await js(bar), ['Quotes', 'Batch', 'Fails', 'Batch fails', 'Dev server']);
       await js('moveWidgetType("command:" + savedCommands[4].id, "command:" + savedCommands[0].id); hideWidgetType("command:" + savedCommands[1].id, true)');
       assert.deepEqual(await js(bar), ['Dev server', 'Quotes', 'Fails', 'Batch fails']);
-      await js('window.confirm = () => true; openCommands(savedCommands[1]); $("saved-command-delete").click(); $("saved-command-dialog").close()');
+      await js('openCommands(savedCommands[1]); $("saved-command-delete").click()');
+      await until('savedCommands.length === 4');
+      await js('$("saved-command-dialog").close()');
       assert.deepEqual(await js('[savedCommands.length, settings.widgetHidden.length, $("status").hidden]'), [4, 0, true]);
 
       // A snippet is inserted without running. Running is a separate, explicit choice.
@@ -221,7 +225,9 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
       assert.deepEqual(await js('[space.name, tabs.length]'), ['Shop', panes]);
 
       // Deleting a project keeps its workspace and unlinks its items.
-      await js('window.confirm = () => true; openProjects(projects[0]); $("project-delete").click(); $("project-dialog").close()');
+      await js('openProjects(projects[0]); $("project-delete").click()');
+      await until('projects.length === 0');
+      await js('$("project-dialog").close()');
       assert.deepEqual(await js('[space.name, projects.length, snippets.filter(entry => entry.project).length, savedCommands.filter(entry => entry.project).length, JSON.parse(localStorage.snippets).length]'), ['Shop', 0, 0, 0, 2]);
     }
 
@@ -445,7 +451,7 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         assert.deepEqual(await js('[workspaces.length, workspaces[0].version, workspaces[0].color, space.name, space.id === workspaces[0].id]'), [1, 2, 'teal', 'Saved', true]);
         await js('openSavedSpace({ id: "legacy", name: "Legacy", layout: [{ title: "Old", root: { profile: "cmd" } }] })');
         await until('space.name === "Legacy" && active.title === "Old" && activeSession()?.state === "running"');
-        await js('window.confirm = () => true; closeSpace()');
+        await js('closeSpace(); void 0');
         await until('spaces.length === 2 && space.name !== "Legacy"');
         const count = await js('spaces.length');
         await js('openSavedSpace({ id: "bad", name: "Bad", version: 99, layout: [{ root: {} }] })');

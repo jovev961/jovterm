@@ -66,10 +66,10 @@ require.cache[modulePath].exports = options => {
         assert.ok(collector.stats().queries.cpu - before >= 1 && collector.stats().queries.cpu - before <= 3);
         await js('closePane(active, duplicateMonitor)');
         assert.equal(await js('monitorPane.querySelectorAll(".monitor-section").length'), 4);
-        await js(`monitorPane.querySelector('.monitor-tools button').click();
-          const historySelect = monitorPane.querySelectorAll('.monitor-options select')[1];
+        await js(`monitorPane.querySelector('.pane-tools [data-icon="settings"]').click();
+          const historySelect = monitorPane.querySelectorAll('.widget-panel select')[1];
           historySelect.value = '60'; historySelect.dispatchEvent(new Event('change'));
-          for (const label of monitorPane.querySelectorAll('.monitor-toggles label')) {
+          for (const label of monitorPane.querySelectorAll('.widget-setting-group label')) {
             if (['CPU Cores', 'CPU Hardware', 'GPU'].includes(label.textContent)) label.querySelector('input').click();
           }`);
         await until(() => js('monitorPane.querySelector(".monitor-cores progress") && monitorPane.querySelectorAll(".monitor-section").length === 7'));
@@ -92,10 +92,10 @@ require.cache[modulePath].exports = options => {
           disk.value = '';
           disk.dispatchEvent(new Event('change'));
         })()`);
-        await js(`monitorPane.querySelector('.monitor-tools button').click();
-          processPane.querySelector('.monitor-tools button').click();
+        await js(`monitorPane.querySelector('.pane-tools [data-icon="settings"]').click();
+          processPane.querySelector('.pane-tools [data-icon="settings"]').click();
           const view = processPane.querySelectorAll('select')[1]; view.value='tree'; view.dispatchEvent(new Event('change'));
-          processPane.querySelector('.monitor-tools button').click();`);
+          processPane.querySelector('.pane-tools [data-icon="settings"]').click();`);
         assert.ok(await js('processPane.querySelectorAll(".process-row:not([hidden])").length < Number(processPane.querySelector(".process-table").getAttribute("aria-rowcount"))'));
         await until(() => js('Array.from(processPane.querySelectorAll(".process-row:not([hidden]) span:first-child")).some(cell => Number(cell.style.getPropertyValue("--process-depth")) > 0)'));
         await js(`const searchBox = processPane.querySelector('input'); searchBox.value = '${fixture.pid}'; searchBox.dispatchEvent(new Event('input'));`);

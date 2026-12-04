@@ -58,6 +58,18 @@ For every significant task:
 
 Completion requires verification beyond successful compilation. Report any applicable check that could not be completed and why.
 
+### Owner preferences
+
+These come from the project owner and apply on every machine:
+
+- **Testing scope:** for small fixes, run targeted checks (`npm run check`, the affected test file, the relevant harness) instead of every suite. Larger slices still run `npm run check`, `npm test` and the relevant `verify:*` harnesses.
+- **Benchmarks:** do not run `npm run benchmark` unless the owner asks (they request it when memory use looks high). This overrides the "significant changes" benchmark step above; the budgets in `PERFORMANCE.md` still apply when benchmarks are run.
+- **Commits and releases:** commit, push or tag only when asked. Releases go through `.github/workflows/release.yml` (`npm version <level>` then `git push --follow-tags`).
+- **Node.js:** use Node.js 22. On the Windows machine it is the nvm install under `%LOCALAPPDATA%\Author Software
+vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
+- **Editing files on Windows:** never rewrite source files with PowerShell `Get-Content`/`Set-Content` (encoding and line endings change); use the editor tools or a script that writes UTF-8 without changing line endings.
+- **Plans:** multi-step work is tracked in plan files in the repository (`GIT-PLAN.md`, `MACOS-PLAN.md`) so it can continue on another machine. Update their status tables as steps land.
+
 ## Project documentation
 
 - `AGENTS.md` defines permanent agent instructions and engineering standards.
@@ -66,5 +78,7 @@ Completion requires verification beyond successful compilation. Report any appli
 - `ARCHITECTURE.md` describes application architecture and technical decisions.
 - `PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
 - `ROADMAP.md` records implementation priorities and acceptance criteria.
+- `GIT-PLAN.md` tracks the Git integration slices and phases; `MACOS-PLAN.md` tracks the macOS port.
+- `VERIFICATION.md` records verification runs, harnesses and screenshots.
 
 Keep these documents synchronized with the implementation. Clearly label planned functionality and describe it as complete only after it is implemented.

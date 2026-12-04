@@ -17,30 +17,6 @@ const processDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
 const metricConsumers = new Map();
 let removeMetricListener;
 
-function monitorElement(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
-function monitorButton(label, action) {
-  const button = monitorElement('button', '', label);
-  button.type = 'button';
-  button.addEventListener('click', action);
-  return button;
-}
-
-function monitorSelect(label, options, selected, onChange) {
-  const wrapper = monitorElement('label', 'monitor-label', label);
-  const select = monitorElement('select');
-  for (const [value, text] of options) select.add(new Option(text, value));
-  select.value = selected;
-  select.addEventListener('change', () => onChange(select.value));
-  wrapper.append(select);
-  return wrapper;
-}
-
 function formatMetric(value, unit) {
   if (!Number.isFinite(value)) return '—';
   if (unit === '%' || unit === 'MHz' || unit === '°C') return metricNumber.format(value) + (unit === '%' ? '%' : ' ' + unit);
@@ -108,7 +84,7 @@ function monitoringLease({ record, signal }, fields, receive, onError) {
     window.jov.subscribeMetrics(id, record.context, keys, record.config.interval).catch(error => {
       if (id !== token || subscription !== signature) return;
       suspend();
-      onError(error.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
+      onError(errorText(error));
     });
   }
 
@@ -118,39 +94,26 @@ function monitoringLease({ record, signal }, fields, receive, onError) {
   };
 }
 
-function monitorFrame(pane, config, onConfigure) {
-  const host = monitorElement('div', 'monitor-widget');
-  const tools = monitorElement('div', 'monitor-tools');
-  const options = monitorElement('div', 'monitor-options');
-  const summary = monitorElement('span', 'monitor-summary');
-  const settings = monitorButton('Configure', () => toggleSettings(true));
-  const status = monitorElement('div', 'monitor-status');
-  status.hidden = true;
-  status.setAttribute('role', 'status');
-  options.hidden = true;
-
-  function toggleSettings(focus) {
-    options.hidden = !options.hidden;
-    settings.setAttribute('aria-expanded', String(!options.hidden));
-    if (focus) (options.hidden ? settings : options.querySelector('select, input'))?.focus();
-  }
-
-  function setStatus(message) {
-    status.hidden = !message;
-    if (status.textContent !== message) status.textContent = message;
-  }
-
-  settings.setAttribute('aria-expanded', 'false');
-  options.id = 'monitor-options-' + pane.dataset.id;
-  settings.setAttribute('aria-controls', options.id);
-  options.append(monitorSelect('Refresh', intervalOptions.map(ms => [ms, 'Every ' + ms / 1000 + ' s']), config.interval, value => {
+// Monitors follow the header-first pattern: the gear opens the shared settings panel, the header
+// metadata carries the summary, and the status line appears only for notices and errors.
+function monitorFrame(pane, config, onConfigure, label) {
+  const host = uiElement('div', 'monitor-widget');
+  const panel = widgetPanel(pane, label + ' settings');
+  const status = widgetStatus();
+  paneTools(pane).append(panel.button);
+  panel.element.append(uiSetting('Refresh', uiSelect('Refresh interval', intervalOptions.map(ms => [ms, 'Every ' + ms / 1000 + ' s']), config.interval, value => {
     config.interval = Number(value);
     onConfigure();
-  }));
-  tools.append(summary, settings);
-  host.append(tools, options, status);
+  })));
+  host.append(panel.element);
   pane.append(host);
-  return { host, tools, options, summary, settings, toggleSettings, setStatus };
+  const summary = pane.querySelector('.pane-meta');
+  return {
+    host, panel, status: status.element,
+    setSummary(text) { if (summary.textContent !== text) summary.textContent = text; },
+    setStatus(message) { status.set(message, 'error'); },
+    setNotice(message) { status.set(message, 'notice'); },
+  };
 }
 
 function drawMonitorHistory(path, points, series, end, duration, scale) {
@@ -176,43 +139,40 @@ function initializeSystemMonitor(environment) {
   const sectionByGroup = new Map();
   const history = new Map();
   const latest = new Map();
-  const frame = monitorFrame(pane, config, () => lease.update());
-  const sections = monitorElement('div', 'monitor-sections');
+  const frame = monitorFrame(pane, config, () => lease.update(), 'System Monitor');
+  const sections = uiElement('div', 'monitor-sections');
+  sections.tabIndex = 0;
+  sections.setAttribute('role', 'group');
+  sections.setAttribute('aria-label', 'System metrics');
   let selectedCore = 0;
   let selectedVolume = '';
   let visible = false;
   let renderFrame;
   const received = new Map();
   const interrupted = new Set();
-  frame.host.append(sections);
-  frame.options.append(monitorSelect('History', historyOptions.map(seconds => [seconds, seconds / 60 + ' min']), config.history, value => {
+  frame.host.append(sections, frame.status);
+  frame.panel.element.append(uiSetting('History', uiSelect('History length', historyOptions.map(seconds => [seconds, seconds / 60 + ' min']), config.history, value => {
     config.history = Number(value);
     scheduleDraw();
-  }));
-  const legend = monitorElement('legend', '', 'Metrics');
-  const toggles = monitorElement('fieldset', 'monitor-toggles');
-  toggles.append(legend);
+  })));
+  const toggles = uiElement('fieldset', 'widget-setting-group');
+  toggles.append(uiElement('legend', '', 'Metrics'));
   const checkboxes = [];
   for (const [group, [label]] of Object.entries(monitorGroups)) {
-    const input = monitorElement('input');
-    input.type = 'checkbox';
-    input.checked = config.groups.includes(group);
-    const wrapper = monitorElement('label', 'monitor-label', label);
-    wrapper.prepend(input);
-    toggles.append(wrapper);
-    checkboxes.push([group, input]);
-    input.addEventListener('change', () => {
+    const row = uiSwitch(label, config.groups.includes(group), () => {
       config.groups = checkboxes.filter(([, item]) => item.checked).map(([name]) => name);
       updateSections();
       lease.update();
     });
+    toggles.append(row);
+    checkboxes.push([group, row.input]);
   }
-  frame.options.append(toggles);
+  frame.panel.element.append(toggles);
 
   function makeSection(group, label) {
-    const section = monitorElement('section', 'monitor-section');
-    const title = monitorElement('h3', '', label);
-    const heading = monitorElement('div', 'monitor-heading');
+    const section = uiElement('section', 'monitor-section');
+    const title = uiElement('h3', '', label);
+    const heading = uiElement('div', 'monitor-heading');
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 1000 40');
     svg.setAttribute('preserveAspectRatio', 'none');
@@ -226,9 +186,9 @@ function initializeSystemMonitor(environment) {
     }
     const paths = [0, 1].map(() => document.createElementNS(svg.namespaceURI, 'path'));
     svg.append(...paths);
-    const values = monitorElement('div', 'monitor-values');
-    const detail = monitorElement('div', 'monitor-detail');
-    const select = monitorElement('select');
+    const values = uiElement('div', 'monitor-values');
+    const detail = uiElement('div', 'monitor-detail');
+    const select = uiElement('select');
     select.setAttribute('aria-label', group === 'cores' ? 'Core history' : 'Disk history');
     select.addEventListener('change', () => {
       if (group === 'cores') selectedCore = Number(select.value);
@@ -282,7 +242,7 @@ function initializeSystemMonitor(environment) {
     if (!visible) return;
     const duration = config.history * 1000;
     const end = Date.now();
-    frame.summary.textContent = config.history / 60 + ' min history';
+    frame.setSummary(config.history / 60 + ' min history');
     for (const [group, card] of sectionByGroup) {
       const field = monitorGroups[group][1];
       const sample = latest.get(field);
@@ -299,8 +259,8 @@ function initializeSystemMonitor(environment) {
       }
       const series = seriesFor(group, value);
       card.values.replaceChildren(...series.map(([label, number, unit]) => {
-        const line = monitorElement('span', '', label + ' ');
-        line.append(monitorElement('strong', '', formatMetric(number, unit)));
+        const line = uiElement('span', '', label + ' ');
+        line.append(uiElement('strong', '', formatMetric(number, unit)));
         return line;
       }));
       const cores = group === 'cores' ? value?.cores : null;
@@ -314,7 +274,7 @@ function initializeSystemMonitor(environment) {
       if (group === 'cores') card.detail.classList.add('monitor-cores');
       if (cores) {
         card.detail.replaceChildren(...cores.map((load, index) => {
-          const meter = monitorElement('progress');
+          const meter = uiElement('progress');
           meter.max = 100;
           if (load != null) meter.value = load;
           else meter.hidden = true;
@@ -370,14 +330,15 @@ function initializeSystemMonitor(environment) {
     resume() { visible = true; lease.resume(); scheduleDraw(); },
     suspend() {
       visible = false;
+      frame.panel.close();
       for (const field of history.keys()) interrupted.add(field);
       received.clear();
       cancelAnimationFrame(renderFrame);
       renderFrame = undefined;
       lease.suspend();
     },
-    focus: () => frame.settings.focus(),
-    settings: () => frame.toggleSettings(true),
+    focus: () => sections.focus(),
+    settings: () => frame.panel.show(),
     serialize: () => config,
   };
 }
@@ -419,34 +380,38 @@ function processHierarchy(rows) {
 function initializeProcessManager(environment) {
   const { pane, record, signal } = environment;
   const config = record.config;
-  const frame = monitorFrame(pane, config, () => lease.update());
+  const frame = monitorFrame(pane, config, () => lease.update(), 'Process Manager');
   frame.host.classList.add('process-widget');
-  const search = monitorElement('input');
+  pane.classList.add('process-block');
+  const search = uiElement('input');
   search.type = 'search';
   search.name = 'process-search';
   search.autocomplete = 'off';
   search.spellcheck = false;
   search.placeholder = 'Name or PID…';
   search.setAttribute('aria-label', 'Search process name or PID');
-  frame.tools.prepend(search);
-  const tree = monitorSelect('View', [['flat', 'List'], ['tree', 'Process tree']], config.tree ? 'tree' : 'flat', value => {
+  const searchField = uiElement('label', 'pane-search');
+  searchField.append(icon('search'), search);
+  pane.querySelector('.pane-title').after(searchField);
+  const tree = uiSelect('Process view', [['flat', 'List'], ['tree', 'Process tree']], config.tree ? 'tree' : 'flat', value => {
     config.tree = value === 'tree';
     rebuild(true);
   });
-  const filter = monitorSelect('Filter', [['all', 'All processes'], ['endable', 'Accessible identity'], ['active', 'CPU activity']], 'all', () => rebuild(true));
-  frame.options.append(tree, filter);
-  const header = monitorElement('div', 'process-columns process-header');
-  const table = monitorElement('div', 'process-table');
+  const filter = uiSelect('Process filter', [['all', 'All processes'], ['endable', 'Can be ended'], ['active', 'Using CPU']], 'all', () => rebuild(true));
+  frame.panel.element.append(uiSetting('View', tree), uiSetting('Show', filter));
+  const header = uiElement('div', 'process-columns process-header');
+  const table = uiElement('div', 'process-table');
   table.setAttribute('role', 'grid');
   table.setAttribute('aria-label', 'Running processes');
   table.tabIndex = 0;
-  const viewport = monitorElement('div', 'process-viewport');
-  const canvas = monitorElement('div', 'process-spacer');
-  const windowRows = monitorElement('div', 'process-window');
-  const details = monitorElement('div', 'process-details');
-  const description = monitorElement('div', 'monitor-detail');
-  const end = monitorButton('End Process…', endSelection);
-  const empty = monitorElement('div', 'monitor-empty', 'Collecting processes…');
+  const viewport = uiElement('div', 'process-viewport');
+  const canvas = uiElement('div', 'process-spacer');
+  const windowRows = uiElement('div', 'process-window');
+  const details = uiElement('div', 'process-details');
+  const description = uiElement('div', 'monitor-detail');
+  const end = button('End Process…', endSelection);
+  end.className = 'danger';
+  const empty = widgetState();
   header.setAttribute('role', 'row');
   viewport.setAttribute('role', 'rowgroup');
   canvas.setAttribute('role', 'presentation');
@@ -454,8 +419,8 @@ function initializeProcessManager(environment) {
   viewport.append(canvas, windowRows);
   table.append(header, viewport);
   details.append(description, end);
-  viewport.append(empty);
-  frame.host.append(table, details);
+  viewport.append(empty.element);
+  frame.host.append(table, details, frame.status);
 
   let visible = false;
   let pending;
@@ -471,21 +436,21 @@ function initializeProcessManager(environment) {
   const headers = new Map();
 
   for (const [field, label] of [['name', 'Process'], ['pid', 'PID'], ['cpu', 'CPU'], ['workingSet', 'RAM']]) {
-    const cell = monitorElement('div');
+    const cell = uiElement('div');
     cell.setAttribute('role', 'columnheader');
-    const button = monitorButton(label, () => {
+    const control = button(label, () => {
       direction = sort === field ? -direction : Number(field === 'name' || field === 'pid') * 2 - 1;
       sort = field;
       rebuild(true);
-    });
-    cell.append(button);
-    headers.set(field, { cell, button, label });
+    }, 'Sort by ' + label);
+    cell.append(control);
+    headers.set(field, { cell, button: control, label });
     header.append(cell);
   }
 
   function rebuild(resetScroll) {
     const query = search.value.trim().toLowerCase();
-    const mode = filter.lastElementChild.value;
+    const mode = filter.value;
     const matching = rows.filter(row => (!query || row.name.toLowerCase().includes(query) || String(row.pid).includes(query)) &&
       (mode === 'all' || (mode === 'active' ? row.cpu > 0 : row.canEnd)));
     matching.sort((a, b) => {
@@ -497,9 +462,10 @@ function initializeProcessManager(environment) {
     if (resetScroll) viewport.scrollTop = 0;
     canvas.style.height = ordered.length * processRowHeight + 'px';
     table.setAttribute('aria-rowcount', ordered.length + 1);
-    frame.summary.textContent = loaded ? ordered.length + ' / ' + rows.length : '';
-    empty.hidden = Boolean(ordered.length);
-    empty.textContent = loaded ? 'No matching processes' : 'Collecting processes…';
+    frame.setSummary(loaded ? ordered.length + ' of ' + rows.length : '');
+    if (ordered.length) empty.hide();
+    else if (loaded) empty.show({ symbol: 'search', title: 'No matching processes', detail: 'Change the search or the Show filter.' });
+    else empty.show({ symbol: 'processes', tone: 'loading', title: 'Collecting processes…' });
     for (const [field, { cell, button, label }] of headers) {
       cell.setAttribute('aria-sort', field === sort ? (direction > 0 ? 'ascending' : 'descending') : 'none');
       button.textContent = label + (field === sort ? (direction > 0 ? ' ↑' : ' ↓') : '');
@@ -536,11 +502,11 @@ function initializeProcessManager(environment) {
       if (await lease.end(row) && !signal.aborted && visible) {
         rows = rows.filter(candidate => processIdentity(candidate) !== processIdentity(row));
         rebuild(false);
-        frame.setStatus('Ended ' + row.name + ' (PID ' + row.pid + ').');
+        frame.setNotice('Ended ' + row.name + ' (PID ' + row.pid + ').');
         table.focus({ preventScroll: true });
       }
     } catch (error) {
-      if (!signal.aborted && visible) frame.setStatus(error.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
+      if (!signal.aborted && visible) frame.setStatus(errorText(error));
     } finally {
       busy = false;
       if (!signal.aborted && visible) updateDetails();
@@ -570,9 +536,9 @@ function initializeProcessManager(environment) {
     table.removeAttribute('aria-activedescendant');
     for (let i = 0; i < count; i++) {
       if (!pool[i]) {
-        const button = monitorElement('div', 'process-columns process-row');
+        const button = uiElement('div', 'process-columns process-row');
         button.setAttribute('role', 'row');
-        const cells = Array.from({ length: 4 }, () => monitorElement('span'));
+        const cells = Array.from({ length: 4 }, () => uiElement('span'));
         for (const cell of cells) cell.setAttribute('role', 'gridcell');
         button.append(...cells);
         button.addEventListener('click', () => { choose(Number(button.dataset.index)); table.focus({ preventScroll: true }); });
@@ -630,13 +596,14 @@ function initializeProcessManager(environment) {
     resume() { visible = true; observer.observe(viewport); lease.resume(); schedule(); },
     suspend() {
       visible = false;
+      frame.panel.close();
       observer.disconnect();
       cancelAnimationFrame(pending);
       pending = undefined;
       lease.suspend();
     },
     focus: () => search.focus(),
-    settings: () => frame.toggleSettings(true),
+    settings: () => frame.panel.show(),
     serialize: () => config,
   };
 }

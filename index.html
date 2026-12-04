@@ -7,24 +7,31 @@
 <link rel="stylesheet" href="style.css">
 <header class="titlebar">
   <div class="brand" translate="no" role="img" aria-label="JovTerm"><span class="brand-mark" data-icon="brand"></span></div>
-  <button id="space-switch" class="space-switch" type="button" popovertarget="space-menu" aria-haspopup="true"></button>
-  <div id="tabs" role="tablist" aria-label="Terminal tabs"></div>
+  <div id="space-tabs" role="tablist" aria-label="Workspaces"></div>
   <div class="tab-tools">
-    <button id="add" data-icon="plus" title="New tab (Ctrl+Shift+T)" aria-label="New tab"></button>
-    <button id="profile-menu" data-icon="chevron" popovertarget="launcher" title="New terminal profile" aria-label="New terminal profile"></button>
+    <button id="space-add" data-icon="plus" title="New workspace" aria-label="New workspace"></button>
+    <button id="space-switch" data-icon="chevron" popovertarget="space-menu" title="All workspaces (Ctrl+Shift+O)" aria-label="All workspaces"></button>
   </div>
   <div class="drag-space"></div>
 </header>
 <div id="space-menu" class="popup" popover aria-label="Workspaces"></div>
 <div id="launcher" class="popup" popover aria-label="New terminal profile"></div>
 <div id="project-menu" class="popup" popover aria-label="Projects"></div>
-<div id="project-options" class="popup" popover aria-label="Project actions"></div>
-<div id="widget-bar-menu" class="popup" popover aria-label="Widget bar item actions"></div>
-<div id="widget-menu" class="popup" popover aria-label="Widget actions"></div>
-<div id="tab-menu" class="popup" popover aria-label="Tab actions"></div>
+<div id="project-options" class="popup" popover role="menu" aria-label="Project actions"></div>
+<div id="widget-bar-menu" class="popup" popover role="menu" aria-label="Widget bar item actions"></div>
+<div id="widget-menu" class="popup" popover role="menu" aria-label="Widget actions"></div>
+<div id="tab-menu" class="popup" popover role="menu" aria-label="Tab actions"></div>
+<div id="space-tab-menu" class="popup" popover role="menu" aria-label="Workspace actions"></div>
 <a class="skip" href="#workspace">Focus terminal area</a>
 <div class="shell">
   <div class="canvas">
+    <nav class="tab-strip" aria-label="Tabs">
+      <div id="tabs" role="tablist" aria-label="Tabs"></div>
+      <div class="tab-tools">
+        <button id="add" data-icon="plus" title="New tab (Ctrl+Shift+T)" aria-label="New tab"></button>
+        <button id="profile-menu" data-icon="chevron" popovertarget="launcher" title="New terminal profile" aria-label="New terminal profile"></button>
+      </div>
+    </nav>
     <form id="find-bar" hidden role="search" autocomplete="off">
       <span data-icon="search"></span>
       <input id="query" name="query" type="search" spellcheck="false" maxlength="256" placeholder="Find in active terminal…" aria-label="Find in active terminal">
@@ -53,7 +60,7 @@
 <div id="backdrop" aria-hidden="true"></div>
 <div id="update-notice" class="notice" role="status" hidden><span></span><button class="primary" type="button">Restart to Update</button><button type="button" data-icon="close" title="Later" aria-label="Dismiss update notice"></button></div>
 <div id="chrome-tooltip" popover="manual" aria-hidden="true"></div>
-<dialog id="palette" aria-label="Command palette">
+<dialog id="palette" closedby="any" aria-label="Command palette">
   <div class="palette-input"><span data-icon="command"></span><input id="command-query" name="command" type="search" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-list" aria-label="Search commands" placeholder="Search commands…"><kbd>Esc</kbd></div>
   <div id="command-list" role="listbox" aria-label="Commands"></div>
   <p id="command-empty" class="empty" role="status" hidden>No matching commands.</p>
@@ -145,7 +152,7 @@
   </form>
 </dialog>
 <dialog id="workspace-dialog" class="sheet library" aria-labelledby="workspace-heading" aria-describedby="workspace-description">
-  <form id="workspace-form" autocomplete="off">
+  <form id="workspace-form" autocomplete="off" novalidate>
     <header class="sheet-head">
       <div><h2 id="workspace-heading">Workspaces</h2><p id="workspace-description">Save the current tabs and blocks as a layout you can reopen.</p></div>
       <button type="button" data-dismiss="workspace-dialog" data-icon="close" title="Close" aria-label="Close workspaces"></button>
@@ -164,14 +171,15 @@
     </div>
     <footer class="sheet-foot">
       <button id="workspace-delete" class="danger" type="button">Delete</button>
-      <span class="form-status"></span>
+      <output id="workspace-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="workspace-dialog">Close</button>
       <button id="workspace-open" type="button">Open as New Tabs</button>
       <button class="primary" type="submit">Save Current Layout</button>
     </footer>
   </form>
 </dialog>
 <dialog id="ssh-dialog" class="sheet library" aria-labelledby="ssh-heading" aria-describedby="ssh-description">
-  <form id="ssh-form" autocomplete="off">
+  <form id="ssh-form" autocomplete="off" novalidate>
     <header class="sheet-head">
       <div><h2 id="ssh-heading">SSH profiles</h2><p id="ssh-description">Windows OpenSSH handles keys and passwords. Nothing secret is stored.</p></div>
       <button type="button" data-dismiss="ssh-dialog" data-icon="close" title="Close" aria-label="Close SSH profiles"></button>
@@ -190,13 +198,14 @@
     </div>
     <footer class="sheet-foot">
       <button id="ssh-delete" class="danger" type="button">Delete</button>
-      <span class="form-status"></span>
+      <output id="ssh-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="ssh-dialog">Close</button>
       <button type="submit">Save</button>
       <button id="ssh-connect" class="primary" type="button">Connect</button>
     </footer>
   </form>
 </dialog>
-<dialog id="rename-dialog" class="sheet compact" aria-labelledby="rename-heading">
+<dialog id="rename-dialog" class="sheet compact" closedby="any" aria-labelledby="rename-heading">
   <form id="rename-form" autocomplete="off">
     <header class="sheet-head">
       <div><h2 id="rename-heading">Rename tab</h2></div>
@@ -206,13 +215,12 @@
       <label class="row stacked">Name <input id="tab-name" name="tab-name" maxlength="40" required></label>
     </div>
     <footer class="sheet-foot">
-      <span class="form-status"></span>
-      <button type="button" data-dismiss="rename-dialog">Cancel</button>
+      <button type="button" data-dismiss="rename-dialog">Close</button>
       <button class="primary" type="submit">Rename</button>
     </footer>
   </form>
 </dialog>
-<dialog id="link-dialog" class="sheet" aria-labelledby="link-heading" aria-describedby="link-description">
+<dialog id="link-dialog" class="sheet" closedby="any" aria-labelledby="link-heading" aria-describedby="link-description">
   <form id="link-form" autocomplete="off" novalidate>
     <header class="sheet-head">
       <div><h2 id="link-heading">Background from link</h2><p id="link-description">Paste a link to an image, a video, or a Pinterest pin.</p></div>
@@ -231,8 +239,11 @@
     </footer>
   </form>
 </dialog>
-<dialog id="preferences" aria-labelledby="settings-title">
-  <div class="dialog-heading"><h2 id="settings-title">Settings</h2><button type="button" data-dismiss="preferences" data-icon="close" title="Close settings" aria-label="Close settings"></button></div>
+<dialog id="preferences" class="sheet" closedby="any" aria-labelledby="settings-title" aria-describedby="settings-description">
+  <header class="sheet-head">
+    <div><h2 id="settings-title">Settings</h2><p id="settings-description">Changes apply right away and are saved on this PC.</p></div>
+    <button type="button" data-dismiss="preferences" data-icon="close" title="Close settings" aria-label="Close settings"></button>
+  </header>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="Settings categories">
       <button data-settings="appearance">Appearance</button><button data-settings="terminal">Terminal</button><button data-settings="connections">Library</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
@@ -259,6 +270,12 @@
         <label>Font family <select id="font-family" name="font-family"><option value="Cascadia Mono">Cascadia Mono</option><option value="Consolas">Consolas</option><option value="Cascadia Code">Cascadia Code</option><option value="Lucida Console">Lucida Console</option></select></label>
         <label>Font size <input id="font" name="font" type="number" min="10" max="32" step="1"></label>
         <label>Cursor <select id="cursor" name="cursor"><option value="block">Block</option><option value="bar">Bar</option><option value="underline">Underline</option></select></label>
+        <label><span>Copy on select<small>Copies the selection to the clipboard when you release the mouse.</small></span><input id="copy-on-select" name="copy-on-select" type="checkbox" role="switch"></label>
+        <label><span>Right-click paste<small>Right-click pastes the clipboard, or copies the selection if there is one. Hold Shift in programs that use the mouse.</small></span><input id="right-click-paste" name="right-click-paste" type="checkbox" role="switch"></label>
+        <h4>Notifications</h4>
+        <label><span>Windows notifications<small>When a block needs attention and is out of sight or the window is in the background. Tabs and workspaces always show a badge.</small></span><input id="notify-desktop" name="notify-desktop" type="checkbox" role="switch"></label>
+        <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
+        <label><span>Long commands<small>Notify when a command at the prompt runs at least this long. PowerShell and Command Prompt.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
       </section>
       <section data-setting-page="connections" hidden><h3>Library</h3><div class="settings-actions"><button id="settings-projects">Manage Projects</button><button id="settings-commands">Manage Commands</button><button id="settings-snippets">Manage Snippets</button><button id="settings-workspaces">Manage Workspaces</button><button id="settings-ssh">Manage SSH Profiles</button></div></section>
       <section data-setting-page="shortcuts" hidden><h3>Keyboard shortcuts</h3><dl id="shortcut-list"></dl></section>
@@ -278,9 +295,14 @@
 <script src="widgets.js" defer></script>
 <script src="chrome.js" defer></script>
 <script src="spaces.js" defer></script>
+<script src="attention.js" defer></script>
 <script src="commands.js" defer></script>
 <script src="projects.js" defer></script>
 <script src="monitoring.js" defer></script>
 <script src="file-widgets.js" defer></script>
+<script src="git-diff.js" defer></script>
+<script src="git-diff-view.js" defer></script>
+<script src="git-branches.js" defer></script>
+<script src="git-widget.js" defer></script>
 <script src="renderer.js" defer></script>
 </html>

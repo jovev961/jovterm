@@ -14,11 +14,7 @@ const fileDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeSt
 let fileTransfer;
 let draggedFilePath;
 
-function fileElement(tag, className) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  return element;
-}
+const fileElement = (tag, className) => uiElement(tag, className);
 
 function fileInput(label, type = 'text') {
   const input = fileElement('input');
@@ -30,54 +26,58 @@ function fileInput(label, type = 'text') {
   return input;
 }
 
-function fileSelect(label, options) {
-  const select = fileElement('select');
-  select.setAttribute('aria-label', label);
-  for (const [value, text] of options) select.add(new Option(text, value));
-  return select;
-}
-
-function fileOptions(label, controls) {
-  const details = fileElement('details', 'file-options');
-  const summary = fileElement('summary');
-  summary.textContent = label;
-  details.append(summary, controls);
-  return details;
-}
-
-function fileStatus() {
-  const status = fileElement('div', 'file-status');
-  status.setAttribute('role', 'status');
-  return status;
-}
-
-function fileError(error) {
-  return error.message?.replace(/^Error invoking remote method '[^']+': Error: /, '') || String(error);
-}
-
-function fileDialog(label, value = '') {
-  const dialog = fileElement('dialog');
-  const form = fileElement('form');
-  form.method = 'dialog';
+// New File, New Folder and Rename use a compact sheet like the app's other dialogs.
+function fileDialog({ title, description, label, action, value = '' }) {
+  const dialog = uiElement('dialog', 'sheet compact');
+  const id = 'file-dialog-' + crypto.randomUUID();
+  dialog.setAttribute('aria-labelledby', id + '-title');
+  dialog.setAttribute('aria-describedby', id + '-description');
+  const form = uiElement('form');
+  form.noValidate = true;
+  form.autocomplete = 'off';
+  const head = uiElement('header', 'sheet-head');
+  const heading = uiElement('div');
+  heading.append(Object.assign(uiElement('h2', '', title), { id: id + '-title' }), Object.assign(uiElement('p', '', description), { id: id + '-description' }));
+  head.append(heading, iconButton('close', 'Close', () => dialog.close()));
   const field = fileInput(label);
   field.value = value;
-  field.required = true;
-  const caption = fileElement('label');
-  caption.append(label, field);
-  const submit = fileElement('button');
+  field.maxLength = 255;
+  const caption = uiElement('label', 'row stacked', label);
+  caption.append(field);
+  const fields = uiElement('div', 'sheet-fields');
+  fields.append(caption);
+  const status = uiElement('output', 'form-status');
+  status.setAttribute('role', 'status');
+  const submit = uiElement('button', 'primary', action);
   submit.type = 'submit';
-  submit.textContent = 'Apply';
-  form.append(caption, button('Cancel', () => dialog.close()), submit);
+  const foot = uiElement('footer', 'sheet-foot');
+  foot.append(status, button('Close', () => dialog.close()), submit);
+  form.append(head, fields, foot);
   dialog.append(form);
   document.body.append(dialog);
   return new Promise(resolve => {
     dialog.onclose = () => {
       dialog.remove();
-      resolve(dialog.returnValue === 'apply' ? field.value : null);
+      resolve(dialog.returnValue === 'apply' ? field.value.trim() : null);
     };
-    form.onsubmit = event => { event.preventDefault(); dialog.close('apply'); };
+    field.oninput = () => { status.textContent = ''; delete status.dataset.error; field.removeAttribute('aria-invalid'); };
+    form.onsubmit = event => {
+      event.preventDefault();
+      const name = field.value.trim();
+      const problem = !name ? 'Enter a name.' : /[<>:"/\\|?*\x00-\x1f]/.test(name) || /^\.\.?$/.test(name) ? 'Names cannot contain < > : " / \\ | ? * or be . or ..' : '';
+      if (problem) {
+        status.textContent = problem;
+        status.dataset.error = '';
+        field.setAttribute('aria-invalid', 'true');
+        field.focus();
+        return;
+      }
+      dialog.close('apply');
+    };
     dialog.showModal();
-    field.select();
+    field.focus();
+    const dot = value.lastIndexOf('.');
+    field.setSelectionRange(0, dot > 0 ? dot : value.length);
   });
 }
 
@@ -197,16 +197,16 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
   location.append(icon('laptop'), pathButton, pathInput);
   bar.prepend(back);
   bar.querySelector('.pane-title').after(location);
-  const hiddenToggle = iconButton('eye', 'Show hidden files', () => {
+  const hiddenToggle = toolButton('eye', 'Show hidden files', () => {
     config.showHidden = !config.showHidden;
     syncHidden();
     projection(true);
     layoutChanged();
-  });
-  const optionsToggle = iconButton('settings', 'Explorer settings', () => toggleOptions());
-  bar.querySelector('.pane-actions').prepend(hiddenToggle, iconButton('refresh', 'Refresh folder', () => {
-    if (listing) refresh(listing.directory);
-  }), optionsToggle);
+  }, config.showHidden);
+  const panel = widgetPanel(pane, 'Explorer settings');
+  paneTools(pane).append(hiddenToggle, toolButton('search', 'Filter files (Ctrl+F)', () => showFilter()),
+    toolButton('refresh', 'Refresh folder', () => { if (listing) refresh(listing.directory); }), panel.button);
+  panel.button.addEventListener('click', () => updateBookmarks());
 
   const content = fileElement('div', 'widget-content file-pane explorer-widget');
   const search = fileInput('Filter files', 'search');
@@ -214,27 +214,17 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
   const filterBar = fileElement('div', 'explorer-filter');
   filterBar.hidden = true;
   filterBar.append(icon('search'), search);
-  const mode = fileSelect('Explorer view', [['list', 'Details'], ['tree', 'Tree']]);
-  const kind = fileSelect('Filter by type', [['all', 'All items'], ['folders', 'Folders'], ['files', 'Files']]);
-  const bookmarks = fileSelect('Favorite folders', [['', 'Favorites']]);
-  const checkbox = (label, text, key, changed) => {
-    const wrapper = fileElement('label');
-    const control = fileInput(label, 'checkbox');
-    control.checked = config[key];
-    control.onchange = () => { config[key] = control.checked; changed(); layoutChanged(); };
-    wrapper.append(control, text);
-    return wrapper;
-  };
-  const options = fileElement('div', 'file-toolbar explorer-options');
-  options.hidden = true;
-  options.id = pane.dataset.id + '-options';
-  optionsToggle.setAttribute('aria-controls', options.id);
-  optionsToggle.setAttribute('aria-expanded', 'false');
-  options.append(
-    button('Browse…', () => navigate(null, { choose: true })), button('Filter', () => showFilter(), 'Filter files (Ctrl+F)'),
-    mode, kind, bookmarks, button('Favorite', favorite, 'Toggle current folder as a favorite'),
-    checkbox('Folders first', 'Folders first', 'foldersFirst', () => projection()),
-    checkbox('Follow local terminal directory', 'Follow terminal', 'followCwd', () => { cwdTarget = undefined; followCwd(); }),
+  const mode = uiSelect('Explorer view', [['list', 'Details'], ['tree', 'Tree']]);
+  const kind = uiSelect('Filter by type', [['all', 'All items'], ['folders', 'Folders'], ['files', 'Files']]);
+  const bookmarks = uiSelect('Favorite folders', [['', 'Go to favorite…']]);
+  const favoriteButton = button('Add Current Folder', favorite);
+  const setting = (label, key, changed, hint) => uiSwitch(label, config[key], value => { config[key] = value; changed(); layoutChanged(); }, hint);
+  panel.element.append(
+    uiSetting('View', mode), uiSetting('Show', kind),
+    setting('Folders first', 'foldersFirst', () => projection()),
+    setting('Follow terminal', 'followCwd', () => { cwdTarget = undefined; followCwd(); }, 'Opens the folder of the local terminal in this tab.'),
+    uiSetting('Favorites', bookmarks),
+    uiActions(button('Browse…', () => { panel.close(); navigate(null, { choose: true }); }), favoriteButton),
   );
 
   const columns = fileElement('div', 'file-columns file-entry');
@@ -256,11 +246,9 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
   viewport.setAttribute('aria-label', 'Directory entries');
   const canvas = fileElement('div', 'file-canvas');
   viewport.append(canvas);
-  const empty = fileElement('div', 'explorer-empty');
-  const emptyText = fileElement('p');
-  empty.append(icon('folderSolid'), emptyText, button('Browse…', () => navigate(null, { choose: true })));
-  const status = fileStatus();
-  content.append(options, filterBar, columns, viewport, empty, status);
+  const empty = widgetState();
+  const status = widgetStatus();
+  content.append(panel.element, filterBar, columns, viewport, empty.element, status.element);
   pane.append(content);
 
   const expanded = new Map();
@@ -280,19 +268,12 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
 
   // Counts stay available to assistive technology. Only notices and errors take space.
   function setStatus(text, notice = true) {
-    status.textContent = text;
-    status.classList.toggle('quiet', !notice);
+    status.set(text, notice ? 'notice' : 'quiet');
   }
 
   function syncHidden() {
     hiddenToggle.setAttribute('aria-pressed', String(config.showHidden));
     hiddenToggle.querySelector('.icon').replaceWith(icon(config.showHidden ? 'eye' : 'eyeOff'));
-  }
-
-  function toggleOptions(open = options.hidden) {
-    options.hidden = !open;
-    optionsToggle.setAttribute('aria-expanded', String(open));
-    if (open) options.querySelector('button').focus();
   }
 
   function showFilter(text = '') {
@@ -317,10 +298,13 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
   }
 
   function updateBookmarks() {
-    bookmarks.replaceChildren(new Option('Favorites', ''));
-    for (const path of readList('fileFavorites').slice(0, 32)) {
-      if (typeof path === 'string') bookmarks.add(new Option(path, path));
-    }
+    const saved = readList('fileFavorites').slice(0, 32).filter(path => typeof path === 'string');
+    bookmarks.replaceChildren(new Option(saved.length ? 'Go to favorite…' : 'No favorites yet', ''));
+    for (const path of saved) bookmarks.add(new Option(path, path));
+    bookmarks.disabled = !saved.length;
+    const current = saved.some(path => sameFilePath(path, listing?.directory));
+    favoriteButton.textContent = current ? 'Remove from Favorites' : 'Add to Favorites';
+    favoriteButton.disabled = !listing;
   }
 
   function favorite() {
@@ -377,7 +361,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     }
     columns.classList.toggle('tree', mode.value === 'tree');
     columns.hidden = viewport.hidden = !listing;
-    empty.hidden = Boolean(listing) || navigating;
+    if (listing || navigating) empty.hide();
     back.disabled = !history.length;
     pathButton.textContent = listing?.directory || 'No folder open';
     pathButton.dataset.tooltip = 'Edit path: ' + pathButton.textContent;
@@ -387,7 +371,11 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
       const limited = listing.truncated || [...expanded.values()].some(folder => folder.truncated);
       setStatus(fileNumber.format(count) + ' items' + (limited ? ' · Listing limit reached' : ''), limited);
     } else {
-      emptyText.textContent = config.directory ? 'Choose ' + config.directory + ' to allow access.' : suggested ? 'Choose a folder to allow access. Your terminal is in ' + suggested + '.' : 'Choose a folder to allow access.';
+      if (!navigating) empty.show({
+        symbol: 'folderSolid', title: 'No folder open',
+        detail: config.directory ? 'Choose ' + config.directory + ' to allow access.' : suggested ? 'Choose a folder to allow access. Your terminal is in ' + suggested + '.' : 'Choose a folder to allow access.',
+        actions: [Object.assign(button('Browse…', () => navigate(null, { choose: true })), { className: 'primary' })],
+      });
     }
     draw();
   }
@@ -511,7 +499,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
       projection(true);
       layoutChanged();
     } catch (error) {
-      if (visible && request === generation && !quiet) setStatus(fileError(error));
+      if (visible && request === generation && !quiet) setStatus(errorText(error));
     } finally {
       if (request === generation) {
         navigating = false;
@@ -553,7 +541,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
           else if (expanded.has(target)) expanded.set(target, next);
           projection();
         } catch (error) {
-          if (visible && request === generation) setStatus(fileError(error));
+          if (visible && request === generation) setStatus(errorText(error));
         }
       }
     } finally {
@@ -570,7 +558,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
         for (const path of expanded.keys()) queued.add(path);
         refresh();
       }
-    } catch (error) { if (visible) setStatus(fileError(error)); }
+    } catch (error) { if (visible) setStatus(errorText(error)); }
   }
 
   function openViewer(entry) {
@@ -594,7 +582,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
         if (!visible || request !== generation || mode.value !== 'tree') return;
         if (expanded.size >= 16) return;
         expanded.set(entry.path, next);
-      } catch (error) { if (visible) setStatus(fileError(error)); return; }
+      } catch (error) { if (visible) setStatus(errorText(error)); return; }
     }
     updateWatches();
     projection();
@@ -611,13 +599,15 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     add('terminal', 'Open in Terminal', () => dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', directory));
     for (const [label, folder] of [['New File', false], ['New Folder', true]]) {
       add('plus', label, () => operation(async () => {
-        const name = await fileDialog(label);
+        const name = await fileDialog({
+          title: label, description: 'In ' + directory, label: 'Name', action: 'Create ' + (folder ? 'Folder' : 'File'),
+        });
         return name && !signal.aborted && fileApi.fsCreate(directory, name, folder);
       }));
     }
     if (entry && !entry.link) {
       add('edit', 'Rename', () => operation(async () => {
-        const name = await fileDialog('Rename item', entry.name);
+        const name = await fileDialog({ title: 'Rename', description: 'Renames ' + entry.name + '.', label: 'New name', action: 'Rename', value: entry.name });
         return name && name !== entry.name && !signal.aborted && fileApi.fsRename(entry.path, name);
       }));
       add('stack', 'Copy', () => { fileTransfer = { path: entry.path, move: false }; setStatus('Ready to paste ' + entry.name); });
@@ -695,18 +685,12 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     else return;
     event.preventDefault();
   };
-  content.onkeydown = event => {
-    if (event.key !== 'Escape' || options.hidden) return;
-    toggleOptions(false);
-    viewport.focus();
-  };
-
   function suspend() {
     visible = false;
     generation++;
     navigating = false;
     observer.disconnect();
-    toggleOptions(false);
+    panel.close();
     finishPath();
     watcher.set([]);
     tab.page.removeEventListener('local-directory-changed', followCwd);
@@ -731,8 +715,8 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
       else if (suggested) navigate(suggested, { remember: false, quiet: true });
     },
     suspend, dispose: suspend,
-    focus: () => (listing ? viewport : empty.querySelector('button')).focus(),
-    settings: () => toggleOptions(true),
+    focus: () => listing ? viewport.focus() : empty.focus(),
+    settings: () => { updateBookmarks(); panel.show(); },
   };
 }
 
@@ -867,10 +851,8 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const fileApi = fileServiceFor(record.context);
   const config = record.config;
   const content = fileElement('div', 'widget-content file-pane file-viewer');
-  const toolbar = fileElement('div', 'file-toolbar');
-  const moreTools = fileElement('div', 'file-toolbar');
-  const more = fileOptions('Options', moreTools);
-  const findBar = fileElement('div', 'file-toolbar');
+  const panel = widgetPanel(pane, 'Viewer settings');
+  const findBar = fileElement('div', 'widget-row file-find');
   const field = fileInput('Find in file', 'search');
   field.placeholder = 'Find in file…';
   field.maxLength = 4096;
@@ -890,9 +872,10 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   editor.maxLength = 1024 * 1024;
   const rendered = fileElement('div', 'file-rendered');
   rendered.tabIndex = 0;
-  const status = fileStatus();
+  const empty = widgetState();
+  const status = widgetStatus();
   region.append(gutter, reading, editor, rendered);
-  content.append(toolbar, findBar, region, status);
+  content.append(panel.element, findBar, region, empty.element, status.element);
   pane.append(content);
 
   const watcher = followFileDirectories(fileApi, () => refresh(), true);
@@ -916,16 +899,24 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   function dirty() { return dirtyFilePanes.has(pane); }
 
   function documentInfo() {
-    if (!file) return 'Choose a file to view.';
     return [fileNumber.format(file.size) + ' B', file.encoding,
       file.truncated ? (file.offset ? 'Last 256 KiB' : file.hex ? 'First 8 KiB' : 'First 256 KiB') : '',
       dirty() ? 'Unsaved changes' : '', stale ? 'Changed on disk' : '', message].filter(Boolean).join(' · ');
   }
 
   function showStatus() {
-    status.textContent = file ? documentInfo() : message || documentInfo();
-    status.title = status.textContent;
     saveButton.disabled = !dirty() || saving || stale;
+    if (file) {
+      empty.hide();
+      const routine = !message || message === 'Saving…' || message === 'Saved' || /^(Match at|No matches)/.test(message);
+      status.set(documentInfo(), stale || !routine ? 'notice' : 'info');
+      return;
+    }
+    status.set('');
+    const open = Object.assign(button('Open File…', pick), { className: 'primary' });
+    if (message) empty.show({ symbol: 'warning', tone: 'error', title: 'Could not open ' + (config.name || 'the file'), detail: message, actions: [open] });
+    else if (config.path) empty.show({ symbol: 'file', tone: 'loading', title: 'Opening ' + config.name + '…' });
+    else empty.show({ symbol: 'file', title: 'No file open', detail: 'Read, edit, search or follow a text, image or binary file.', actions: [open] });
   }
 
   function recount() {
@@ -964,20 +955,24 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     if (!visible) return;
     const text = typeof file?.text === 'string';
     const markdown = text && /\.(md|markdown)$/i.test(file.name);
-    editButton.hidden = !file?.editable || viewing === 'edit' || follow;
-    readButton.hidden = !text || viewing === 'read';
-    markdownButton.hidden = !markdown || viewing === 'markdown';
+    const modes = [[readButton, 'read', text], [markdownButton, 'markdown', markdown], [editButton, 'edit', file?.editable && !follow]];
+    const choices = modes.filter(([, , available]) => available).length;
+    for (const [control, mode, available] of modes) {
+      control.hidden = !available || choices < 2;
+      control.setAttribute('aria-pressed', String(viewing === mode));
+    }
     formatButton.hidden = !file?.editable || follow || !/\.(json|xml)$/i.test(file.name);
-    followButton.hidden = copyButton.hidden = !text;
-    followButton.setAttribute('aria-pressed', String(follow));
-    wrapButton.hidden = !text || viewing !== 'read';
-    wrapButton.setAttribute('aria-pressed', String(config.wrap));
+    followSwitch.hidden = copyButton.hidden = wrapSwitch.hidden = !text;
+    followSwitch.input.checked = follow;
+    wrapSwitch.input.checked = config.wrap;
     saveButton.hidden = !file?.editable || (viewing !== 'edit' && !dirty());
     findButton.hidden = !text;
     if (!text) findBar.hidden = true;
+    findButton.setAttribute('aria-pressed', String(!findBar.hidden));
     replaceButton.hidden = replacement.hidden = !file?.editable;
     reloadButton.hidden = !config.path;
-    more.hidden = !file && !config.path;
+    panel.button.hidden = !file;
+    if (!file) panel.close();
     region.hidden = !file;
     editor.hidden = !text || viewing !== 'edit';
     reading.hidden = !(file?.hex !== undefined) && (!text || viewing !== 'read');
@@ -1048,7 +1043,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     } catch (error) {
       if (visible && ticket === generation) {
         stale = Boolean(file);
-        message = fileError(error);
+        message = errorText(error);
         showStatus();
       }
     } finally {
@@ -1075,7 +1070,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       follow = false;
       apply(next);
       watcher.set(visible ? [next.path] : []);
-    } catch (error) { message = fileError(error); showStatus(); }
+    } catch (error) { message = errorText(error); showStatus(); }
   }
 
   async function save() {
@@ -1091,7 +1086,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       file = { ...current, ...result, text };
       updateDraft(draft);
       message = 'Saved';
-    } catch (error) { message = fileError(error); }
+    } catch (error) { message = errorText(error); }
     finally {
       saving = false;
       showStatus();
@@ -1135,36 +1130,40 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     showStatus();
   }
 
-  const openButton = button('Open…', pick);
-  const editButton = button('Edit', () => setMode('edit'));
-  const readButton = button('Source', () => setMode('read'));
-  const saveButton = button('Save', save);
-  const markdownButton = button('Markdown', () => setMode('markdown'));
+  const openButton = toolButton('open', 'Open file…', pick);
+  const readButton = toolButton('source', 'Source', () => setMode('read'), true);
+  const markdownButton = toolButton('markdownLine', 'Rendered Markdown', () => setMode('markdown'), false);
+  const editButton = toolButton('edit', 'Edit', () => setMode('edit'), false);
+  const saveButton = toolButton('save', 'Save (Ctrl+S)', save);
   const formatButton = button('Format', () => {
     try {
       const next = /\.json$/i.test(file.name) ? formatFileJson(draft) : formatFileXml(draft);
       if (next.length > 1024 * 1024) throw new Error('Formatted text exceeds 1 MiB.');
       updateDraft(next);
       setMode('edit');
-    } catch (error) { message = fileError(error); showStatus(); }
-  });
+    } catch (error) { message = errorText(error); showStatus(); }
+  }, 'Format JSON or XML');
   const copyButton = button('Copy Text', () => fileApi.writeClipboard(draft).catch(report));
-  const wrapButton = button('Wrap', () => { config.wrap = !config.wrap; render(); });
-  const followButton = button('Follow', () => {
-    if (dirty()) { message = 'Save or reload before following.'; showStatus(); return; }
-    follow = !follow;
+  const wrapSwitch = uiSwitch('Wrap lines', config.wrap, value => { config.wrap = value; render(); layoutChanged(); }, 'Applies to the Source view.');
+  const followSwitch = uiSwitch('Follow end of file', false, value => {
+    if (value && dirty()) {
+      followSwitch.input.checked = false;
+      message = 'Save or reload before following.';
+      showStatus();
+      return;
+    }
+    follow = value;
     if (follow) viewing = 'read';
-    more.open = false;
     render();
     refresh(true);
-  });
+  }, 'Keeps the newest lines in view as the file grows.');
   const reloadButton = button('Reload', async () => {
     try {
       if (saving || dirty() && !await fileApi.fsConfirmDiscard()) return;
       if (!visible || signal.aborted) return;
       refresh(true, true);
-    } catch (error) { message = fileError(error); showStatus(); }
-  });
+    } catch (error) { message = errorText(error); showStatus(); }
+  }, 'Reload from disk');
   const nextButton = button('Next', find);
   const replaceButton = button('Replace All', () => {
     if (!file?.editable || !field.value) return;
@@ -1182,18 +1181,27 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   });
   function toggleFind() {
     findBar.hidden = !findBar.hidden;
+    findButton.setAttribute('aria-pressed', String(!findBar.hidden));
     if (!findBar.hidden) {
       replaceButton.hidden = replacement.hidden = !file?.editable;
       field.focus();
     }
   }
-  const findButton = button('Find', toggleFind);
-  toolbar.append(openButton, editButton, readButton, saveButton, findButton, markdownButton, more);
-  moreTools.append(reloadButton, wrapButton, formatButton, followButton, copyButton);
-  findBar.append(field, nextButton, replacement, replaceButton);
+  const findButton = toolButton('search', 'Find (Ctrl+F)', toggleFind, false);
+  const closeFind = toolButton('close', 'Close find (Escape)', () => { toggleFind(); focusDocument(); });
+  paneTools(pane).append(openButton, readButton, markdownButton, editButton, saveButton, findButton, panel.button);
+  panel.element.append(wrapSwitch, followSwitch, uiActions(reloadButton, formatButton, copyButton));
+  findBar.append(icon('search'), field, nextButton, replacement, replaceButton, closeFind);
   findBar.hidden = true;
   field.oninput = () => { findOffset = 0; };
-  field.onkeydown = event => { if (event.key === 'Enter') find(); };
+  field.onkeydown = event => {
+    if (event.key === 'Enter') find();
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); toggleFind(); focusDocument(); }
+  };
+  replacement.onkeydown = field.onkeydown;
+  function focusDocument() {
+    (file ? (viewing === 'edit' ? editor : reading.hidden ? rendered : reading) : empty).focus();
+  }
   editor.oninput = () => updateDraft(editor.value);
   editor.onscroll = reading.onscroll = drawGutter;
   content.onkeydown = event => {
@@ -1209,6 +1217,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
 
   function suspend() {
     visible = false;
+    panel.close();
     generation++;
     watcher.set([]);
     observer.disconnect();
@@ -1226,8 +1235,9 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     },
     suspend,
     dispose() { suspend(); dirtyFilePanes.delete(pane); },
-    focus: () => (file ? (viewing === 'edit' ? editor : reading.hidden ? rendered : reading) : openButton).focus(),
-    settings: () => toolbar.querySelector('button').focus(),
+    focus: focusDocument,
+    hasSettings: () => Boolean(file),
+    settings: () => panel.show(),
   };
 }
 

@@ -5,7 +5,8 @@ let active;
 const defaults = {
   profile: 'powershell', theme: 'dark', font: 15, fontFamily: 'Cascadia Mono', cursor: 'block',
   showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false,
-  backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true,
+  backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false,
+  notifyDesktop: true, notifyBell: true, longCommand: 10,
   restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
 };
 let saved;
@@ -27,6 +28,11 @@ for (const [key, low, high] of [['backgroundOpacity', 0, 100], ['backgroundDim',
 }
 settings.backgroundBlur = settings.backgroundBlur === true;
 settings.autoUpdate = settings.autoUpdate !== false;
+settings.copyOnSelect = settings.copyOnSelect === true;
+settings.rightClickPaste = settings.rightClickPaste === true;
+settings.notifyDesktop = settings.notifyDesktop !== false;
+settings.notifyBell = settings.notifyBell !== false;
+if (![0, 10, 30, 60, 300].includes(settings.longCommand)) settings.longCommand = defaults.longCommand;
 // Rotation is kept per background file, for images and videos saved sideways.
 settings.mediaRotation = Object.fromEntries(Object.entries(settings.mediaRotation && typeof settings.mediaRotation === 'object' ? settings.mediaRotation : {})
   .filter(([id, turn]) => backgroundMediaId(id, false) && [90, 180, 270].includes(turn)).slice(0, 256));
@@ -116,11 +122,14 @@ function applySettings() {
   saveSettings();
 }
 
+// A button with a visible label needs no tooltip unless the title adds something. Icon buttons take
+// their accessible name and themed tooltip from the title.
 function button(label, action, title = label) {
   const el = document.createElement('button');
   el.textContent = label;
-  el.title = title;
-  el.setAttribute('aria-label', title);
+  if (!label) el.setAttribute('aria-label', title);
+  else if (title !== label) el.setAttribute('aria-description', title);
+  if (title && title !== label) el.dataset.tooltip = title;
   el.type = 'button';
   el.onclick = action;
   return el;
@@ -143,6 +152,7 @@ function focusPane(tab, pane, focus = true) {
     tab.page.dispatchEvent(new Event('local-directory-changed'));
     if (!$('find-bar').hidden) find(true, true);
   }
+  if (tab === active) clearSeenAttention();
 }
 
 function activate(tab, focus = true) {
@@ -161,6 +171,7 @@ function activate(tab, focus = true) {
   layoutChanged();
   statusMetadata();
   if (!$('find-bar').hidden) find(true, true);
+  clearSeenAttention();
 }
 
 let renameTarget;
@@ -183,6 +194,7 @@ async function closePane(tab, pane) {
   if (tab.current === pane) {
     focusPane(tab, sibling.matches('.pane') ? sibling : sibling.querySelector('.pane'), tab === active);
   }
+  renderAttention();
   layoutChanged();
 }
 
@@ -218,6 +230,7 @@ async function closeTab(tab) {
     if (tabs.length) activate(tabs[Math.min(index, tabs.length - 1)]);
     else addTab();
   }
+  renderAttention();
   layoutChanged();
 }
 
@@ -235,7 +248,10 @@ function paneFrame(tab, title, symbol) {
   bar.addEventListener('pointerdown', event => { bar.draggable = !event.target.closest('input, textarea'); });
   heading.setAttribute('aria-label', title + ' widget actions');
   heading.setAttribute('aria-haspopup', 'true');
-  heading.onclick = () => {
+  heading.onclick = event => {
+    // The branch in a terminal's header opens the Git block for that folder.
+    const directory = event.target.closest?.('.pane-branch') && savedFilePath(terminals.get(pane.dataset.id)?.directory);
+    if (directory) { openGitWidget(tab, directory); return; }
     const bounds = heading.getBoundingClientRect();
     openWidgetMenu(tab, pane, bounds.left, bounds.bottom);
   };
@@ -469,13 +485,12 @@ function setMaximized(tab, pane) {
 
 function openWidgetMenu(tab, pane, x, y) {
   if (!pane) return;
-  const menu = $('widget-menu');
   const instance = workspaceWidgets.get(pane);
   const definition = widgetRegistry.get(instance.record.type);
   const other = [...tab.page.querySelectorAll('.pane')].filter(item => item !== pane);
-  menu.replaceChildren();
+  const rows = [];
   function row(symbol, title, action) {
-    menu.append(actionRow(symbol, title, () => { menu.hidePopover(); action(); }));
+    rows.push(actionRow(symbol, title, action));
   }
   row(tab.maximized ? 'restore' : 'magnify', tab.maximized ? 'Restore Block' : 'Magnify Block', () => {
     setMaximized(tab, tab.maximized ? undefined : pane);
@@ -492,9 +507,7 @@ function openWidgetMenu(tab, pane, x, y) {
     }
   }
   row('close', 'Close Block', () => closePane(tab, pane));
-  if (!menu.matches(':popover-open')) menu.showPopover();
-  positionPopup(menu, x, y);
-  menu.querySelector('button')?.focus();
+  showMenu($('widget-menu'), rows, x, y);
 }
 
 function terminalConfig(value) {
@@ -542,9 +555,9 @@ function launchWidget(type) {
 
 // Files can request a preview in their own tab. There is no generic IPC or shell command.
 function dispatchWidgetCommand(source, tab, command, payload) {
-  if (source !== 'explorer' || !tabs.includes(tab)) return;
+  if (!['explorer', 'git'].includes(source) || !tabs.includes(tab)) return;
   if (command === 'preview.open' && payload && typeof payload.name === 'string') showPreview(tab, payload);
-  if (command === 'terminal.openFolder' && typeof payload === 'string') addTab({ directory: payload });
+  if (source === 'explorer' && command === 'terminal.openFolder' && typeof payload === 'string') addTab({ directory: payload });
 }
 
 function explorerRecord(config) {
@@ -554,6 +567,7 @@ function explorerRecord(config) {
 function registerBuiltInWidgets() {
   registerMonitoringWidgets();
   registerCommandWidget();
+  registerGitWidget();
   registerWidget('terminal', {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh'],
     contextFor: terminalContext,
@@ -657,17 +671,77 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   });
   tab.primarySession ||= session;
   // A command block keeps its launch folder, so running it again starts in the same place.
-  const followDirectory = value => { if (!command) updateDirectory(value); };
+  // Shells report the folder at every prompt, which also marks the end of the command before it.
+  const followDirectory = value => {
+    promptShown();
+    if (!command) updateDirectory(value);
+  };
+  const notify = message => raiseAttention(tab, pane, 'notify', message);
+  // OSC 9: ConEmu commands start with a number (9;9 is the folder); anything else is an iTerm2-style
+  // notification, as sent by coding agents such as Claude Code.
   term.parser.registerOscHandler(9, value => {
-    if (!value.startsWith('9;')) return false;
-    followDirectory(value.slice(2));
+    if (value.startsWith('9;')) followDirectory(value.slice(2));
+    else if (!/^\d+(;|$)/.test(value) && value.trim()) notify(value.slice(0, 240));
     return true;
+  });
+  // OSC 777 (urxvt, Ghostty): notify;title;body.
+  term.parser.registerOscHandler(777, value => {
+    const [kind, title = '', ...body] = value.split(';');
+    if (kind === 'notify') notify([title, body.join(';')].filter(Boolean).join(': ').slice(0, 240) || 'Notification');
+    return true;
+  });
+  // OSC 99 (kitty): metadata;payload. A notification may arrive in parts with d=0 until the last one.
+  const kittyParts = new Map();
+  term.parser.registerOscHandler(99, value => {
+    const split = value.indexOf(';');
+    if (split < 0) return true;
+    const meta = Object.fromEntries(value.slice(0, split).split(':').map(part => part.split('=')));
+    let payload = value.slice(split + 1);
+    if (meta.e === '1') {
+      try { payload = new TextDecoder().decode(Uint8Array.from(atob(payload), char => char.charCodeAt(0))); } catch { return true; }
+    }
+    if (meta.p && !['title', 'body'].includes(meta.p)) return true;
+    const key = String(meta.i || '').slice(0, 64);
+    const parts = kittyParts.get(key) || { title: '', body: '' };
+    parts[meta.p || 'title'] = (parts[meta.p || 'title'] + payload).slice(0, 240);
+    kittyParts.delete(key);
+    if (meta.d === '0') {
+      if (kittyParts.size < 8) kittyParts.set(key, parts);
+    } else notify([parts.title, parts.body].filter(Boolean).join(': ') || 'Notification');
+    return true;
+  });
+  term.onBell(() => raiseAttention(tab, pane, 'bell', 'Bell'));
+  // A command typed at a prompt is timed until the next prompt. Only the shell's own prompt counts, so a
+  // program that reads input, such as an editor or an agent, does not restart the clock.
+  let atPrompt = false;
+  let commandStarted;
+  let commandText = '';
+  function promptShown() {
+    const elapsed = commandStarted === undefined ? 0 : performance.now() - commandStarted;
+    if (commandStarted !== undefined && settings.longCommand && elapsed >= settings.longCommand * 1000) {
+      const seconds = Math.round(elapsed / 1000);
+      const duration = seconds < 120 ? seconds + ' s' : Math.round(seconds / 60) + ' min';
+      raiseAttention(tab, pane, 'done', (commandText || 'Command') + ' finished after ' + duration + '.');
+    }
+    commandStarted = undefined;
+    atPrompt = true;
+  }
+  term.onData(value => {
+    if (!atPrompt || !value.includes('\r')) return;
+    const buffer = term.buffer.active;
+    const line = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) || '';
+    // A pasted command arrives with its Enter before the shell echoes it, so the text before Enter counts too.
+    const typed = value.slice(0, value.indexOf('\r')).replace(/[\x00-\x1f\x7f]/g, '');
+    commandText = (line.replace(/^(?:PS )?[^>]*>\s?/, '') + typed).trim().slice(0, 80);
+    atPrompt = false;
+    commandStarted = commandText ? performance.now() : undefined;
   });
   term.parser.registerOscHandler(7, value => {
     try {
       const url = new URL(value);
       if (url.protocol === 'file:') {
         const directory = decodeURIComponent(url.pathname);
+        promptShown();
         if (/^\/[a-z]:\//i.test(directory) && (!url.hostname || url.hostname === 'localhost')) {
           followDirectory(directory.slice(1).replaceAll('/', '\\'));
         } else if (profile === 'wsl') {
@@ -677,6 +751,26 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     } catch {}
     return true;
   });
+  // Copy on select copies once the mouse is released, after xterm settles word and line selections.
+  host.addEventListener('mouseup', event => {
+    if (event.button !== 0 || !settings.copyOnSelect) return;
+    setTimeout(() => {
+      if (!signal.aborted && term.hasSelection()) window.jov.writeClipboard(term.getSelection()).catch(report);
+    });
+  });
+  // Right-click paste, as in Windows Terminal: with a selection it copies it instead. A program that reads
+  // the mouse, such as vim or htop, keeps the right button unless Shift is held.
+  host.addEventListener('contextmenu', event => {
+    if (!settings.rightClickPaste || (term.modes.mouseTrackingMode !== 'none' && !event.shiftKey)) return;
+    event.preventDefault();
+    term.focus();
+    if (term.hasSelection()) {
+      window.jov.writeClipboard(term.getSelection()).catch(report);
+      term.clearSelection();
+    } else {
+      window.jov.readClipboard().then(value => { if (!signal.aborted && value) term.paste(value); }).catch(report);
+    }
+  });
   fit.fit();
   const restart = button('', start);
   restart.className = 'pane-restart';
@@ -684,8 +778,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   pane.querySelector('.pane-actions').prepend(restart);
   function offerStart(text = command ? 'Run' : 'Restart') {
     restart.textContent = text;
-    restart.title = text + ' ' + (command ? options.name : remote?.name || 'shell') + ' (Ctrl+Shift+R)';
-    restart.setAttribute('aria-label', restart.title);
+    restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || 'shell') + ' (Ctrl+Shift+R)';
+    restart.setAttribute('aria-label', restart.dataset.tooltip);
     restart.hidden = false;
   }
   let started;
@@ -721,9 +815,11 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     const stopped = performance.now() - interrupted < 10000;
     session.state = !command ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
     describe();
-    term.writeln('\r\n' + (!command ? 'Shell exited (' + code + ').' :
-      options.name + (stopped ? ' stopped.' : code === 0 ? ' finished.' : ' ended with exit code ' + code + '.')));
+    const summary = !command ? 'Shell exited (' + code + ').' :
+      options.name + (stopped ? ' stopped.' : code === 0 ? ' finished.' : ' ended with exit code ' + code + '.');
+    term.writeln('\r\n' + summary);
     offerStart();
+    if (!stopped && !signal.aborted) raiseAttention(tab, pane, 'exit', summary);
   };
   function initialize() {
     if (waiting) {
@@ -923,20 +1019,19 @@ function deleteNamed(values, key, select) {
   select.dispatchEvent(new Event('change'));
 }
 
+// Each field reports its own problem, like the other library dialogs.
 function readSsh() {
   const name = $('ssh-name').value.trim();
   const host = $('ssh-host').value.trim();
   const user = $('ssh-user').value.trim();
   const port = $('ssh-port').value ? Number($('ssh-port').value) : null;
   const validHost = /^[a-z0-9_][a-z0-9_.-]{0,252}$/i.test(host) || /^[a-f0-9:%._-]+$/i.test(host) && host.includes(':');
-  if (!name || !validHost ||
-      (user && !/^[a-z0-9_.\\-]{1,128}$/i.test(user)) ||
-      !$('ssh-port').validity.valid || (port !== null && !Number.isInteger(port))) {
-    $('ssh-host').setCustomValidity('Enter a name, valid host and optional username and port.');
-    $('ssh-form').reportValidity();
-    $('ssh-host').setCustomValidity('');
-    return null;
-  }
+  for (const control of $('ssh-form').elements) control.setCustomValidity?.('');
+  $('ssh-status').textContent = '';
+  if (!name) return invalidField($('ssh-name'), 'Enter a name.'), null;
+  if (!validHost) return invalidField($('ssh-host'), 'Enter a host name, IP address or SSH config alias.'), null;
+  if (user && !/^[a-z0-9_.\\-]{1,128}$/i.test(user)) return invalidField($('ssh-user'), 'Use letters, digits, dot, dash, underscore or backslash.'), null;
+  if (!$('ssh-port').validity.valid || (port !== null && !Number.isInteger(port))) return invalidField($('ssh-port'), 'Enter a port from 1 to 65535.'), null;
   return { id: $('ssh-list').value || crypto.randomUUID(), name, host, user, port };
 }
 
@@ -960,6 +1055,8 @@ function openWorkspaces() {
 $('workspace-list').onchange = () => {
   const entry = workspaces.find(item => item.id === $('workspace-list').value);
   $('workspace-name').value = entry?.name || space.name;
+  $('workspace-name').setCustomValidity('');
+  $('workspace-status').textContent = '';
   $('workspace-open').disabled = $('workspace-delete').disabled = !entry;
 };
 $('workspace-new').onclick = () => {
@@ -970,25 +1067,24 @@ $('workspace-new').onclick = () => {
 $('workspace-form').onsubmit = event => {
   event.preventDefault();
   const name = $('workspace-name').value.trim();
-  if (!name) return;
+  $('workspace-status').textContent = '';
+  if (!name) return invalidField($('workspace-name'), 'Enter a name.');
   const existing = workspaces.find(item => item.name === name)?.id;
   const id = existing || (workspaces.some(item => item.id === space.id) ? crypto.randomUUID() : space.id);
   const captured = captureTabs(tabs, active);
-  if (!captured.layout.length) {
-    report('Open a widget before saving a workspace.');
-    return;
-  }
+  if (!captured.layout.length) return invalidField($('workspace-name'), 'Open a block before saving a workspace.');
   const look = { name, icon: $('workspace-icon').value, color: $('workspace-color').value };
   const snapshot = { id, ...look, project: space.project, ...captured };
   try {
     normalizeWorkspace(snapshot);
     saveNamed(workspaces, 'workspaces', snapshot);
-  } catch (error) { report(error); return; }
+  } catch (error) { return invalidField($('workspace-name'), 'Could not save. ' + error.message); }
   fillList($('workspace-list'), workspaces, '', workspaceDetail);
   $('workspace-list').value = id;
+  $('workspace-open').disabled = $('workspace-delete').disabled = false;
+  $('workspace-status').textContent = 'Saved.';
   if (!spaces.some(item => item !== space && item.id === id)) space.id = id;
   Object.assign(space, look);
-  $('workspace-dialog').close();
   refreshSpaceSwitch();
   layoutChanged();
 };
@@ -998,8 +1094,10 @@ function openWorkspace(entry) {
   try { appendLayout(entry); } catch (error) { report(error); }
 }
 $('workspace-open').onclick = () => openWorkspace(workspaces.find(item => item.id === $('workspace-list').value));
-$('workspace-delete').onclick = () => {
-  if (!$('workspace-list').value || !window.confirm('Delete the selected workspace?')) return;
+$('workspace-delete').onclick = async () => {
+  const entry = workspaces.find(item => item.id === $('workspace-list').value);
+  if (!entry || !await window.jov.confirm('delete-workspace', entry.name).catch(report) || !workspaces.includes(entry)) return;
+  $('workspace-list').value = entry.id;
   deleteNamed(workspaces, 'workspaces', $('workspace-list'));
 };
 const sshDetail = entry => (entry.user ? entry.user + '@' : '') + entry.host + (entry.port ? ':' + entry.port : '');
@@ -1010,7 +1108,11 @@ function openSsh() {
 }
 $('ssh-list').onchange = () => {
   const ssh = sshProfiles.find(item => item.id === $('ssh-list').value);
-  for (const key of ['name', 'host', 'user', 'port']) $('ssh-' + key).value = ssh?.[key] ?? '';
+  for (const key of ['name', 'host', 'user', 'port']) {
+    $('ssh-' + key).value = ssh?.[key] ?? '';
+    $('ssh-' + key).setCustomValidity('');
+  }
+  $('ssh-status').textContent = '';
   $('ssh-delete').disabled = !ssh;
 };
 $('ssh-new').onclick = () => {
@@ -1022,10 +1124,12 @@ $('ssh-form').onsubmit = event => {
   event.preventDefault();
   const profile = readSsh();
   if (!profile) return;
-  saveNamed(sshProfiles, 'sshProfiles', profile);
+  try { saveNamed(sshProfiles, 'sshProfiles', profile); }
+  catch (error) { return invalidField($('ssh-name'), 'Could not save. ' + error.message); }
   fillList($('ssh-list'), sshProfiles, '', sshDetail);
   $('ssh-list').value = profile.id;
   $('ssh-delete').disabled = false;
+  $('ssh-status').textContent = 'Saved.';
 };
 $('ssh-connect').onclick = () => {
   const remote = readSsh();
@@ -1033,8 +1137,10 @@ $('ssh-connect').onclick = () => {
   $('ssh-dialog').close();
   addTab({ remote, profile: 'powershell' });
 };
-$('ssh-delete').onclick = () => {
-  if (!$('ssh-list').value || !window.confirm('Delete the selected SSH profile?')) return;
+$('ssh-delete').onclick = async () => {
+  const entry = sshProfiles.find(item => item.id === $('ssh-list').value);
+  if (!entry || !await window.jov.confirm('delete-ssh', entry.name).catch(report) || !sshProfiles.includes(entry)) return;
+  $('ssh-list').value = entry.id;
   deleteNamed(sshProfiles, 'sshProfiles', $('ssh-list'));
 };
 for (const control of document.querySelectorAll('[data-dismiss]')) {
@@ -1056,6 +1162,22 @@ for (const [id, key] of Object.entries({
 })) {
   $(id).onchange = () => updateChromeSetting(key, $(id).checked);
 }
+for (const [id, key] of [['notify-desktop', 'notifyDesktop'], ['notify-bell', 'notifyBell']]) {
+  $(id).checked = settings[key];
+  $(id).onchange = () => { settings[key] = $(id).checked; saveSettings(); };
+}
+$('long-command').value = settings.longCommand;
+$('long-command').onchange = () => { settings.longCommand = Number($('long-command').value); saveSettings(); };
+$('right-click-paste').checked = settings.rightClickPaste;
+$('right-click-paste').onchange = () => {
+  settings.rightClickPaste = $('right-click-paste').checked;
+  saveSettings();
+};
+$('copy-on-select').checked = settings.copyOnSelect;
+$('copy-on-select').onchange = () => {
+  settings.copyOnSelect = $('copy-on-select').checked;
+  saveSettings();
+};
 $('restore-session').checked = settings.restoreSession;
 $('restore-session').onchange = () => {
   settings.restoreSession = $('restore-session').checked;
@@ -1278,6 +1400,7 @@ applySettings();
 initCommands();
 initProjects();
 initChrome();
+initAttention();
 initBackgroundSettings();
 initUpdates();
 restoreSession();

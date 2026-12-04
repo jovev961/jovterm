@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, dialog, clipboard, shell, protocol } = require('electron');
+const { app, BrowserWindow, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { createHelper } = require('./src/main/helper');
@@ -8,13 +8,25 @@ const registerMetrics = require('./src/main/metrics');
 const registerTerminals = require('./src/main/terminal');
 const registerBackgrounds = require('./src/main/backgrounds');
 const registerUpdates = require('./src/main/updates');
+const registerConfirm = require('./src/main/confirm');
+const registerNotifications = require('./src/main/notify');
+const registerGit = require('./src/main/git');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
 if (!app.isReady()) protocol.registerSchemesAsPrivileged([registerBackgrounds.privilegedScheme]);
 
-// The installed app is named JovTerm, but keeps the settings, workspaces and backgrounds of `npm start`.
+// The installed app keeps its data in %APPDATA%\jovterm. `npm start` uses %APPDATA%\jovterm-dev, so the two
+// run side by side with their own settings, workspaces, session and single-window lock. Verification
+// harnesses set a temporary profile before loading this file, which is left alone.
+const developer = !app.isPackaged;
 if (app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'jovterm'));
+else if (app.getPath('userData') === path.join(app.getPath('appData'), app.getName())) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'jovterm-dev'));
+}
+// Windows shows a toast only for an app id with a Start menu shortcut. The installer creates one for
+// the app id; a source run uses Electron's own executable.
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'dev.jovterm.app' : process.execPath);
 
 let win;
 
@@ -109,8 +121,18 @@ async function readPreview(filename) {
 }
 
 const updates = registerUpdates({ app, handle, send });
+const confirm = registerConfirm({ handle, dialog, getWindow: () => win });
+const notifications = registerNotifications({ handle, send, getWindow: () => win, Notification });
 handle('app:version', () => app.getVersion());
 const filesystem = registerFiles({ handle, send, grants: filesystemGrants, getWindow: () => win });
+const git = registerGit({
+  handle, send, grants: filesystemGrants, confirm, trash: filename => shell.trashItem(filename),
+  chooseFolder: async title => {
+    if (!win) return null;
+    const result = await dialog.showOpenDialog(win, { title, properties: ['openDirectory', 'createDirectory', 'promptToCreate'] });
+    return result.canceled ? null : result.filePaths[0];
+  },
+});
 
 // A second window would share storage and overwrite the saved session, so focus the first one.
 const primaryInstance = app.requestSingleInstanceLock();
@@ -128,7 +150,7 @@ app.whenReady().then(async () => {
   await filesystemGrants.load();
   registerBackgrounds({ handle, protocol, dialog, getWindow: () => win, directory: path.join(app.getPath('userData'), 'backgrounds') });
   win = new BrowserWindow({
-    title: 'JovTerm', width: 1200, height: 800, minWidth: 650, minHeight: 420,
+    title: developer ? 'JovTerm Dev' : 'JovTerm', width: 1200, height: 800, minWidth: 650, minHeight: 420,
     icon: path.join(__dirname, 'assets', 'jovterm.png'),
     backgroundColor: '#0d0e12', autoHideMenuBar: true, titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#0d0e12', symbolColor: '#ecedf3', height: 40 },
@@ -138,11 +160,12 @@ app.whenReady().then(async () => {
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) {
       filesystem.stopAll();
+      git.stopAll();
       monitoring.stopAll();
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -151,10 +174,14 @@ app.whenReady().then(async () => {
     if (answer === 1) event.preventDefault();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  if (developer) win.on('page-title-updated', event => event.preventDefault());
+  win.on('focus', () => win.flashFrame(false));
   win.on('closed', () => {
     win = undefined;
+    notifications.stopAll();
     updates.stop();
     filesystem.stopAll();
+    git.stopAll();
     monitoring.stopAll();
     terminals.stopAll();
   });

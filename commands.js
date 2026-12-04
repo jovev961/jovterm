@@ -128,9 +128,11 @@ function bindLibrary({ prefix, key, values, placeholder, detail, show, read, cha
     status.textContent = 'Saved.';
     changed(entry);
   };
-  $(prefix + '-delete').onclick = () => {
+  $(prefix + '-delete').onclick = async () => {
     const entry = values.find(item => item.id === list.value);
-    if (!entry || !window.confirm('Delete ' + entry.name + '?')) return;
+    const kind = { commandBlocks: 'delete-command', snippets: 'delete-snippet', projects: 'delete-project' }[key];
+    if (!entry || !await window.jov.confirm(kind, entry.name).catch(report) || !values.includes(entry)) return;
+    list.value = entry.id;
     deleteNamed(values, key, list);
     changed(entry, true);
   };

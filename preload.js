@@ -20,6 +20,54 @@ contextBridge.exposeInMainWorld('jov', {
   fsWatch: (...args) => ipcRenderer.invoke('fs:watch', ...args),
   fsUnwatch: (...args) => ipcRenderer.invoke('fs:unwatch', ...args),
   fsConfirmDiscard: (...args) => ipcRenderer.invoke('fs:confirm-discard', ...args),
+  gitAvailable: () => ipcRenderer.invoke('git:available'),
+  gitStatus: directory => ipcRenderer.invoke('git:status', directory),
+  gitVersions: (directory, file, orig) => ipcRenderer.invoke('git:versions', directory, file, orig),
+  gitHeadMessage: directory => ipcRenderer.invoke('git:head-message', directory),
+  gitCommit: (directory, request) => ipcRenderer.invoke('git:commit', directory, request),
+  gitPush: (directory, operation, hooks) => ipcRenderer.invoke('git:push', directory, operation, hooks),
+  gitFetch: (directory, operation) => ipcRenderer.invoke('git:fetch', directory, operation),
+  gitUpdate: (directory, operation, options) => ipcRenderer.invoke('git:update', directory, operation, options),
+  gitOperation: (directory, action) => ipcRenderer.invoke('git:operation', directory, action),
+  gitCancel: operation => ipcRenderer.invoke('git:cancel', operation),
+  gitConsole: directory => ipcRenderer.invoke('git:console', directory),
+  gitBranches: directory => ipcRenderer.invoke('git:branches', directory),
+  gitCheckout: (directory, target) => ipcRenderer.invoke('git:checkout', directory, target),
+  gitBranchCreate: (directory, request) => ipcRenderer.invoke('git:branch-create', directory, request),
+  gitBranchRename: (directory, from, to) => ipcRenderer.invoke('git:branch-rename', directory, from, to),
+  gitBranchDelete: (directory, operation, target) => ipcRenderer.invoke('git:branch-delete', directory, operation, target),
+  gitIntegrate: (directory, request) => ipcRenderer.invoke('git:integrate', directory, request),
+  gitBranchUpdate: (directory, operation, name) => ipcRenderer.invoke('git:branch-update', directory, operation, name),
+  gitBranchPush: (directory, operation, name, hooks) => ipcRenderer.invoke('git:branch-push', directory, operation, name, hooks),
+  gitCompare: (directory, ref) => ipcRenderer.invoke('git:compare', directory, ref),
+  gitWorktreeAdd: (directory, request) => ipcRenderer.invoke('git:worktree-add', directory, request),
+  gitAdd: (directory, files) => ipcRenderer.invoke('git:add', directory, files),
+  gitRollback: (directory, files) => ipcRenderer.invoke('git:rollback', directory, files),
+  gitDelete: (directory, files) => ipcRenderer.invoke('git:delete', directory, files),
+  gitWatch: (lease, directory) => ipcRenderer.invoke('git:watch', lease, directory),
+  gitUnwatch: lease => ipcRenderer.invoke('git:unwatch', lease),
+  onGitChanged: callback => {
+    const listener = (_, root) => callback(root);
+    ipcRenderer.on('git:changed', listener);
+    return () => ipcRenderer.removeListener('git:changed', listener);
+  },
+  onGitProgress: callback => {
+    const listener = (_, operation, progress) => callback(operation, progress);
+    ipcRenderer.on('git:progress', listener);
+    return () => ipcRenderer.removeListener('git:progress', listener);
+  },
+  onGitConsole: callback => {
+    const listener = (_, root) => callback(root);
+    ipcRenderer.on('git:console', listener);
+    return () => ipcRenderer.removeListener('git:console', listener);
+  },
+  confirm: (kind, name, count) => ipcRenderer.invoke('dialog:confirm', kind, name, count),
+  notify: (id, title, body) => ipcRenderer.invoke('notify:show', id, title, body),
+  onNotificationClick: callback => {
+    const listener = (_, id) => callback(id);
+    ipcRenderer.on('notify:activate', listener);
+    return () => ipcRenderer.removeListener('notify:activate', listener);
+  },
   onFileChange: callback => {
     const listener = (_, directory, names) => callback(directory, names);
     ipcRenderer.on('fs:changed', listener);

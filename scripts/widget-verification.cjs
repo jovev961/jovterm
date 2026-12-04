@@ -73,7 +73,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         })()`);
         assert.equal(await js("originalPanes[0].inert && originalPanes[1].matches('.magnified') && active.maximized === originalPanes[1]"), true);
         await js('setMaximized(active); openPalette(); $("command-query").value="add widget file explorer"; renderCommands(); $("command-list").querySelector("button").click()');
-        const action = (pane, label) => js(`[...${pane}.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)})?.click()`);
+        const action = (pane, label) => js(`[...${pane}.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)} || button.getAttribute('aria-label') === ${JSON.stringify(label)})?.click()`);
         await action('active.current', 'Browse…');
         await until('active.current.textContent.includes("example.txt")');
         await fs.writeFile(path.join(folder, '.second.txt'), 'watch test');
@@ -160,11 +160,11 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
           editor.value = 'JovTerm widget verification\\nEdited';
           editor.dispatchEvent(new Event('input'));
         })()`);
-        await action('active.current', 'Save');
-        await until('active.current.querySelector(".file-status").textContent.includes("Saved")');
+        await action('active.current', 'Save (Ctrl+S)');
+        await until('active.current.querySelector(".widget-status").textContent.includes("Saved")');
         assert.ok((await fs.readFile(file, 'utf8')).includes('Edited'));
         await action('active.current', 'Source');
-        await action('active.current', 'Wrap');
+        await js(`active.current.querySelector('input[name="wrap-lines"]').click()`);
         await js(`(() => {
           openWorkspaces();
           $('workspace-name').value = 'Mixed layout';
@@ -178,7 +178,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
           for (const pane of [...active.page.querySelectorAll('.pane[data-terminal]')]) closePane(active, pane);
         })()`);
         await until('fileExplorerPane.textContent.includes("renamed.txt") && fileExplorerPane.textContent.includes("34b")');
-        await action('active.current', 'Wrap');
+        await js(`active.current.querySelector('input[name="wrap-lines"]').click()`);
         const repo = path.join(__dirname, '..');
         for (const [width, height, variant] of [[1350, 800, 'wide'], [820, 600, 'compact']]) {
           win.setSize(width, height);
@@ -206,7 +206,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
           editor.dispatchEvent(new Event('input'));
         })()`);
         await fs.appendFile(file, '\nExternal change');
-        await until('active.current.querySelector(".file-status").textContent.includes("Changed on disk")');
+        await until('active.current.querySelector(".widget-status").textContent.includes("Changed on disk")');
         assert.equal(await js('active.current.querySelector("textarea").value.includes("Unsaved local edit")'), true);
         await action('active.current', 'Reload');
         await until('active.current.querySelector("textarea").value.includes("External change")');
@@ -234,7 +234,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         assert.equal(await js(`jov.fsRead(${JSON.stringify(binary)}).then(file => file.hex)`), '0041ff42');
         await js(`showPreview(active, { name: 'sample.md', path: ${JSON.stringify(markdown)} }); void 0`);
         await until('active.current.querySelector(".file-source")?.textContent.includes("Markdown fixture")');
-        await action('active.current', 'Markdown');
+        await action('active.current', 'Rendered Markdown');
         await until('active.current.querySelector(".file-rendered h1")?.textContent === "Markdown fixture"');
         assert.equal(await js('active.current.querySelector(".file-rendered strong")?.textContent'), 'Strong text');
         assert.equal(await js('active.current.querySelector(".file-rendered script")'), null);
@@ -243,8 +243,8 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         await until('active.current.querySelector("img")?.naturalWidth === 1');
         await js('closePane(active, active.current)');
         await js(`showPreview(active, { name: 'service.log', path: ${JSON.stringify(log)} }); void 0`);
-        await until('active.current.querySelector(".file-status").textContent.includes("First 256 KiB")');
-        await action('active.current', 'Follow');
+        await until('active.current.querySelector(".widget-status").textContent.includes("First 256 KiB")');
+        await js(`active.current.querySelector('input[name="follow-end-of-file"]').click()`);
         await until('active.current.querySelector(".file-source").textContent.includes("first tail marker")');
         await fs.appendFile(log, 'second tail marker\n');
         await until('active.current.querySelector(".file-source").textContent.includes("second tail marker")');
@@ -268,7 +268,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         const before = await js('terminals.size');
         await js('activate(tabs.at(-2))');
         assert.equal(await js('terminals.size'), before);
-        assert.equal(await js('active.current.querySelector(".widget-content").textContent.includes("unavailable")'), true);
+        assert.equal(await js('active.current.querySelector(".widget-state").textContent.includes("unavailable")'), true);
         await js(`(() => {
           while (tabs.length > 1) closeTab(tabs.at(-1));
           const leaf = { profile: 'cmd' };

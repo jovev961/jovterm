@@ -62,7 +62,7 @@ function openProject(project, what) {
   enterSpace(created, () => startProject(project, what && what !== 'switch' ? what : project.open));
 }
 
-function projectOptions(project, x, y) {
+function projectOptions(project, x, y, source) {
   const rows = [];
   if (spaces.some(item => item.project === project.id)) rows.push(actionRow('right', 'Switch to Workspace', () => openProject(project, 'switch')));
   rows.push(
@@ -74,7 +74,7 @@ function projectOptions(project, x, y) {
     })),
     actionRow('edit', 'Edit Project…', () => openProjects(project)),
   );
-  showMenu($('project-options'), rows, x, y);
+  showMenu($('project-options'), rows, x, y, source);
 }
 
 function renderProjectMenu() {
@@ -85,14 +85,14 @@ function renderProjectMenu() {
     row.className = 'project-row';
     const open = actionRow(project.icon, project.name, () => { menu.hidePopover(); openProject(project); }, project.directory);
     open.dataset.color = project.color;
-    open.title = project.directory;
+    open.dataset.tooltip = project.directory;
     if (spaces.some(item => item.project === project.id)) open.dataset.live = '';
     if (project === currentProject()) open.setAttribute('aria-current', 'true');
     const options = iconButton('options', 'Options for ' + project.name, () => {
       const bounds = options.getBoundingClientRect();
-      projectOptions(project, bounds.left, bounds.bottom);
+      projectOptions(project, bounds.left, bounds.bottom, options);
     });
-    row.oncontextmenu = event => { event.preventDefault(); projectOptions(project, event.clientX, event.clientY); };
+    row.oncontextmenu = event => { event.preventDefault(); projectOptions(project, event.clientX, event.clientY, options); };
     open.onkeydown = event => {
       if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
       event.preventDefault();

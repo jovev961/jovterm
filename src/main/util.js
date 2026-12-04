@@ -15,16 +15,19 @@ function isLocalPath(value) {
 }
 
 // Runs a program with an argument array and bounded output. Never uses a shell.
+// `input` is written to standard input; `encoding: 'buffer'` returns stdout as a Buffer.
+// `onSpawn(child)` and `onStderr(text)` let callers track the process and stream its progress.
 function run(file, args, options = {}) {
   return new Promise((resolve, reject) => {
-    execFile(file, args, {
+    const child = execFile(file, args, {
       windowsHide: true,
       timeout: options.timeout ?? 15000,
       maxBuffer: options.maxBuffer ?? 4 * 1024 * 1024,
       cwd: options.cwd,
       env: options.env ?? process.env,
-      encoding: 'utf8',
+      encoding: options.encoding ?? 'utf8',
     }, (error, stdout, stderr) => {
+      if (Buffer.isBuffer(stderr)) stderr = stderr.toString('utf8');
       if (error) {
         error.stdout = stdout;
         error.stderr = stderr;
@@ -33,6 +36,13 @@ function run(file, args, options = {}) {
         resolve({ stdout, stderr });
       }
     });
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(options.input ?? undefined);
+    }
+    // Progress readers see standard error as it arrives; the buffered copy above is unchanged.
+    if (options.onStderr && child.stderr) child.stderr.on('data', chunk => options.onStderr(String(chunk)));
+    options.onSpawn?.(child);
   });
 }
 

@@ -42,6 +42,21 @@ const glyphs = {
   snippet: '<path d="m7 6-4 4 4 4m6-8 4 4-4 4"/>',
   project: '<path d="M3 5h5l2 2h7v9H3V5Z"/><path d="m8 10.5 1.6 1.5L8 13.5m3.4 0h1.6"/>',
   options: '<circle cx="5" cy="10" r=".6"/><circle cx="10" cy="10" r=".6"/><circle cx="15" cy="10" r=".6"/>',
+  open: '<path d="M3 15V5h5l2 2h6v2"/><path d="M3 15l2.5-6H18l-2.5 6H3Z"/>',
+  save: '<path d="M4 4h9.5L16 6.5V16H4V4Z"/><path d="M7 4v3.5h5V4M7 16v-4.5h6V16"/>',
+  source: '<path d="m7 6-4 4 4 4m6-8 4 4-4 4"/>',
+  markdownLine: '<rect x="2" y="5" width="16" height="10" rx="1.6"/><path d="M5 12.5v-5l2 2.4 2-2.4v5m4.2-5v4.6m-1.8-1.8 1.8 1.8 1.8-1.8"/>',
+  star: '<path d="m10 3 2.1 4.4 4.8.6-3.5 3.3.9 4.7L10 13.7 5.7 16l.9-4.7L3.1 8l4.8-.6L10 3Z"/>',
+  warning: '<path d="M10 3.5 17.5 16h-15L10 3.5Z"/><path d="M10 8.5v3.2m0 2.3h.01"/>',
+  fold: '<path d="M4 4h12M4 16h12M7 7.5l3 2.5 3-2.5M7 12.5l3-2.5 3 2.5"/>',
+  undo: '<path d="M7.5 5 4 8.5 7.5 12"/><path d="M4 8.5h7.5a4.5 4.5 0 0 1 0 9H9"/>',
+  update: '<path d="M15 5 5.5 14.5"/><path d="M5 8v7h7"/>',
+  push: '<path d="M5 15 14.5 5.5"/><path d="M8 5h7v7"/>',
+  fetch: '<path d="M10 3.5v9m-3.5-3.5L10 12.5 13.5 9"/><path d="M4 13.5V16h12v-2.5"/>',
+  console: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M5.5 8h4m-4 3h8m-8 3h6"/>',
+  tag: '<path d="M3.5 3.5h6l7 7-6 6-7-7z"/><circle cx="7" cy="7" r="1.1"/>',
+  merge: '<circle cx="6" cy="4" r="2"/><circle cx="6" cy="16" r="2"/><circle cx="14" cy="12" r="2"/><path d="M6 6v8m0-8c0 4 3 6 6 6"/>',
+  compare: '<path d="M4 7h11m-3-3 3 3-3 3M16 13H5m3-3-3 3 3 3"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
 const tabBackgrounds = { '': 'None', slate: 'Slate', tide: 'Tide', moss: 'Moss', ember: 'Ember', plum: 'Plum' };
@@ -50,6 +65,7 @@ let paletteMode = 'all';
 let draggingTab;
 
 function enableTooltip(button) {
+  if (!button.title) return;
   button.dataset.tooltip = button.title;
   button.removeAttribute('title');
 }
@@ -123,6 +139,155 @@ function actionRow(name, label, action, detail) {
     node.append(meta);
   }
   return node;
+}
+
+// Widget kit. Every widget builds its header tools, settings panel, empty/loading/error state and status
+// line from these, so widgets look and behave alike. See DESIGN.md, Workspace widgets.
+function uiElement(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function uiSelect(label, options, selected, onChange) {
+  const select = uiElement('select');
+  select.name = label.toLowerCase().replace(/\W+/g, '-');
+  select.setAttribute('aria-label', label);
+  for (const [value, text] of options) select.add(new Option(text, value));
+  if (selected !== undefined) select.value = selected;
+  if (onChange) select.addEventListener('change', () => onChange(select.value));
+  return select;
+}
+
+// One labeled row of a widget settings panel: text on the left, the control on the right.
+function uiSetting(label, control, hint) {
+  const row = uiElement(control.matches('input, select') ? 'label' : 'div', 'widget-setting');
+  const text = uiElement('span', '', label);
+  if (hint) text.append(uiElement('small', '', hint));
+  row.append(text, control);
+  return row;
+}
+
+function uiSwitch(label, checked, onChange, hint) {
+  const input = uiElement('input');
+  input.type = 'checkbox';
+  input.name = label.toLowerCase().replace(/\W+/g, '-');
+  input.setAttribute('role', 'switch');
+  input.checked = checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  const row = uiSetting(label, input, hint);
+  row.input = input;
+  return row;
+}
+
+function uiActions(...buttons) {
+  const row = uiElement('div', 'widget-setting-actions');
+  row.append(...buttons);
+  return row;
+}
+
+function errorText(error) {
+  return error?.message?.replace(/^Error invoking remote method '[^']+': Error: /, '') || String(error);
+}
+
+// Widget controls sit in the block header, before split, magnify and close.
+function paneTools(pane) {
+  let tools = pane.querySelector('.pane-tools');
+  if (!tools) {
+    tools = uiElement('div', 'pane-tools');
+    pane.querySelector('.pane-actions').prepend(tools);
+  }
+  return tools;
+}
+
+function toolButton(name, label, action, pressed) {
+  const node = iconButton(name, label, action);
+  if (pressed !== undefined) node.setAttribute('aria-pressed', String(pressed));
+  return node;
+}
+
+// The settings panel opens under the header from the gear button. Escape and a click outside close it.
+function widgetPanel(pane, label) {
+  const element = uiElement('div', 'widget-panel');
+  element.id = pane.dataset.id + '-settings';
+  element.setAttribute('role', 'group');
+  element.setAttribute('aria-label', label);
+  element.hidden = true;
+  const toggle = toolButton('settings', label, () => panel.toggle(true));
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', element.id);
+  const outside = event => {
+    if (!element.contains(event.target) && !toggle.contains(event.target)) panel.close(false);
+  };
+  element.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    panel.close(true);
+  });
+  const panel = {
+    element, button: toggle,
+    get open() { return !element.hidden; },
+    show(focus = true) {
+      if (element.hidden) {
+        element.hidden = false;
+        toggle.setAttribute('aria-expanded', 'true');
+        document.addEventListener('pointerdown', outside, true);
+      }
+      if (focus) element.querySelector('select, input, button:not(:disabled)')?.focus();
+    },
+    close(focus = false) {
+      if (element.hidden) return;
+      element.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', outside, true);
+      if (focus) toggle.focus();
+    },
+    toggle(focus) { if (element.hidden) panel.show(focus); else panel.close(focus); },
+  };
+  return panel;
+}
+
+// Empty, loading and error states share one centered layout with an icon, a title, a line and actions.
+function widgetState() {
+  const element = uiElement('div', 'widget-state');
+  element.setAttribute('role', 'status');
+  element.tabIndex = -1;
+  element.hidden = true;
+  return {
+    element,
+    show({ symbol = 'stack', tone = 'empty', title, detail = '', actions = [] }) {
+      const heading = uiElement('strong', '', title);
+      const text = uiElement('p', '', detail);
+      text.hidden = !detail;
+      const row = uiElement('div', 'widget-state-actions');
+      row.append(...actions);
+      row.hidden = !actions.length;
+      element.dataset.tone = tone;
+      element.replaceChildren(icon(symbol), heading, text, row);
+      element.hidden = false;
+    },
+    hide() { element.hidden = true; },
+    focus() { (element.querySelector('button') || element).focus(); },
+  };
+}
+
+// One line at the bottom of a widget. Info stays visible, notices and errors stand out, and quiet text
+// is kept only for assistive technology.
+function widgetStatus() {
+  const element = uiElement('div', 'widget-status');
+  element.setAttribute('role', 'status');
+  element.hidden = true;
+  return {
+    element,
+    set(text, tone = 'notice') {
+      element.hidden = !text;
+      element.dataset.tone = tone;
+      if (element.textContent !== text) element.textContent = text;
+      element.title = text;
+    },
+  };
 }
 
 function empty(container, text) {
@@ -250,13 +415,17 @@ function widgetBarMenu(type, x, y) {
   showMenu($('widget-bar-menu'), rows, x, y);
 }
 
-function showMenu(menu, rows, x, y) {
+// A menu opened from a row of another menu passes that row as its source, so the parent stays open
+// until a choice is made. Choosing closes the whole chain.
+function showMenu(menu, rows, x, y, source) {
+  const root = source?.closest('.popup') || menu;
   for (const row of rows) {
     const run = row.onclick;
-    row.onclick = () => { menu.hidePopover(); run(); };
+    row.setAttribute('role', 'menuitem');
+    row.onclick = () => { root.hidePopover(); if (root !== menu && menu.matches(':popover-open')) menu.hidePopover(); run(); };
   }
   menu.replaceChildren(...rows);
-  if (!menu.matches(':popover-open')) menu.showPopover();
+  if (!menu.matches(':popover-open')) menu.showPopover(source ? { source } : undefined);
   positionPopup(menu, x, y);
   menu.querySelector('button:not(:disabled)')?.focus();
 }
@@ -276,6 +445,13 @@ const commands = [
   ['Find in terminal', 'search', 'Ctrl+Shift+F', () => showFind()],
   ['Open terminal in folder', 'folder', '', () => openFolder()],
   ['Open File Viewer', 'file', '', () => pickPreview()],
+  ['Git: Commit…', 'branch', '', () => launchWidget('git')],
+  ['Git: Branches…', 'branch', '', () => gitCommand('branches')],
+  ['Git: New Branch…', 'plus', 'Ctrl+Alt+N in Git', () => gitCommand('new-branch')],
+  ['Git: Update Project…', 'update', 'Ctrl+T in Git', () => gitCommand('update')],
+  ['Git: Push', 'push', 'Ctrl+Shift+K in Git', () => gitCommand('push')],
+  ['Git: Fetch', 'fetch', '', () => gitCommand('fetch')],
+  ['Git: Show Console', 'console', '', () => gitCommand('console')],
   ['Open block launcher', 'grid', 'Ctrl+Shift+N', () => openPalette('blocks')],
   ['Switch workspace', 'stack', 'Ctrl+Shift+O', () => openSpaceMenu()],
   ['New workspace', 'plus', '', () => newSpace()],
@@ -533,7 +709,7 @@ function initBackgroundLink() {
       say('Applied · ' + (mediaQuality(linkResult.id, await mediaSize(linkResult.id)) || 'size unknown'));
       if (linkResult.source) {
         original.textContent = 'Try Original from ' + linkResult.source.domain;
-        original.title = linkResult.source.url;
+        original.dataset.tooltip = linkResult.source.url;
         original.hidden = false;
       }
     } catch (error) { say(failure(error), true); }
@@ -672,6 +848,8 @@ function paneMetadata(pane, session) {
     part(parts.length > 3 ? '…\\' + parts.slice(-2).join('\\') : session.directory, 'pane-path');
   }
   part(session.branch, 'pane-branch', 'branch');
+  const branch = meta.querySelector('.pane-branch');
+  if (branch && !session.remote) branch.title = 'Open Git for ' + session.branch;
 }
 
 function statusMetadata() {
@@ -750,6 +928,7 @@ function initChrome() {
   for (const node of document.querySelectorAll('button[data-icon][title]')) enableTooltip(node);
   initTooltips();
   $('commands').onclick = () => openPalette();
+  $('space-add').onclick = () => newSpace();
   renderWidgetBar();
   $('command-query').oninput = renderCommands;
   $('palette').onkeydown = event => {
@@ -790,13 +969,38 @@ function initChrome() {
     else positionPopup(projectMenu, $('space-switch').getBoundingClientRect().left, $('space-switch').getBoundingClientRect().bottom + 4);
     (projectMenu.querySelector('[aria-current]') || projectMenu.querySelector('button')).focus();
   });
-  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options')]) menu.onkeydown = event => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
-    const rows = [...menu.querySelectorAll('button:not(:disabled)')];
-    const index = rows.indexOf(document.activeElement);
-    rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
-  };
+  // Menus share keyboard movement: arrows wrap, Home and End jump, and a letter moves to the next row
+  // that starts with it. Closing a menu returns focus to where it was opened from.
+  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu')]) {
+    menu.onkeydown = event => {
+      const rows = [...menu.querySelectorAll('button:not(:disabled)')];
+      const index = rows.indexOf(document.activeElement);
+      let next;
+      if (event.key === 'ArrowDown') next = (index + 1) % rows.length;
+      else if (event.key === 'ArrowUp') next = (index - 1 + rows.length) % rows.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = rows.length - 1;
+      else if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        const letter = event.key.toLowerCase();
+        const label = row => (row.querySelector('span')?.textContent || row.getAttribute('aria-label') || '').trim().toLowerCase();
+        next = rows.findIndex((row, position) => position > index && label(row).startsWith(letter));
+        if (next < 0) next = rows.findIndex(row => label(row).startsWith(letter));
+        if (next < 0) return;
+      } else return;
+      event.preventDefault();
+      rows[next]?.focus();
+    };
+    let opener;
+    menu.addEventListener('beforetoggle', event => {
+      if (event.newState === 'open') opener = menu.contains(document.activeElement) ? opener : document.activeElement;
+    });
+    menu.addEventListener('toggle', event => {
+      if (event.newState !== 'closed') return;
+      const focus = document.activeElement;
+      if ((!focus || focus === document.body || menu.contains(focus)) && opener?.isConnected) opener.focus({ preventScroll: true });
+      opener = undefined;
+    });
+  }
   const categories = [...document.querySelectorAll('[data-settings]')];
   for (const category of categories) category.onclick = () => {
     for (const control of categories) {

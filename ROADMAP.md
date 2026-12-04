@@ -19,7 +19,7 @@ JovTerm expands in measured increments. [PERFORMANCE.md](PERFORMANCE.md) defines
 | 0 | Git history, pinned Electron, shared terminal module, unit tests, three-run baseline | Implemented |
 | 1 | Block layout, widget bar, magnify, live workspaces, session restore, block launcher | Implemented |
 | 2 | Custom command blocks, snippets, and projects | Implemented for local shells. Commands over SSH belong to phase 4 and in containers to phase 3. |
-| 3 | Git and Docker blocks | Planned. `src/main/git.js` and `src/main/docker.js` exist but are not registered. Before use they need literal pathspecs, native confirmation for discard and remove, disabled repository-configured programs, and watcher and event lifecycle fixes. |
+| 3 | Git and Docker blocks | Git service registered (slice 1 of the Git plan): literal pathspecs, repository-configured programs disabled on reads, native confirmation for rollback and delete, temporary-index commits of chosen files and chunks, Commit and Push, and watcher lifecycle fixes. The Git Commit window (slices 2–6 of `GIT-PLAN.md`) is implemented and verified: changes tree, include checkboxes, commit, amend, commit and push, rollback and delete; side-by-side and unified diff; per-change include with partial commits; editable "Your version" with change revert; and watcher lifecycle checks. Update Project, fetch, push with progress and Cancel, the conflict banner and the Git Console (phase 7) are implemented. The branch popup with checkout, Smart Checkout, new branch and worktree, merge, rebase, compare, update, push, rename and delete (phase 8) is implemented. The Log (phase 9) is next. `src/main/docker.js` is still not registered. |
 | 4 | SSH connection picker in headers and remote files over OpenSSH SFTP | Planned |
 | 5 | Isolated browser block | Planned |
 | 6 | Developer services, starting with GitHub and Jira | Planned |
@@ -40,7 +40,8 @@ Local Explorer and Viewer are implemented. Verification covers bounded directory
 | SSH manager | Existing dialog and connection menu; widget planned | SSH profiles plus terminal sessions; connect only on explicit action. |
 | System Monitor | Implemented locally | Configurable groups for CPU, CPU cores, CPU hardware, memory and swap, disk, network, and GPU. Shared sampler and bounded history. Hardware availability depends on Windows counters and firmware. |
 | Process Manager | Implemented locally | Shared process snapshots, virtualized list and tree, search, sorting, details, and native confirmation with process identity validation. |
-| Git integration | Local branch status exists; widget planned | Git service, refresh on directory or repository events. |
+| macOS build | Planned; Windows-specific code and steps in `MACOS-PLAN.md` |
+| Git integration | Commit window, Update Project and branches implemented; log and the rest planned (`GIT-PLAN.md`) | Git service, refresh on directory or repository events. |
 | Serial terminal | Planned | Serial service; explicit connect and single port lease. |
 | Command block | Implemented locally | One saved command per block. Waits after a restore unless its library entry allows running. |
 | Command snippets | Implemented as a picker | Saved locally; no polling. Insert never executes. Running is a separate choice. |

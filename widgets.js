@@ -86,12 +86,12 @@ function mountWidget(pane, record, environment) {
           adapter?.dispose?.();
           adapter = undefined;
           failed = true;
-          const message = document.createElement('div');
-          message.className = 'widget-content';
-          message.textContent = error.message;
-          message.setAttribute('role', 'status');
-          message.tabIndex = 0;
-          pane.append(message);
+          const state = widgetState();
+          state.show({
+            symbol: 'warning', tone: 'error', title: 'This block could not open', detail: errorText(error),
+            actions: [button('Close Block', () => closePane(environment.tab, pane))],
+          });
+          pane.append(state.element);
         }
       }
       if (active && !focus) adapter?.deactivate?.();
@@ -105,7 +105,7 @@ function mountWidget(pane, record, environment) {
     },
     focus() {
       if (adapter?.focus) adapter.focus();
-      else pane.querySelector('.widget-content')?.focus();
+      else (pane.querySelector('.widget-state button') || pane.querySelector('.widget-state'))?.focus();
     },
     hasSettings() { return adapter?.hasSettings?.() ?? Boolean(adapter?.settings); },
     settings() { adapter?.settings?.(); },

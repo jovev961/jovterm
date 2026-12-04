@@ -98,9 +98,9 @@ function parkSpace() {
 }
 
 // `first` opens the first tab of a workspace that has none.
-function enterSpace(target, first = () => addTab()) {
+function enterSpace(target, first = () => addTab(), focus = true) {
   if (target === space) {
-    if (active?.current) focusPane(active, active.current);
+    if (focus && active?.current) focusPane(active, active.current);
     return;
   }
   parkSpace();
@@ -118,8 +118,8 @@ function enterSpace(target, first = () => addTab()) {
       report('This workspace could not be restored. ' + error.message);
     }
   }
-  if (!tabs.length) first();
-  else if (!active) activate(tabs.includes(target.activeTab) ? target.activeTab : tabs[0]);
+  if (!tabs.length) (first || (() => addTab()))();
+  else if (!active) activate(tabs.includes(target.activeTab) ? target.activeTab : tabs[0], focus);
   refreshSpaceSwitch();
   renderWidgetBar();
   layoutChanged();
@@ -144,7 +144,7 @@ async function closeSpace(target = space) {
   const list = target === space ? tabs : target.tabs;
   const panes = list.flatMap(tab => [...tab.page.querySelectorAll('.pane')]);
   const running = panes.filter(pane => terminals.get(pane.dataset.id)?.state === 'running').length;
-  if (running && !window.confirm('Close ' + target.name + '? Its ' + (running === 1 ? 'running terminal' : running + ' running terminals') + ' will stop.')) return;
+  if (running && !await window.jov.confirm('close-workspace', target.name, running).catch(report)) return;
   if (panes.some(pane => dirtyFilePanes.has(pane)) && !await confirmFileClose()) return;
   if (!spaces.includes(target)) return;
   if (target === space) enterSpace(spaces.find(item => item !== target) || createSpace());
@@ -155,11 +155,53 @@ async function closeSpace(target = space) {
   layoutChanged();
 }
 
+// Open workspaces are the top row of tabs. Each shows its icon in its color, its name, and a badge when a
+// block in it needs attention. The menu beside them lists saved workspaces and workspace actions.
 function refreshSpaceSwitch() {
-  const control = $('space-switch');
-  control.dataset.color = space.color;
-  control.replaceChildren(icon(space.icon), Object.assign(document.createElement('span'), { textContent: space.name }), icon('chevron'));
-  control.setAttribute('aria-label', 'Workspace ' + space.name + '. Switch workspace');
+  const list = $('space-tabs');
+  list.replaceChildren();
+  for (const item of spaces) {
+    const node = document.createElement('div');
+    node.className = 'space-tab';
+    node.dataset.color = item.color;
+    const label = button('', () => enterSpace(item), 'Switch to workspace ' + item.name);
+    label.setAttribute('role', 'tab');
+    label.setAttribute('aria-selected', String(item === space));
+    label.tabIndex = item === space ? 0 : -1;
+    const name = document.createElement('span');
+    name.textContent = item.name;
+    label.append(icon(item.icon), name);
+    const close = iconButton('close', 'Close workspace ' + item.name, () => closeSpace(item));
+    node.append(label, close);
+    node.oncontextmenu = event => { event.preventDefault(); spaceTabMenu(item, event.clientX, event.clientY); };
+    label.onkeydown = event => {
+      const index = spaces.indexOf(item);
+      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+        event.preventDefault();
+        const bounds = node.getBoundingClientRect();
+        spaceTabMenu(item, bounds.left, bounds.bottom);
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const next = spaces[(index + (event.key === 'ArrowLeft' ? -1 : 1) + spaces.length) % spaces.length];
+        enterSpace(next, undefined, false);
+        next.tabNode?.querySelector('[role="tab"]').focus();
+      }
+    };
+    item.tabNode = node;
+    list.append(node);
+  }
+  space.tabNode?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  $('tabs').setAttribute('aria-label', 'Tabs in ' + space.name);
+  renderAttention();
+}
+
+function spaceTabMenu(item, x, y) {
+  showMenu($('space-tab-menu'), [
+    actionRow('right', 'Switch to Workspace', () => enterSpace(item)),
+    actionRow('edit', 'Save or Edit Workspace…', () => { enterSpace(item); openWorkspaces(); }),
+    actionRow('plus', 'New Workspace', newSpace),
+    actionRow('close', 'Close Workspace', () => closeSpace(item)),
+  ], x, y);
 }
 
 function renderSpaceMenu() {
