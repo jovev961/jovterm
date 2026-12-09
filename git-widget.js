@@ -7,6 +7,11 @@
 const gitGroups = [['changes', 'Changes'], ['conflicts', 'Merge Conflicts'], ['unversioned', 'Unversioned Files']];
 const gitStateNames = { modified: 'Modified', added: 'Added', deleted: 'Deleted', renamed: 'Renamed', unversioned: 'Unversioned', conflict: 'Conflict' };
 const gitSubjectLimit = 72;
+const gitConflictNames = {
+  'both-modified': 'Both modified', 'both-added': 'Both added', 'deleted-by-us': 'Deleted by you', 'deleted-by-them': 'Deleted by them',
+  'added-by-us': 'Added by you', 'added-by-them': 'Added by them', 'both-deleted': 'Both deleted',
+};
+const gitConflictMarker = /^(?:<{7}|={7}|>{7})(?: |$)/m;
 
 function gitServiceFor(context) {
   if (context?.kind === 'local') return window.jov;
@@ -21,7 +26,7 @@ function gitChange(file) {
   const clean = file.path.replace(/\/$/, '');
   const slash = clean.lastIndexOf('/');
   return {
-    key: file.path, path: file.path, orig: file.orig, state, group,
+    key: file.path, path: file.path, orig: file.orig, state, group, conflictKind: file.conflictKind,
     name: clean.slice(slash + 1) + (file.path.endsWith('/') ? '/' : ''), folder: slash < 0 ? '' : clean.slice(0, slash),
   };
 }
@@ -31,7 +36,8 @@ function gitRecord(config) {
 }
 
 // Opens the Git block for a folder in a tab, reusing one that already shows that repository.
-function openGitWidget(tab = active, directory) {
+// `quiet` leaves the view as it is (a command follows) instead of focusing the commit message.
+function openGitWidget(tab = active, directory, quiet = false) {
   const existing = [...tab.page.querySelectorAll('.pane')].find(pane => {
     const record = workspaceWidgets.get(pane)?.record;
     if (record?.type !== 'git') return false;
@@ -40,12 +46,21 @@ function openGitWidget(tab = active, directory) {
   });
   if (existing) {
     focusPane(tab, existing);
-    existing.dispatchEvent(new CustomEvent('git-focus-message'));
+    if (!quiet) existing.dispatchEvent(new CustomEvent('git-focus-message'));
     return existing;
   }
   const pane = addWidget(tab, gitRecord({ directory }));
-  requestAnimationFrame(() => pane.dispatchEvent(new CustomEvent('git-focus-message')));
+  if (!quiet) requestAnimationFrame(() => pane.dispatchEvent(new CustomEvent('git-focus-message')));
   return pane;
+}
+
+// Show History, Show Diff with Branch and Annotate's commit link for a file anywhere on disk: the
+// Git block for its folder shows it in the Log. `detail` is {action: 'history', hash?} or
+// {action: 'diff-ref', ref}.
+function openGitForFile(tab, filename, detail) {
+  if (typeof filename !== 'string' || !filename) return;
+  const pane = openGitWidget(tab, fileParent(filename), true);
+  requestAnimationFrame(() => pane.dispatchEvent(new CustomEvent('git-command', { detail: { ...detail, file: filename } })));
 }
 
 // Runs a Git block action from the palette: in the active tab's Git block, opening one when needed.
@@ -73,6 +88,24 @@ function registerGitWidget() {
       updateMode: config?.updateMode === 'rebase' ? 'rebase' : 'merge',
       updateStash: config?.updateStash !== false,
       // Favourite branches by name; only names are kept.
+      view: ['log', 'stash'].includes(config?.view) ? config.view : 'commit',
+      logSplit: Number.isFinite(config?.logSplit) ? Math.max(25, Math.min(80, Math.round(config.logSplit))) : 55,
+      // The Log's diff keeps its own viewer choices.
+      logDiff: {
+        viewer: config?.logDiff?.viewer === 'split' ? 'split' : 'unified',
+        whitespace: ['trim', 'all'].includes(config?.logDiff?.whitespace) ? config.logDiff.whitespace : 'none',
+        highlight: ['lines', 'none'].includes(config?.logDiff?.highlight) ? config.logDiff.highlight : 'words',
+        collapse: config?.logDiff?.collapse !== false,
+      },
+      stashSplit: Number.isFinite(config?.stashSplit) ? Math.max(25, Math.min(80, Math.round(config.stashSplit))) : 45,
+      stashIndex: config?.stashIndex === true,
+      // The Stashes preview keeps its own viewer choices too.
+      stashDiff: {
+        viewer: config?.stashDiff?.viewer === 'split' ? 'split' : 'unified',
+        whitespace: ['trim', 'all'].includes(config?.stashDiff?.whitespace) ? config.stashDiff.whitespace : 'none',
+        highlight: ['lines', 'none'].includes(config?.stashDiff?.highlight) ? config.stashDiff.highlight : 'words',
+        collapse: config?.stashDiff?.collapse !== false,
+      },
       favorites: Array.isArray(config?.favorites) ? [...new Set(config.favorites.filter(name => typeof name === 'string' && name.length > 0 && name.length <= 255 && !/[\x00-\x1f]/.test(name)))].slice(0, 200) : [],
     }),
     create: initializeGitWidget,
@@ -94,7 +127,10 @@ function initializeGitWidget({ pane, tab, record }) {
   const branchName = uiElement('button', 'git-branch');
   branchName.type = 'button';
   const sync = uiElement('span', 'git-sync');
-  location.append(repoName, branchName, sync);
+  // Commit | Log | Stashes switches the block's view; Branches stays in the popup under the branch label.
+  const views = uiSegmented('Git view', [['commit', 'Commit', 'Commit (Alt+0)'], ['log', 'Log', 'Log (Alt+9)'], ['stash', 'Stashes', 'Stashes (Alt+8)']], config.view, value => setView(value));
+  views.classList.add('git-views');
+  location.append(views, repoName, branchName, sync);
   bar.querySelector('.pane-title').after(location);
   const panel = widgetPanel(pane, 'Git settings');
   const folderToggle = toolButton('folder', 'Group by folder', () => {
@@ -114,13 +150,20 @@ function initializeGitWidget({ pane, tab, record }) {
   const fetchButton = toolButton('fetch', 'Fetch', () => fetchRemotes());
   const consoleButton = toolButton('console', 'Git Console', () => toggleConsole(), false);
   const remoteButtons = [updateButton, pushOnlyButton, fetchButton];
-  paneTools(pane).append(updateButton, pushOnlyButton, fetchButton, toolButton('refresh', 'Refresh', () => refresh()), rollbackButton, folderToggle, expandButton, collapseButton, consoleButton, panel.button);
+  paneTools(pane).append(updateButton, pushOnlyButton, fetchButton, toolButton('refresh', 'Refresh', () => refresh(true)), rollbackButton, folderToggle, expandButton, collapseButton, consoleButton, panel.button);
+  // Tools that act on the changes tree show only in the Commit view.
+  const commitTools = [rollbackButton, folderToggle, expandButton, collapseButton];
+  const remotesButton = button('Manage Remotes…', () => { panel.close(); openRemotes(); });
   const setting = (label, key, changed, hint) => uiSwitch(label, config[key], value => { config[key] = value; changed?.(); layoutChanged(); }, hint);
   panel.element.append(
     setting('Show unversioned files', 'showUnversioned', () => projection()),
     setting('Run Git hooks', 'hooks', undefined, 'Commit runs the repository’s pre-commit and commit-msg hooks.'),
     setting('Sign-off', 'signoff', undefined, 'Adds a Signed-off-by line to the commit message.'),
-    uiActions(button('Choose Repository…', () => { panel.close(); chooseFolder(); })),
+    uiActions(
+      button('Choose Repository…', () => { panel.close(); chooseFolder(); }),
+      button('Clone…', () => { panel.close(); openClone(); }),
+      remotesButton,
+    ),
   );
 
   // Update Project: merge or rebase onto the upstream, optionally stashing local changes meanwhile.
@@ -146,6 +189,19 @@ function initializeGitWidget({ pane, tab, record }) {
     closeUpdate(true);
   });
 
+  // Stash Changes: message, what to stash and whether unversioned files go too.
+  const stashPanel = uiElement('div', 'widget-panel git-log-form git-stash-panel');
+  stashPanel.hidden = true;
+  stashPanel.setAttribute('role', 'group');
+  stashPanel.setAttribute('aria-label', 'Stash Changes');
+  stashPanel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeStash(true);
+  });
+  const outsideStash = event => { if (!stashPanel.contains(event.target)) closeStash(false); };
+
   // The branch popup, opened from the branch label, Ctrl+Alt+N (new branch) and the palette.
   const branches = gitBranchPopup({
     pane, anchor: branchName, config, layoutChanged, api: gitApi,
@@ -154,6 +210,8 @@ function initializeGitWidget({ pane, tab, record }) {
     update: () => openUpdate(),
     push: () => pushCommits(),
     commit: () => focusMessage(),
+    stash: () => openStash(),
+    unstash: () => setView('stash'),
     saveEdits: () => saveEdits(),
     status: (text, tone) => { if (disposed || !text) return; setStatus(text, tone); keepStatus(); },
     run: async action => { const result = await run(action); if (!disposed) refresh(); return result; },
@@ -164,12 +222,10 @@ function initializeGitWidget({ pane, tab, record }) {
       syncCommit();
       try { return await action(); } finally { busy = false; if (!disposed) { syncCommit(); refresh(); } }
     },
-    remote: async (label, action, message) => {
-      const result = await remote(label, action);
-      const text = result !== undefined && !disposed ? message(result) : '';
-      if (text) { setStatus(text); keepStatus(); }
-    },
+    remote: (label, action, message) => remoteWithStatus(label, action, message),
     openWorktree: directory => openGitWidget(active, directory),
+    diffWithWorkingTree: ref => fileCommand({ action: 'diff-ref', ref }),
+    manageRemotes: () => openRemotes(),
   });
 
   // Long operations show their latest progress line and, while it can be stopped, Cancel.
@@ -198,7 +254,8 @@ function initializeGitWidget({ pane, tab, record }) {
   const bannerText = uiElement('span', 'git-banner-text');
   const continueButton = button('Continue', () => finishOperation('continue'));
   const abortButton = button('Abort…', () => finishOperation('abort'));
-  banner.append(icon('warning'), bannerText, continueButton, abortButton);
+  const resolveButton = button('Resolve…', () => resolveNext(), 'Open the next conflict in the merge view');
+  banner.append(icon('warning'), bannerText, resolveButton, continueButton, abortButton);
 
   // Body: the changes tree over the commit area, then the divider and the diff.
   const content = uiElement('div', 'widget-content git-widget');
@@ -245,7 +302,7 @@ function initializeGitWidget({ pane, tab, record }) {
     onOpenFile: () => openFile(diffChange()),
     onStep: direction => stepFile(direction),
     onChange: () => layoutChanged(),
-    onEdit: dirty => { if (dirty) dirtyFilePanes.add(pane); else dirtyFilePanes.delete(pane); },
+    onEdit: () => syncDirty(),
     onSave: () => saveEdits(true),
     inclusion: {
       onDiff: (shown, file) => mapChunks(shown, file),
@@ -253,11 +310,82 @@ function initializeGitWidget({ pane, tab, record }) {
       toggle: index => toggleChunk(index),
     },
   });
-  main.append(changes, divider, diffView.element);
+  // The merge view takes the whole body while a conflicted file is being merged.
+  const mergeView = gitMergeView({
+    onApply: (text, left) => applyMerge(text, left),
+    onCancel: () => cancelMerge(),
+    onAccept: side => { const change = merging?.change; if (change) resolveWith([change], side); },
+    onDirty: () => syncDirty(),
+  });
+  mergeView.element.hidden = true;
+  main.append(changes, divider, diffView.element, mergeView.element);
+
+  const logView = gitLogView({
+    pane, tab, config, api: gitApi, layoutChanged,
+    root: () => root,
+    snapshot: () => snapshot,
+    busy: () => busy,
+    saveEdits: () => saveEdits(),
+    // Counts are quiet and give way to the result of an action until the view changes.
+    status: (text, tone) => {
+      if (disposed || !text || (tone === 'quiet' && status.element.dataset.keep === 'true')) return;
+      setStatus(text, tone);
+      if (tone !== 'quiet') keepStatus();
+    },
+    run: async action => { const result = await run(action); if (!disposed) refresh(true); return result; },
+    attempt: async action => {
+      if (busy) return undefined;
+      busy = true;
+      syncCommit();
+      try { return await action(); } finally { busy = false; if (!disposed) { syncCommit(); refresh(true); } }
+    },
+    rebase: start => openRebase(start),
+    undoCommit: commit => undoCommit(commit.hash),
+    remote: (label, action, message) => remoteWithStatus(label, action, message),
+  });
+
+  // Interactive rebase opens from the Log in place of the history.
+  const rebaseEditor = gitRebaseEditor({
+    pane, api: gitApi,
+    root: () => root,
+    busy: () => busy,
+    hooks: () => config.hooks,
+    status: (text, tone) => {
+      if (disposed || !text) return;
+      setStatus(text, tone);
+      keepStatus();
+    },
+    run: async action => { const result = await run(action); if (!disposed) refresh(true); return result; },
+    dirtyChanged: () => syncDirty(),
+    showCommit: () => setView('commit'),
+    closed: () => { if (bodyShown) showBody(true); if (config.view === 'log') logView.focus(); },
+  });
+
+  const stashView = gitStashView({
+    pane, config, api: gitApi,
+    layoutChanged: () => layoutChanged(),
+    root: () => root,
+    snapshot: () => snapshot,
+    busy: () => busy,
+    saveEdits: () => saveEdits(),
+    stashChanges: () => openStash(),
+    status: (text, tone) => {
+      if (disposed || !text || (tone === 'quiet' && status.element.dataset.keep === 'true')) return;
+      setStatus(text, tone);
+      if (tone !== 'quiet') keepStatus();
+    },
+    run: async action => { const result = await run(action); if (!disposed) refresh(); return result; },
+    attempt: async action => {
+      if (busy) return undefined;
+      busy = true;
+      syncCommit();
+      try { return await action(); } finally { busy = false; if (!disposed) { syncCommit(); refresh(); } }
+    },
+  });
 
   const state = widgetState();
   const status = widgetStatus();
-  content.append(panel.element, updatePanel, main, consoleDrawer, progress, state.element, status.element);
+  content.append(panel.element, updatePanel, stashPanel, main, logView.element, rebaseEditor.element, stashView.element, consoleDrawer, progress, state.element, status.element);
   pane.append(content);
 
   const observer = new ResizeObserver(() => { arrange(); draw(); });
@@ -269,6 +397,8 @@ function initializeGitWidget({ pane, tab, record }) {
   // The file "Your version" edits: its path, revision and encoding from File Viewer's reader.
   let editing;
   let saving = null;
+  // The conflicted file open in the merge view: its change, absolute path, revision and encoding.
+  let merging;
   const collapsed = new Set();
   let snapshot;
   let root;
@@ -291,6 +421,9 @@ function initializeGitWidget({ pane, tab, record }) {
   let stacked = false;
   let operation;
   let consoleTicket = 0;
+  // A refresh asked for by Refresh or a Log action also reloads the history.
+  let forceLog = false;
+  const forceLogNext = () => { const value = forceLog; forceLog = false; return value; };
   const unsubscribeProgress = gitApi.onGitProgress((op, update) => {
     if (operation?.op !== op) return;
     progressText.textContent = operation.label + (update.line && update.line !== operation.label + '…' ? ' · ' + update.line : '…');
@@ -442,8 +575,9 @@ function initializeGitWidget({ pane, tab, record }) {
     draw();
   }
 
-  // What each checked file commits: the whole file, or its text with excluded changes put back.
-  async function commitEntries(list) {
+  // What each checked file commits (or stashes): the whole file, or its text with excluded changes
+  // put back. A stash also takes the text left on disk and the file's revision when it was read.
+  async function commitEntries(list, stash = false) {
     const entries = [];
     for (const change of list) {
       const base = change.orig ? { path: change.path, orig: change.orig } : { path: change.path };
@@ -451,12 +585,17 @@ function initializeGitWidget({ pane, tab, record }) {
       if (!set?.size) { entries.push({ ...base, mode: 'whole' }); continue; }
       const versions = await gitApi.gitVersions(root, change.path, change.orig);
       if (!versions.utf8 || !versions.exists.head || !versions.exists.work) {
-        throw new Error('Part of ' + change.name + ' cannot be committed on its own. Include or exclude the whole file.');
+        throw new Error('Part of ' + change.name + ' cannot be ' + (stash ? 'stashed' : 'committed') + ' on its own. Include or exclude the whole file.');
       }
       const exact = gitDiffLines(versions.head, versions.work, 'none');
       const keep = gitChunkSignatures(exact).map(signature => !set.has(signature));
       if (keep.every(Boolean)) entries.push({ ...base, mode: 'whole' });
-      else if (keep.some(Boolean)) entries.push({ ...base, mode: 'content', content: gitComposeText(versions.head, versions.work, exact, index => keep[index]) });
+      else if (keep.some(Boolean)) {
+        const content = gitComposeText(versions.head, versions.work, exact, index => keep[index]);
+        entries.push(stash
+          ? { ...base, mode: 'content', content, remain: gitComposeText(versions.head, versions.work, exact, index => !keep[index]), revision: versions.revision }
+          : { ...base, mode: 'content', content });
+      }
     }
     return entries;
   }
@@ -501,10 +640,12 @@ function initializeGitWidget({ pane, tab, record }) {
     pushButton.textContent = amend.checked ? 'Amend and Push' : 'Commit and Push';
     message.disabled = amend.disabled = busy || !snapshot;
     syncRemote();
+    stashView.syncTools();
+    rebaseEditor.syncTools();
     const subject = text.split('\n')[0].length;
     hint.hidden = subject <= gitSubjectLimit;
     hint.textContent = 'Subject is ' + subject + ' characters; ' + gitSubjectLimit + ' or fewer reads best in logs.';
-    if (snapshot && !busy && status.element.dataset.keep !== 'true') {
+    if (snapshot && !busy && config.view === 'commit' && status.element.dataset.keep !== 'true') {
       const files = changeList().length;
       setStatus(files ? count + ' of ' + files + (files === 1 ? ' file' : ' files') + ' included' : 'No local changes', 'quiet');
     }
@@ -535,6 +676,7 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   function queueDiff(force = false) {
+    if (config.view !== 'commit') return;
     const change = selectedChange();
     const key = change?.key;
     if (!force && key === diffKey) return;
@@ -576,6 +718,160 @@ function initializeGitWidget({ pane, tab, record }) {
     return { eol: disk.eol, revision: disk.revision, encoding: disk.encoding };
   }
 
+  function syncDirty() {
+    if (diffView?.dirty || mergeView?.dirty || rebaseEditor?.dirty) dirtyFilePanes.add(pane);
+    else dirtyFilePanes.delete(pane);
+  }
+
+  // A conflicted file shows what happened to it and how to resolve it, instead of a diff.
+  async function showConflict(change, ticket, reload) {
+    const kind = gitConflictNames[change.conflictKind] || 'Conflict';
+    // A refresh of the file already shown keeps its actions in place until the new reply arrives.
+    if (!reload) diffView.clear({ symbol: 'refresh', tone: 'loading', title: kind, detail: change.path });
+    try {
+      const versions = await gitApi.gitConflictVersions(root, change.path);
+      if (ticket !== diffRequest || !visible || disposed) return;
+      const merge = Object.assign(button('Merge…', () => openMerge(change)), { className: 'primary' });
+      const yours = button('Accept Yours…', () => resolveWith([change], 'yours'));
+      const theirs = button('Accept Theirs…', () => resolveWith([change], 'theirs'));
+      const why = mergeBlocker(versions);
+      const sides = 'Yours: ' + versions.labels.yours + (versions.exists.yours ? '' : ' (deleted)') + ' · Theirs: ' + versions.labels.theirs + (versions.exists.theirs ? '' : ' (deleted)');
+      diffView.clear({
+        symbol: 'merge', title: kind + ' · ' + change.name,
+        detail: sides + (why ? '. ' + why : '. Merge… opens your and their changes beside the result.'),
+        actions: why ? [yours, theirs] : [merge, yours, theirs],
+      });
+    } catch (error) {
+      if (ticket !== diffRequest || !visible || disposed) return;
+      // Resolved since the last status read: the refresh that follows shows its new state.
+      if (/not in conflict/.test(errorText(error))) { scheduleRefresh(); return; }
+      diffView.clear({ symbol: 'warning', tone: 'error', title: 'Could not read this conflict', detail: errorText(error) });
+    }
+  }
+
+  // Why a conflict cannot be merged line by line here, or '' when it can.
+  function mergeBlocker(versions) {
+    if (versions.binary) return 'It is not text, so take one side whole.';
+    if (versions.tooLarge) return 'Files over 2 MiB are merged by taking one side whole.';
+    if (!versions.mergeable) return 'Its text does not convert back to the same bytes, so take one side whole.';
+    return '';
+  }
+
+  async function openMerge(change) {
+    if (!change || change.group !== 'conflicts' || busy) return;
+    if (merging && !await cancelMerge()) return;
+    if (!await saveEdits()) return;
+    try {
+      const versions = await gitApi.gitConflictVersions(root, change.path);
+      if (disposed || !visible) return;
+      const why = mergeBlocker(versions);
+      if (why) { setStatus(change.name + ': ' + why, 'error'); keepStatus(); return; }
+      // The result keeps the line endings most of your version (or theirs, when you deleted it) uses.
+      const sample = versions.yours ?? versions.theirs ?? '';
+      const crlf = (sample.match(/\r\n/g) || []).length * 2 > (sample.match(/\n/g) || []).length;
+      // A side that deleted the file shows as empty; an empty result then deletes the file.
+      const deleted = side => (versions.exists[side] ? '' : ' (deleted)');
+      merging = { change, name: change.name, revision: versions.revision, encoding: versions.encoding, deletable: !versions.exists.yours || !versions.exists.theirs };
+      showMerge(true);
+      mergeView.show({
+        path: change.path, name: change.name, base: versions.base ?? '', yours: versions.yours ?? '', theirs: versions.theirs ?? '', eol: crlf ? 'crlf' : 'lf',
+        labels: { yours: versions.labels.yours + deleted('yours'), theirs: versions.labels.theirs + deleted('theirs') },
+      });
+      mergeView.focus();
+      setStatus(mergeView.unresolved ? 'Merging ' + change.name + ' · resolve each conflict, then Apply.' : 'Merging ' + change.name + ' · no conflicting lines; check the result, then Apply.', 'info');
+      keepStatus();
+    } catch (error) {
+      setStatus(errorText(error), 'error');
+      keepStatus();
+    }
+  }
+
+  // `load` reloads the diff at once; after a resolution the refresh that follows does it instead.
+  function showMerge(on, load = true) {
+    main.classList.toggle('merging', on);
+    mergeView.element.hidden = !on;
+    if (on) { diffView.suspend(); mergeView.resume(); }
+    else {
+      mergeView.suspend();
+      if (visible && config.view === 'commit') { diffView.resume(); if (load) queueDiff(true); }
+    }
+  }
+
+  function closeMerge(load = true) {
+    merging = undefined;
+    mergeView.close();
+    showMerge(false, load);
+    syncDirty();
+    viewport.focus();
+  }
+
+  async function cancelMerge() {
+    if (!merging) return true;
+    if (mergeView.dirty && !await window.jov.confirm('git-merge-discard', merging.name)) return false;
+    closeMerge();
+    return true;
+  }
+
+  // The service writes the result in the file's encoding, refusing a file that changed on disk since
+  // the merge opened, and stages it, which resolves it. An empty result deletes a file one side deleted.
+  async function applyMerge(text, left) {
+    const target = merging;
+    if (!target || busy) return;
+    if (left && !await window.jov.confirm('git-resolve-markers', target.name, left)) return;
+    const remove = text === '' && target.deletable;
+    const done = await run(() => gitApi.gitMergeResult(root, target.change.path, { text, encoding: target.encoding, revision: target.revision, remove }));
+    if (!done || disposed) return;
+    closeMerge(false);
+    setStatus((remove ? 'Resolved ' + target.name + ' by deleting it' : 'Resolved ' + target.name) + '.');
+    keepStatus();
+    refresh();
+  }
+
+  // Accept Yours / Accept Theirs: the service asks first.
+  async function resolveWith(list, side) {
+    const files = list.filter(change => change.group === 'conflicts');
+    if (!files.length) return;
+    const done = await run(() => gitApi.gitResolve(root, files.map(change => change.path), side));
+    if (!done || disposed) return;
+    if (merging && files.some(change => change.key === merging.change.key)) closeMerge(false);
+    setStatus('Resolved ' + (files.length === 1 ? files[0].name : files.length + ' files') + ' with ' + (side === 'yours' ? 'your' : 'their') + ' version.');
+    keepStatus();
+    refresh();
+  }
+
+  // Stages conflicted files as they are on disk. Files that still hold conflict markers ask first.
+  async function markResolved(list) {
+    const files = list.filter(change => change.group === 'conflicts');
+    if (!files.length || busy) return;
+    const marked = [];
+    for (const change of files) {
+      const disk = await window.jov.fsRead(absolute(change)).catch(() => null);
+      if (typeof disk?.text === 'string' && gitConflictMarker.test(disk.text)) marked.push(change);
+    }
+    if (marked.length && !await window.jov.confirm('git-resolve-markers', marked.length === 1 ? marked[0].name : marked.length + ' files', marked.length === 1 ? 1 : marked.length)) return;
+    const done = await run(() => gitApi.gitAdd(root, files.map(change => change.path)).then(() => true));
+    if (!done || disposed) return;
+    setStatus('Marked ' + (files.length === 1 ? files[0].name : files.length + ' files') + ' as resolved.');
+    keepStatus();
+    refresh();
+  }
+
+  function conflictList() {
+    return changeList().filter(change => change.group === 'conflicts');
+  }
+
+  // Selects the next conflicted file and opens it in the merge view when it can be merged.
+  async function resolveNext() {
+    const list = conflictList();
+    if (!list.length) return;
+    if (collapsed.has('conflicts')) setOpen(rows.find(row => row.id === 'conflicts'), true);
+    const index = rows.findIndex(row => row.kind === 'file' && row.change.key === list[0].key);
+    if (index >= 0) choose(index, true);
+    const versions = await gitApi.gitConflictVersions(root, list[0].path).catch(() => null);
+    if (versions && !mergeBlocker(versions)) openMerge(list[0]);
+    else viewport.focus();
+  }
+
   async function loadDiff(change, keepScroll) {
     const ticket = ++diffRequest;
     if (diffView.dirty && diffView.file?.path !== change?.path) {
@@ -585,6 +881,10 @@ function initializeGitWidget({ pane, tab, record }) {
     if (!visible || !root) return;
     if (!change) {
       diffView.clear({ symbol: 'file', title: 'Select a file', detail: rows.length ? 'Choose a changed file to compare it with the last commit.' : 'There are no local changes.' });
+      return;
+    }
+    if (change.group === 'conflicts') {
+      showConflict(change, ticket, keepScroll);
       return;
     }
     if (change.path.endsWith('/')) {
@@ -704,10 +1004,11 @@ function initializeGitWidget({ pane, tab, record }) {
       if (entry.kind === 'file') {
         const change = entry.change;
         node.dataset.state = change.state;
-        node.setAttribute('aria-label', change.path + ', ' + gitStateNames[change.state]);
+        node.setAttribute('aria-label', change.path + ', ' + (gitConflictNames[change.conflictKind] || gitStateNames[change.state]));
         const name = uiElement('span', 'git-name', change.name);
         const folder = uiElement('span', 'git-folder', config.groupByFolder ? '' : change.orig ? change.orig + ' →' : change.folder);
         if (change.orig && !config.groupByFolder) folder.textContent = 'from ' + change.orig;
+        if (change.group === 'conflicts') folder.textContent = [gitConflictNames[change.conflictKind], folder.textContent].filter(Boolean).join(' · ');
         node.title = change.path + ' · ' + gitStateNames[change.state];
         node.append(fileIcon({ name: change.name.replace(/\/$/, ''), directory: change.path.endsWith('/') }), name, folder);
       } else {
@@ -740,7 +1041,8 @@ function initializeGitWidget({ pane, tab, record }) {
 
   function activate(entry) {
     if (!entry) return;
-    if (entry.kind === 'file') { queueDiff(); diffView.focus(); }
+    if (entry.kind === 'file' && entry.change.group === 'conflicts') openMerge(entry.change);
+    else if (entry.kind === 'file') { queueDiff(); diffView.focus(); }
     else setOpen(entry, !entry.open);
   }
 
@@ -795,16 +1097,33 @@ function initializeGitWidget({ pane, tab, record }) {
     if (!entry || !root) return;
     const members = entry.kind === 'file' ? [entry.change] : entry.members;
     const unversioned = members.filter(change => change.group === 'unversioned');
+    const conflicted = members.filter(change => change.group === 'conflicts');
     const menu = [];
     const add = (symbol, label, action) => menu.push(actionRow(symbol, label, action));
     const state = inclusion(members);
     if (!state.disabled) add(state.checked ? 'close' : 'plus', state.checked ? 'Exclude from Commit' : 'Include in Commit', () => toggle(entry));
+    if (conflicted.length) {
+      if (entry.kind === 'file') add('merge', 'Merge…', () => openMerge(entry.change));
+      add('left', 'Accept Yours…', () => resolveWith(conflicted, 'yours'));
+      add('right', 'Accept Theirs…', () => resolveWith(conflicted, 'theirs'));
+      add('plus', 'Mark as Resolved', () => markResolved(conflicted));
+    }
     if (entry.kind === 'file' && entry.change.state !== 'deleted' && !entry.change.path.endsWith('/')) add('file', 'Open in File Viewer', () => openFile(entry.change));
+    if (entry.kind === 'file' && entry.change.group === 'changes' && !entry.change.path.endsWith('/')) {
+      add('history', 'Show History', () => fileCommand({ action: 'history', file: absolute(entry.change) }));
+      add('compare', 'Show Diff with Branch…', () => chooseRef(absolute(entry.change)));
+    }
     if (rollbackTargets(entry).length) add('undo', 'Rollback…', () => rollback(entry));
     if (unversioned.length) {
       add('plus', 'Add to VCS', () => addToVcs(unversioned));
+      if (entry.kind === 'file') {
+        add('eyeOff', 'Add to .gitignore', () => ignore(entry.change, false));
+        const extension = /\.([A-Za-z0-9_+-]{1,32})$/.exec(entry.change.path)?.[1];
+        if (extension) add('eyeOff', 'Ignore All .' + extension + ' Files', () => ignore(entry.change, true));
+      }
       add('close', 'Delete…', () => remove(unversioned));
     }
+    if (!state.disabled && !snapshot?.operation) add('stack', 'Stash Changes…', () => openStash());
     if (entry.kind === 'file') {
       add('stack', 'Copy Path', () => window.jov.writeClipboard(absolute(entry.change)));
       add('stack', 'Copy Relative Path', () => window.jov.writeClipboard(entry.change.path));
@@ -822,6 +1141,8 @@ function initializeGitWidget({ pane, tab, record }) {
       ? conflicts + (conflicts === 1 ? ' conflict' : ' conflicts') + '. Resolve and stage them, then Continue.'
       : 'Conflicts are resolved. Continue to finish, or Abort.');
     continueButton.disabled = busy || conflicts > 0;
+    resolveButton.hidden = !conflicts;
+    resolveButton.disabled = busy;
     continueButton.title = conflicts ? 'Resolve and stage every conflict first' : '';
     abortButton.disabled = busy;
   }
@@ -829,6 +1150,7 @@ function initializeGitWidget({ pane, tab, record }) {
   function syncRemote() {
     const ready = Boolean(snapshot) && Boolean(root) && !busy;
     for (const control of remoteButtons) control.disabled = !ready;
+    remotesButton.disabled = !root;
     updateButton.disabled = !ready || Boolean(snapshot?.operation) || !snapshot?.branch;
     pushOnlyButton.disabled = !ready || !snapshot?.branch;
     syncBanner();
@@ -859,8 +1181,9 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   // Runs a cancellable remote operation with the progress row; Cancel stops Git and its helpers.
-  async function remote(label, action) {
-    if (busy || !root) return;
+  // Clone runs without a repository open (`needsRoot` false).
+  async function remote(label, action, needsRoot = true) {
+    if (busy || (needsRoot && !root)) return;
     const op = crypto.randomUUID();
     operation = { op, label };
     progressText.textContent = label + '…';
@@ -880,6 +1203,95 @@ function initializeGitWidget({ pane, tab, record }) {
       progress.hidden = true;
       refresh();
     }
+  }
+
+  async function remoteWithStatus(label, action, message) {
+    const result = await remote(label, action);
+    const text = result !== undefined && !disposed ? message(result) : '';
+    if (text) { setStatus(text); keepStatus(); }
+  }
+
+  // The form slot under the header holds one form at a time: Stash Changes, Show Diff with Branch,
+  // Manage Remotes or Clone.
+  function openSlot(label, element) {
+    closeUpdate(false);
+    panel.close();
+    if (!stashPanel.hidden && stashPanel.firstChild !== element) remotesPanel.cancel();
+    stashPanel.setAttribute('aria-label', label);
+    stashPanel.replaceChildren(element);
+    if (stashPanel.hidden) {
+      stashPanel.hidden = false;
+      document.addEventListener('pointerdown', outsideStash, true);
+    }
+  }
+
+  const remotesPanel = gitRemotesPanel({
+    id: pane.dataset.id, api: gitApi,
+    root: () => root,
+    run: action => run(action),
+    attempt: async action => {
+      if (busy) return undefined;
+      busy = true;
+      syncCommit();
+      try { return await action(); } finally { busy = false; if (!disposed) { syncCommit(); refresh(); } }
+    },
+    status: (text, tone) => { if (disposed || !text) return; setStatus(text, tone); keepStatus(); },
+    close: focus => closeStash(focus),
+  });
+
+  function openRemotes() {
+    if (!root) return;
+    openSlot('Manage Remotes', remotesPanel.element);
+    remotesPanel.load();
+  }
+
+  function openClone() {
+    const form = gitCloneForm({
+      id: pane.dataset.id + '-clone', api: gitApi,
+      onCancel: () => closeStash(true), onDone: () => closeStash(false),
+      clone: (url, parent, name) => {
+        if (busy) throw new Error('Wait for the current Git operation to finish.');
+        cloneRepository(url, parent, name);
+        return true;
+      },
+    });
+    openSlot('Clone Repository', form.element);
+    form.focus();
+  }
+
+  // A clone opens in this block when it has no repository, otherwise in a new Git block.
+  async function cloneRepository(url, parent, name) {
+    if (!await saveEdits()) return;
+    const result = await remote('Cloning', op => gitApi.gitClone(op, { url, parent, name }).then(cloned => {
+      if (!disposed && !root) { config.directory = cloned.path; layoutChanged(); }
+      return cloned;
+    }), false);
+    if (!result || disposed) return;
+    setStatus('Cloned into ' + result.path + '.');
+    keepStatus();
+    if (!sameFilePath(config.directory, result.path)) openGitWidget(tab, result.path);
+  }
+
+  // Create Repository: `git init` in the folder this block was asked to open.
+  async function createRepository() {
+    if (root) { setStatus(fileName(root) + ' is already a Git repository.'); keepStatus(); return; }
+    const directory = directoryToOpen();
+    if (!directory) { chooseFolder(); return; }
+    const done = await run(() => gitApi.gitInit(directory));
+    if (!done || disposed) return;
+    config.directory = done.root;
+    layoutChanged();
+    setStatus('Created a Git repository in ' + done.root + '.');
+    keepStatus();
+    refresh();
+  }
+
+  async function ignore(change, extension) {
+    const result = await run(() => gitApi.gitIgnore(root, { path: change.path, extension }));
+    if (!result || disposed) return;
+    setStatus(result.added ? 'Added ' + result.pattern + ' to .gitignore.' : result.pattern + ' is already in .gitignore.');
+    keepStatus();
+    refresh();
   }
 
   const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
@@ -913,7 +1325,8 @@ function initializeGitWidget({ pane, tab, record }) {
 
   async function finishOperation(action) {
     const done = await run(() => gitApi.gitOperation(root, action));
-    if (done && !disposed) { setStatus(action === 'abort' ? 'Aborted.' : 'Finished.'); keepStatus(); }
+    if (done?.result === 'conflicts' && !disposed) { setStatus('Continued, and the ' + done.operation + ' stopped on conflicts again. Resolve them, then Continue.', 'error'); keepStatus(); }
+    else if (done && !disposed) { setStatus(action === 'abort' ? 'Aborted.' : 'Finished.'); keepStatus(); }
     refresh();
   }
 
@@ -972,6 +1385,117 @@ function initializeGitWidget({ pane, tab, record }) {
     refresh();
   }
 
+  function closeStash(focus) {
+    if (stashPanel.hidden) return;
+    remotesPanel.cancel();
+    stashPanel.hidden = true;
+    stashPanel.replaceChildren();
+    document.removeEventListener('pointerdown', outsideStash, true);
+    if (focus) (config.view === 'stash' ? stashView : config.view === 'log' ? logView : { focus: () => viewport.focus() }).focus();
+  }
+
+  // Stash Changes. The checked changes are offered when they are not everything: some files are
+  // unchecked or have changes left out.
+  function openStash() {
+    if (!root || !snapshot) return;
+    if (snapshot.operation || snapshot.files.some(file => file.kind === 'conflict')) {
+      setStatus('Finish or abort the operation in progress before stashing.', 'error');
+      keepStatus();
+      return;
+    }
+    const all = changeList().filter(change => change.group === 'changes');
+    const checked = checkedChanges();
+    const loose = snapshot.files.filter(file => file.kind === 'untracked').length;
+    if (!all.length && !loose) {
+      setStatus('No local changes to stash.');
+      keepStatus();
+      return;
+    }
+    closeUpdate(false);
+    panel.close();
+    const narrowed = checked.length > 0 && (checked.length !== all.length || checked.some(change => excluded.get(change.key)?.size || change.group === 'unversioned'));
+    const message = uiElement('input', 'mono');
+    message.name = 'stash-message';
+    message.maxLength = 1000;
+    message.placeholder = 'Optional: what these changes are';
+    message.spellcheck = true;
+    message.autocomplete = 'off';
+    message.setAttribute('aria-label', 'Stash message');
+    const messageField = uiElement('label', 'git-branches-field');
+    messageField.append(uiElement('span', '', 'Message'), message);
+    const files = count => count === 1 ? '1 file' : count + ' files';
+    const scope = uiSelect('What to stash', [['all', 'All local changes (' + files(all.length) + ')'], ['checked', 'Checked changes (' + files(checked.length) + ')']], narrowed ? 'checked' : 'all', () => sync());
+    scope.name = 'stash-scope';
+    if (!checked.length) scope.options[1].disabled = true;
+    const scopeRow = uiSetting('Stash', scope, 'Checked changes keep their per-change choices from the diff.');
+    const untracked = uiSwitch('Include unversioned files', false, () => {}, loose ? loose + (loose === 1 ? ' unversioned file' : ' unversioned files') + ' would be stashed and removed from disk.' : 'There are no unversioned files.');
+    untracked.input.disabled = !loose;
+    const sync = () => { untracked.hidden = scope.value !== 'all'; };
+    sync();
+    const form = gitForm({
+      id: pane.dataset.id + '-stash-changes', title: 'Stash Changes', detail: 'Sets changes aside and rolls them back on disk. Bring them back from the Stashes view.',
+      submit: 'Stash', extra: [messageField, scopeRow, untracked],
+      onCancel: () => closeStash(true), onDone: () => closeStash(false),
+      action: async () => {
+        if (!await saveEdits()) return false;
+        const chosen = scope.value === 'checked' ? checkedChanges() : null;
+        if (busy) return false;
+        busy = true;
+        syncCommit();
+        let result;
+        try {
+          const entries = chosen ? await commitEntries(chosen, true) : undefined;
+          if (chosen && !entries.length) throw new Error('No changes are checked.');
+          result = await gitApi.gitStashPush(root, { message: message.value, untracked: !chosen && untracked.input.checked, ...(entries ? { entries } : {}) });
+        } finally {
+          busy = false;
+          if (!disposed) syncCommit();
+        }
+        if (disposed) return true;
+        if (result.result === 'none') setStatus('Nothing to stash.');
+        else {
+          for (const change of chosen || changeList()) excluded.delete(change.key);
+          stashView.reveal();
+          setStatus('Stashed ' + (chosen ? files(chosen.length) : 'local changes') + (message.value.trim() ? ' as “' + message.value.trim() + '”' : '') + '. Unstash from the Stashes view.');
+        }
+        keepStatus();
+        refresh();
+        return true;
+      },
+    });
+    message.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); form.element.requestSubmit(); } });
+    openSlot('Stash Changes', form.element);
+    message.focus();
+  }
+
+  // Show Diff with Branch: a branch, tag or commit to compare one file's working version with.
+  async function chooseRef(filename) {
+    const relative = inside(filename);
+    if (!root) return;
+    if (!relative) { setStatus(fileName(filename || '') + ' is not in ' + fileName(root) + '.', 'error'); keepStatus(); return; }
+    closeUpdate(false);
+    panel.close();
+    let names = [];
+    try {
+      const refs = await gitApi.gitBranches(root);
+      names = [...refs.local.map(branch => branch.name), ...refs.remote.map(branch => branch.name), ...refs.tags];
+    } catch {}
+    if (disposed) return;
+    const form = gitForm({
+      id: pane.dataset.id + '-diff-ref', title: 'Show Diff with Branch', detail: 'Compare your version of ' + relative + ' with a branch, tag or commit.',
+      label: 'Branch, tag or commit', placeholder: 'main', submit: 'Compare', options: names,
+      check: value => (value && (value.startsWith('-') || /[\x00-\x20\x7f]/.test(value)) ? 'Enter a branch, tag or commit.' : ''),
+      onCancel: () => closeStash(true), onDone: () => closeStash(false),
+      action: async ref => {
+        await gitApi.gitCommitDetails(root, { hash: ref, against: 'local' });
+        if (!disposed) fileCommand({ action: 'diff-ref', ref, file: filename });
+        return true;
+      },
+    });
+    openSlot('Show Diff with Branch', form.element);
+    form.focus();
+  }
+
   async function toggleAmend() {
     if (amend.checked) {
       if (message.value.trim()) return syncCommit();
@@ -992,13 +1516,15 @@ function initializeGitWidget({ pane, tab, record }) {
     snapshot = undefined;
     rows = [];
     canvas.replaceChildren();
-    main.hidden = true;
+    showBody(false);
     location.hidden = true;
     status.set('', 'quiet');
     const browse = Object.assign(button('Choose Folder…', () => chooseFolder()), { className: 'primary' });
     const retry = button('Try Again', () => refresh());
     if (text.startsWith('NOTREPO')) {
-      state.show({ symbol: 'branch', title: 'Not a Git repository', detail: (directory ? directory + ' is' : 'This folder is') + ' not inside a Git repository.', actions: [browse] });
+      browse.className = '';
+      const create = Object.assign(button('Create Repository', () => createRepository(), 'Run git init in this folder'), { className: 'primary' });
+      state.show({ symbol: 'branch', title: 'Not a Git repository', detail: (directory ? directory + ' is' : 'This folder is') + ' not inside a Git repository.', actions: [create, button('Clone…', () => openClone()), browse] });
     } else if (/does not have access|Choose the folder with Browse/.test(text)) {
       state.show({ symbol: 'folderSolid', title: 'Choose the repository folder', detail: directory ? 'Allow JovTerm to open ' + directory + '.' : 'Choose a folder inside a Git repository.', actions: [browse] });
     } else if (/Git was not found/.test(text)) {
@@ -1049,20 +1575,22 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   // One status read at a time; a change during a read schedules one more. Stale replies are dropped.
-  async function refresh() {
+  async function refresh(log = false) {
     if (!visible) return;
+    if (log) forceLog = true;
     if (refreshing) { pending = true; return; }
     const directory = directoryToOpen();
     if (!directory) {
-      main.hidden = true;
-      state.show({ symbol: 'branch', title: 'No repository open', detail: 'Choose a folder inside a Git repository.', actions: [Object.assign(button('Choose Folder…', () => chooseFolder()), { className: 'primary' })] });
+      showBody(false);
+      state.show({ symbol: 'branch', title: 'No repository open', detail: 'Choose a folder inside a Git repository, or clone one.', actions: [Object.assign(button('Choose Folder…', () => chooseFolder()), { className: 'primary' }), button('Clone…', () => openClone())] });
       return;
     }
     refreshing = true;
     pending = false;
+    const reloadLog = forceLogNext();
     const ticket = ++request;
     if (!snapshot) {
-      main.hidden = true;
+      showBody(false);
       state.show({ symbol: 'refresh', tone: 'loading', title: 'Reading repository…', detail: directory });
     }
     try {
@@ -1075,11 +1603,21 @@ function initializeGitWidget({ pane, tab, record }) {
         watch(root);
       }
       adoptSnapshot(next);
+      if (merging && !next.files.some(file => file.kind === 'conflict' && file.path === merging.change.path)) {
+        const name = merging.name;
+        closeMerge(false);
+        setStatus(name + ' was resolved outside the merge view.');
+        keepStatus();
+      }
+      logView.sync(snapshot, reloadLog);
+      rebaseEditor.sync(snapshot);
+      stashView.sync();
       state.hide();
-      main.hidden = false;
+      showBody(true);
       arrange();
       projection();
       queueDiff(true);
+      if (queuedCommand) { const action = queuedCommand; queuedCommand = undefined; action(); }
     } catch (error) {
       if (visible && ticket === request && !disposed) {
         root = undefined;
@@ -1135,7 +1673,8 @@ function initializeGitWidget({ pane, tab, record }) {
     else if (plain && event.shiftKey && event.code === 'KeyK') pushCommits();
     else if (plain && !event.shiftKey && event.code === 'KeyK') focusMessage();
     else if (event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyN') { if (root && snapshot) branches.newBranch(); }
-    else if (event.target === message) return;
+    else if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && ['Digit0', 'Digit9', 'Digit8'].includes(event.code)) setView({ Digit0: 'commit', Digit9: 'log', Digit8: 'stash' }[event.code]);
+    else if (event.target === message || config.view !== 'commit') return;
     else if (event.key === 'F7' && !event.ctrlKey && !event.altKey) {
       if (!diffView.step(event.shiftKey ? -1 : 1)) stepFile(event.shiftKey ? -1 : 1);
     } else if (event.key === 'F4' && !event.ctrlKey && !event.altKey && !event.shiftKey) openFile(diffChange() || selectedChange());
@@ -1161,13 +1700,110 @@ function initializeGitWidget({ pane, tab, record }) {
     else return;
     event.preventDefault();
   });
-  const focusMessage = () => { if (!main.hidden && !message.disabled) message.focus(); };
+  const focusMessage = () => {
+    if (config.view !== 'commit') setView('commit');
+    if (!main.hidden && !message.disabled) message.focus();
+  };
+
+  // The body shows the chosen view once the repository is read, and nothing while a state shows.
+  let bodyShown = false;
+  function showBody(on) {
+    bodyShown = on;
+    main.hidden = !on || config.view !== 'commit';
+    const rebasing = on && config.view === 'log' && rebaseEditor.open;
+    if (on && config.view === 'log' && !rebasing) logView.show();
+    else logView.hide();
+    if (rebasing) rebaseEditor.show();
+    else rebaseEditor.hide();
+    if (on && config.view === 'stash') stashView.show();
+    else stashView.hide();
+    for (const tool of commitTools) tool.hidden = config.view !== 'commit';
+    pane.classList.toggle('git-log-view', config.view !== 'commit');
+  }
+
+  function setView(value) {
+    if (value === config.view) return;
+    if (config.view === 'commit') saveEdits();
+    config.view = value;
+    views.set(value);
+    delete status.element.dataset.keep;
+    panel.close();
+    closeUpdate(false);
+    if (bodyShown) {
+      showBody(true);
+      if (value === 'commit') { arrange(); draw(); if (merging) mergeView.resume(); else { diffView.resume(); queueDiff(true); } }
+      else { clearTimeout(diffTimer); diffView.suspend(); mergeView.suspend(); }
+    } else for (const tool of commitTools) tool.hidden = value !== 'commit';
+    syncCommit();
+    layoutChanged();
+    (value === 'log' ? (rebaseEditor.open ? rebaseEditor : logView) : value === 'stash' ? stashView : { focus: () => viewport.focus() }).focus();
+  }
+
+  // Interactive rebase from a commit (included), or of the commits not yet on the upstream.
+  async function openRebase(start) {
+    if (!root || !snapshot) return;
+    if (config.view !== 'log') setView('log');
+    if (!await rebaseEditor.begin(start) || disposed) return;
+    if (bodyShown) showBody(true);
+    rebaseEditor.focus();
+  }
+
+  // Undo Commit: the branch moves back one commit, its changes stay staged, and its message returns to
+  // the commit box when that is empty.
+  async function undoCommit(hash) {
+    if (!root || !hash || !await saveEdits()) return;
+    const result = await run(() => gitApi.gitUndoCommit(root, { hash }));
+    if (disposed) return;
+    if (result?.result === 'undone') {
+      // Amending now would change the commit before the one just undone.
+      if (amend.checked) { amend.checked = false; if (message.value === amendMessage) message.value = ''; amendMessage = undefined; }
+      if (!message.value.trim()) message.value = result.message;
+      setView('commit');
+      setStatus('Undid ' + result.short + '. Its changes are kept; commit them again when ready.');
+      keepStatus();
+      syncCommit();
+    }
+    refresh(true);
+  }
   pane.addEventListener('git-focus-message', focusMessage);
+  // A file's path inside this repository, or '' when it lies elsewhere.
+  function inside(filename) {
+    const base = root?.replace(/[\\/]$/, '');
+    if (!base || typeof filename !== 'string' || !filename.toLowerCase().startsWith(base.toLowerCase() + '\\')) return '';
+    return filename.slice(base.length + 1).replaceAll('\\', '/');
+  }
+
+  // History and diff requests for one file (or the whole tree) open in the Log.
+  function fileCommand(detail) {
+    const relative = detail.file ? inside(detail.file) : '';
+    if (detail.file && !relative) {
+      setStatus(fileName(detail.file) + ' is not in ' + fileName(root || '') + '.', 'error');
+      keepStatus();
+      return;
+    }
+    if (detail.action === 'history') {
+      logView.showPath(relative);
+      if (detail.hash) logView.select(detail.hash);
+    } else logView.compareRef(detail.ref, relative);
+    if (config.view !== 'log') setView('log');
+    else logView.focus();
+  }
+
+  // Commands that arrive before the first status read wait for it.
+  let queuedCommand;
   const onCommand = event => {
-    const action = { update: openUpdate, fetch: fetchRemotes, push: pushCommits, console: () => toggleConsole(true), branches: () => branches.open(), 'new-branch': () => branches.newBranch() }[event.detail];
+    const detail = event.detail;
+    const action = typeof detail === 'object' && detail
+      ? (detail.action === 'history' || (detail.action === 'diff-ref' && typeof detail.ref === 'string') ? () => fileCommand(detail)
+        : detail.action === 'choose-ref' ? () => chooseRef(detail.file) : null)
+      : { resolve: () => { setView('commit'); resolveNext(); }, update: openUpdate, fetch: fetchRemotes, push: pushCommits, console: () => toggleConsole(true), branches: () => branches.open(), 'new-branch': () => branches.newBranch(), log: () => setView('log'), commit: () => setView('commit'),
+        rebase: () => { const commit = logView.selectedCommit; openRebase(commit && commit.parents.length < 2 ? { from: commit.hash } : { upstream: true }); },
+        'undo-commit': () => undoCommit(snapshot?.oid), stash: openStash, stashes: () => setView('stash'),
+        remotes: openRemotes, 'push-tags': () => branches.pushTags(), clone: openClone, init: createRepository }[detail];
     if (!action) return;
-    if (snapshot) action();
-    else setTimeout(() => { if (snapshot) action(); }, 600);
+    // Clone and Create Repository work without a repository.
+    if (snapshot || detail === 'clone' || detail === 'init') action();
+    else queuedCommand = action;
   };
   pane.addEventListener('git-command', onCommand);
 
@@ -1184,8 +1820,13 @@ function initializeGitWidget({ pane, tab, record }) {
     diffKey = undefined;
     observer.disconnect();
     diffView.suspend();
+    mergeView.suspend();
+    logView.suspend();
+    rebaseEditor.suspend();
+    stashView.suspend();
     panel.close();
     closeUpdate(false);
+    closeStash(false);
     branches.close();
     unwatch();
   }
@@ -1196,7 +1837,10 @@ function initializeGitWidget({ pane, tab, record }) {
       visible = true;
       observer.observe(viewport);
       observer.observe(content);
-      diffView.resume();
+      if (config.view === 'commit') (merging ? mergeView : diffView).resume();
+      logView.resume();
+      rebaseEditor.resume();
+      stashView.resume();
       if (root) watch(root);
       refresh();
     },
@@ -1212,9 +1856,12 @@ function initializeGitWidget({ pane, tab, record }) {
       unsubscribeProgress();
       unsubscribeConsole();
       branches.dispose();
+      logView.dispose();
+      rebaseEditor.dispose();
+      stashView.dispose();
       if (operation) gitApi.gitCancel(operation.op).catch(() => {});
     },
-    focus: () => main.hidden ? state.focus() : viewport.focus(),
+    focus: () => (!bodyShown ? state.focus() : config.view === 'log' ? (rebaseEditor.open ? rebaseEditor : logView).focus() : config.view === 'stash' ? stashView.focus() : merging ? mergeView.focus() : viewport.focus()),
     settings: () => panel.show(),
   };
 }

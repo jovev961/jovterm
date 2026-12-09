@@ -172,14 +172,38 @@ function refreshSpaceSwitch() {
     name.textContent = item.name;
     label.append(icon(item.icon), name);
     const close = iconButton('close', 'Close workspace ' + item.name, () => closeSpace(item));
+    close.dataset.tooltip = 'Close workspace ' + item.name + ' (middle-click)';
     node.append(label, close);
     node.oncontextmenu = event => { event.preventDefault(); spaceTabMenu(item, event.clientX, event.clientY); };
+    bindMiddleClose(node, () => closeSpace(item));
+    // Dragging reorders workspaces. Only a workspace can drop here; tabs have their own row.
+    node.draggable = true;
+    node.ondragstart = event => {
+      draggingSpace = item;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', item.name);
+    };
+    node.ondragover = event => {
+      if (!draggingSpace || draggingSpace === item) return;
+      event.preventDefault();
+      node.dataset.dragOver = spaces.indexOf(draggingSpace) < spaces.indexOf(item) ? 'after' : 'before';
+    };
+    node.ondragleave = () => node.removeAttribute('data-drag-over');
+    node.ondragend = () => { draggingSpace = undefined; };
+    node.ondrop = event => {
+      event.preventDefault();
+      node.removeAttribute('data-drag-over');
+      if (draggingSpace) moveSpace(draggingSpace, spaces.indexOf(item));
+    };
     label.onkeydown = event => {
       const index = spaces.indexOf(item);
       if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
         event.preventDefault();
         const bounds = node.getBoundingClientRect();
         spaceTabMenu(item, bounds.left, bounds.bottom);
+      } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && event.altKey) {
+        event.preventDefault();
+        moveSpace(item, index + (event.key === 'ArrowLeft' ? -1 : 1));
       } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
         const next = spaces[(index + (event.key === 'ArrowLeft' ? -1 : 1) + spaces.length) % spaces.length];
@@ -195,13 +219,33 @@ function refreshSpaceSwitch() {
   renderAttention();
 }
 
+let draggingSpace;
+
+// Moves an open workspace to a new position in the top row. The session saves workspaces in this order.
+function moveSpace(item, index) {
+  if (index < 0 || index >= spaces.length || spaces[index] === item) return;
+  const previous = spaces.indexOf(item);
+  const target = spaces[index].tabNode;
+  if (previous < index) target.after(item.tabNode);
+  else target.before(item.tabNode);
+  spaces.splice(previous, 1);
+  spaces.splice(index, 0, item);
+  layoutChanged();
+  item.tabNode.querySelector('[role="tab"]').focus();
+}
+
 function spaceTabMenu(item, x, y) {
-  showMenu($('space-tab-menu'), [
+  const actions = [
     actionRow('right', 'Switch to Workspace', () => enterSpace(item)),
     actionRow('edit', 'Save or Edit Workspace…', () => { enterSpace(item); openWorkspaces(); }),
     actionRow('plus', 'New Workspace', newSpace),
+    actionRow('left', 'Move Workspace Left', () => moveSpace(item, spaces.indexOf(item) - 1)),
+    actionRow('right', 'Move Workspace Right', () => moveSpace(item, spaces.indexOf(item) + 1)),
     actionRow('close', 'Close Workspace', () => closeSpace(item)),
-  ], x, y);
+  ];
+  actions[3].disabled = spaces[0] === item;
+  actions[4].disabled = spaces.at(-1) === item;
+  showMenu($('space-tab-menu'), actions, x, y);
 }
 
 function renderSpaceMenu() {

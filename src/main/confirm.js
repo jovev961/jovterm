@@ -7,6 +7,7 @@ const kinds = {
   'delete-snippet': name => ({ title: 'Delete snippet', message: 'Delete ' + name + '?', action: 'Delete' }),
   'delete-project': name => ({ title: 'Delete project', message: 'Delete ' + name + '?', detail: 'The folder on disk is not touched. Its linked commands and snippets stay in the library.', action: 'Delete' }),
   'delete-workspace': name => ({ title: 'Delete workspace', message: 'Delete ' + name + '?', detail: 'Open workspaces are not closed.', action: 'Delete' }),
+  'delete-background': name => ({ title: 'Delete background', message: 'Delete ' + name + '?', detail: 'Tabs that show it now go back to the default. The file is removed from this PC.', action: 'Delete' }),
   'delete-ssh': name => ({ title: 'Delete SSH profile', message: 'Delete ' + name + '?', detail: 'Open sessions stay connected. Keys and known hosts are not changed.', action: 'Delete' }),
   'close-workspace': (name, count) => ({
     title: 'Close workspace', message: 'Close ' + name + '?',
@@ -28,6 +29,18 @@ const kinds = {
   'git-delete-remote-branch': name => ({
     title: 'Delete remote branch', message: 'Delete ' + name + ' on the remote?', detail: 'Everyone who uses this remote loses the branch.', action: 'Delete',
   }),
+  'git-delete-tag': name => ({ title: 'Delete tag', message: 'Delete the local tag ' + name + '?', detail: 'A copy pushed to a remote stays there.', action: 'Delete' }),
+  'git-delete-remote-tag': name => ({
+    title: 'Delete remote tag', message: 'Delete the tag ' + name + '?', detail: 'Everyone who uses this remote loses the tag. The local tag stays.', action: 'Delete',
+  }),
+  'git-remove-remote': name => ({
+    title: 'Remove remote', message: 'Remove the remote ' + name + '?',
+    detail: 'Its remote-tracking branches are deleted and branches that track it lose their upstream. Nothing on the server changes.', action: 'Remove',
+  }),
+  'git-reset-hard': name => ({
+    title: 'Hard reset', message: 'Hard reset ' + name + '?',
+    detail: 'Uncommitted changes to tracked files are discarded, and commits after this one leave the branch. They can be recovered only from the reflog.', action: 'Reset',
+  }),
   'git-rollback': (name, count) => ({
     title: 'Rollback changes', message: count === 1 ? 'Roll back changes to ' + name + '?' : 'Roll back changes to ' + count + ' files?',
     detail: 'Local changes are replaced with the last commit. Files added since then stay on disk as unversioned files.', action: 'Rollback',
@@ -36,8 +49,38 @@ const kinds = {
     title: 'Delete unversioned files', message: count === 1 ? 'Move ' + name + ' to the Recycle Bin?' : 'Move ' + count + ' unversioned items to the Recycle Bin?',
     action: 'Delete',
   }),
+  'git-accept-yours': (name, count) => ({
+    title: 'Accept Yours', message: count === 1 ? 'Resolve ' + name + ' with your version?' : 'Resolve ' + count + ' files with your version?',
+    detail: 'The working file is replaced with your side of the conflict and marked resolved. Their changes to it and any edits made since the conflict are discarded.', action: 'Accept Yours',
+  }),
+  'git-accept-theirs': (name, count) => ({
+    title: 'Accept Theirs', message: count === 1 ? 'Resolve ' + name + ' with their version?' : 'Resolve ' + count + ' files with their version?',
+    detail: 'The working file is replaced with their side of the conflict and marked resolved. Your changes to it and any edits made since the conflict are discarded.', action: 'Accept Theirs',
+  }),
+  'git-resolve-markers': (name, count) => ({
+    title: 'Mark as resolved', message: count === 1 ? name + ' still has unresolved conflicts. Mark it resolved anyway?' : count + ' conflicts are still unresolved in ' + name + '. Mark it resolved anyway?',
+    detail: 'The file is staged as it is, including any conflict markers left in it.', action: 'Mark Resolved',
+  }),
+  'git-stash-drop': name => ({
+    title: 'Drop stash', message: 'Drop ' + name + '?',
+    detail: 'Its changes leave the stash list. Until Git cleans up, they can be recovered only by the commit id shown in the Git Console.', action: 'Drop',
+  }),
+  'git-stash-clear': (name, count) => ({
+    title: 'Clear stashes', message: count === 1 ? 'Drop the only stash?' : 'Drop all ' + count + ' stashes?',
+    detail: 'Every stashed change leaves the list. Until Git cleans up, they can be recovered only by commit id.', action: 'Clear',
+  }),
+  'git-undo-pushed': name => ({
+    title: 'Undo pushed commit', message: 'Undo ' + name + '?',
+    detail: 'This commit is already on the remote. Committing again rewrites published history, and pushing then needs a force push.', action: 'Undo Commit',
+  }),
+  'git-rebase-discard': name => ({
+    title: 'Discard rebase plan', message: 'Discard the changes to the rebase plan for ' + name + '?', detail: 'No commits have been changed.', action: 'Discard',
+  }),
+  'git-merge-discard': name => ({
+    title: 'Discard merge', message: 'Discard the merge result for ' + name + '?', detail: 'The file stays in conflict and unchanged on disk.', action: 'Discard',
+  }),
 };
-const counted = new Set(['close-workspace', 'git-rollback', 'git-delete']);
+const counted = new Set(['close-workspace', 'git-rollback', 'git-delete', 'git-accept-yours', 'git-accept-theirs', 'git-resolve-markers', 'git-stash-clear']);
 
 function confirmation(kind, name, count) {
   if (!Object.hasOwn(kinds, kind) || typeof name !== 'string') return null;

@@ -73,6 +73,25 @@ function registerBackgrounds({ handle, protocol, dialog, getWindow, directory })
       .map(name => fs.rm(path.join(directory, name), { force: true }).catch(() => {})));
   });
 
+  // The saved copies with their sizes, for the background library.
+  handle('background:list', async () => {
+    let names;
+    try { names = await fs.readdir(directory); } catch { return []; }
+    const found = await Promise.all(names.filter(name => idPattern.test(name)).slice(0, 1024).map(async id => {
+      try {
+        const info = await fs.stat(path.join(directory, id));
+        return info.isFile() ? { id, size: info.size } : null;
+      } catch { return null; }
+    }));
+    return found.filter(Boolean);
+  });
+
+  // Deletes one saved copy the user removed from the library.
+  handle('background:remove', async id => {
+    if (typeof id !== 'string' || !idPattern.test(id)) throw new Error('Unknown background.');
+    await fs.rm(path.join(directory, id), { force: true });
+  });
+
   // One link download at a time. A new one or Cancel stops the previous one; ten minutes is the limit.
   let download;
   handle('background:fetch', async value => {

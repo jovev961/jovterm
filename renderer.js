@@ -41,6 +41,8 @@ const sshProfiles = readList('sshProfiles');
 const savedCommands = readList('commandBlocks').map(commandEntry).filter(Boolean);
 const snippets = readList('snippets').map(snippetEntry).filter(Boolean);
 const projects = readList('projects').map(projectEntry).filter(Boolean);
+const backgroundLibrary = readList('backgroundLibrary').map(backgroundEntry).filter(Boolean)
+  .filter((entry, index, list) => list.findIndex(item => item.id === entry.id) === index).slice(0, backgroundLimit);
 let searchSession;
 
 function readList(key) {
@@ -421,9 +423,11 @@ function place(tab, pane, orientation) {
 }
 
 let notificationTimer;
-function report(error) {
+// Errors show in the danger colour; `info` shows a confirmation, such as a finished download.
+function report(error, info = false) {
   const status = $('status');
   status.hidden = false;
+  status.toggleAttribute('data-info', info);
   status.textContent = error.message || String(error);
   clearTimeout(notificationTimer);
   notificationTimer = setTimeout(() => { status.hidden = true; }, 6500);
@@ -555,8 +559,13 @@ function launchWidget(type) {
 
 // Files can request a preview in their own tab. There is no generic IPC or shell command.
 function dispatchWidgetCommand(source, tab, command, payload) {
-  if (!['explorer', 'git'].includes(source) || !tabs.includes(tab)) return;
+  if (!['explorer', 'git', 'preview'].includes(source) || !tabs.includes(tab)) return;
   if (command === 'preview.open' && payload && typeof payload.name === 'string') showPreview(tab, payload);
+  // Show History, Show Diff with Branch and Annotate's commit link open in the file's Git block.
+  if (command === 'git.file' && typeof payload?.path === 'string' && ['history', 'choose-ref'].includes(payload.action)) {
+    const hash = typeof payload.hash === 'string' && /^[0-9a-f]{7,64}$/.test(payload.hash) ? payload.hash : undefined;
+    openGitForFile(tab, payload.path, { action: payload.action, ...(hash ? { hash } : {}) });
+  }
   if (source === 'explorer' && command === 'terminal.openFolder' && typeof payload === 'string') addTab({ directory: payload });
 }
 
@@ -880,6 +889,7 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   page.setAttribute('aria-labelledby', tab.label.id);
   tab.label.ondblclick = () => renameTab(tab);
   tab.close = iconButton('close', 'Close ' + tab.title + ' tab', () => closeTab(tab));
+  tab.close.dataset.tooltip = 'Close ' + tab.title + ' tab (middle-click)';
   bindTab(tab, group);
   group.append(tab.label, tab.close);
   $('tabs').append(group);
@@ -1268,11 +1278,15 @@ function initBackgroundSettings() {
   $('background-choose').onclick = async () => {
     try {
       const chosen = await window.jov.chooseBackground();
-      if (chosen) setBackground({ backgroundMedia: chosen.id, backgroundName: chosen.name });
+      if (!chosen) return;
+      rememberBackground(chosen);
+      setBackground({ backgroundMedia: chosen.id, backgroundName: chosen.name });
     } catch (error) { report(error); }
   };
   $('background-clear').onclick = () => setBackground({ backgroundMedia: '', backgroundName: '' });
   $('background-link').onclick = () => openBackgroundLink();
+  $('background-library').onclick = () => openBackgroundLibrary();
+  initBackgroundLibrary();
   initBackgroundLink();
   $('background-fit').onchange = () => setBackground({ backgroundFit: $('background-fit').value });
   $('background-rotate').onchange = () => rotateBackdrop(Number($('background-rotate').value));
@@ -1288,7 +1302,7 @@ function initBackgroundSettings() {
   $('background-blur').onchange = () => setBackground({ backgroundBlur: $('background-blur').checked });
 }
 
-// Copies that no setting, saved workspace, or open tab uses are removed once per launch.
+// Copies that the library, a setting, a saved workspace, or an open tab do not use are removed once per launch.
 function pruneBackgrounds() {
   const keep = new Set([settings.backgroundMedia]);
   const collect = layout => { for (const tab of Array.isArray(layout) ? layout : []) keep.add(tab?.media); };
@@ -1300,6 +1314,12 @@ function pruneBackgrounds() {
   for (const tab of tabs) keep.add(tab.media);
   try { for (const item of JSON.parse(localStorage.getItem('session'))?.spaces || []) collect(item?.layout); } catch {}
   try { collect(JSON.parse(localStorage.getItem('sessionBackup'))?.layout); } catch {}
+  // Backgrounds in use from before the library joined it, so none is lost from view.
+  for (const id of keep) {
+    if (backgroundMediaId(id, false)) rememberBackground({ id, name: id === settings.backgroundMedia ? settings.backgroundName : '' }, false);
+  }
+  saveBackgroundLibrary();
+  for (const entry of backgroundLibrary) keep.add(entry.id);
   for (const id of Object.keys(settings.mediaRotation)) if (!keep.has(id)) delete settings.mediaRotation[id];
   saveSettings();
   window.jov.pruneBackgrounds([...keep].filter(id => backgroundMediaId(id, false)).slice(0, 1024)).catch(() => {});
@@ -1317,9 +1337,8 @@ function setTabTitle(tab, title) {
   tab.title = tab.titleNode.textContent = title;
   tab.label.title = 'Switch to ' + title;
   tab.label.setAttribute('aria-label', tab.label.title);
-  tab.close.title = 'Close ' + title + ' tab';
-  tab.close.setAttribute('aria-label', tab.close.title);
-  enableTooltip(tab.close);
+  tab.close.setAttribute('aria-label', 'Close ' + title + ' tab');
+  tab.close.dataset.tooltip = 'Close ' + title + ' tab (middle-click)';
 }
 $('add').onclick = () => addTab();
 function splitActive(orientation) {

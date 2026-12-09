@@ -35,6 +35,16 @@ test('a query lists every match by full name across sections', () => {
   assert.deepEqual(gitBranchRows(refs, { query: 'nothing' }), []);
 });
 
+test('tags sit in one folder that starts closed, and a query searches them too', () => {
+  const tagged = { ...refs, recent: [], tags: ['v2', 'v1', 'fix-tag'] };
+  assert.deepEqual(shape(gitBranchRows(tagged)).slice(-2), ['# Tags', 'All tags/+']);
+  const open = gitBranchRows(tagged, { toggled: new Set(['folder:tag:']), favorites: ['v1'] });
+  assert.deepEqual(shape(open).slice(-4), ['All tags/', '  v2', '  v1', '  fix-tag']);
+  assert.equal(open.find(row => row.name === 'v1').favorite, false);
+  assert.equal(open.find(row => row.name === 'v1').kind, 'tag');
+  assert.deepEqual(shape(gitBranchRows(tagged, { query: 'fix' })), ['# Local', 'fix/a', 'fix/deep/b', '# Remote', 'origin/fix/a', '# Tags', 'fix-tag']);
+});
+
 test('branch names follow the rules the popup checks before Git does', () => {
   for (const good of ['main', 'fix/login-2', 'release/1.2']) assert.equal(gitBranchNameValid(good), true, good);
   for (const bad of ['', '-x', 'a b', 'a..b', 'a/', 'a.lock', 'a@{1', 'x~', '@', 'a//b', 'a.']) assert.equal(gitBranchNameValid(bad), false, bad);

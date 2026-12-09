@@ -237,7 +237,7 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         assert.equal(await js('document.querySelectorAll("#sidebar, .activity").length'), 0);
         assert.equal(await js('$("status-bar").hidden'), true);
         assert.deepEqual(await js('[...document.querySelectorAll("[data-widget-type]")].map(node => node.dataset.widgetType)'),
-          ['terminal', 'explorer', 'preview', 'monitor', 'processes', 'command', 'projects']);
+          ['terminal', 'explorer', 'preview', 'monitor', 'processes', 'command', 'git', 'projects']);
         await until('active.page.querySelector(".pane-path")?.textContent');
 
         // Automatic placement splits the roomiest block along its longer side.
@@ -349,7 +349,7 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
 
         // Widget bar order and visibility persist, and a hidden widget can come back.
         await js('moveWidgetType("monitor", "terminal"); hideWidgetType("preview", true)');
-        assert.deepEqual(await js('widgetBarTypes()'), ['monitor', 'terminal', 'explorer', 'processes', 'command', 'projects']);
+        assert.deepEqual(await js('widgetBarTypes()'), ['monitor', 'terminal', 'explorer', 'processes', 'command', 'git', 'projects']);
         await js('hideWidgetType("preview", false)');
 
         // Switching workspaces keeps shells alive and parks their tabs.
@@ -357,6 +357,23 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         await until('activeSession()?.state === "running" && activeSession() !== keptSession');
         assert.deepEqual(await js('[spaces.length, tabs.length, terminals.size, keptSession.state]'), [2, 1, 3, 'running']);
         assert.equal(await js('keptSpace.tabs.every(tab => tab.page.hidden && tab.label.parentElement.hidden)'), true);
+        // Workspaces reorder (drag, Alt+Arrow and the menu share moveSpace), and the session keeps the order.
+        await js('window.secondSpace = space; moveSpace(keptSpace, 1); saveSession()');
+        assert.deepEqual(await js('[spaces.indexOf(keptSpace), [...$("space-tabs").children].indexOf(keptSpace.tabNode)]'), [1, 1]);
+        assert.equal(await js('!settings.restoreSession || JSON.parse(localStorage.getItem("session")).spaces[1].id === keptSpace.id'), true);
+        await js('moveSpace(keptSpace, 0)');
+        assert.deepEqual(await js('[spaces[0] === keptSpace, $("space-tabs").firstElementChild === keptSpace.tabNode]'), [true, true]);
+        // Middle-click closes a tab or a workspace through its usual close path.
+        assert.deepEqual(await js(`(() => {
+          const closers = [closeTab, closeSpace], seen = [];
+          closeTab = tab => seen.push(tab === active);
+          closeSpace = item => seen.push(item === secondSpace);
+          const click = node => node.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }));
+          click(active.label);
+          click(secondSpace.tabNode.querySelector('[role="tab"]'));
+          [closeTab, closeSpace] = closers;
+          return seen;
+        })()`), [true, true]);
         await js('jov.input([...terminals].find(([, value]) => value === keptSession)[0], "echo PARK_$(40+2)\\r"); void 0');
         await until(`Array.from({ length: keptSession.term.buffer.active.length }, (_, i) => keptSession.term.buffer.active.getLine(i).translateToString(true)).includes('PARK_42')`);
         await key('O');

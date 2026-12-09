@@ -57,6 +57,8 @@ const glyphs = {
   tag: '<path d="M3.5 3.5h6l7 7-6 6-7-7z"/><circle cx="7" cy="7" r="1.1"/>',
   merge: '<circle cx="6" cy="4" r="2"/><circle cx="6" cy="16" r="2"/><circle cx="14" cy="12" r="2"/><path d="M6 6v8m0-8c0 4 3 6 6 6"/>',
   compare: '<path d="M4 7h11m-3-3 3 3-3 3M16 13H5m3-3-3 3 3 3"/>',
+  history: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/>',
+  annotate: '<path d="M3 5.5h3M3 10h3M3 14.5h3M9 5.5h8M9 10h6M9 14.5h7"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
 const tabBackgrounds = { '': 'None', slate: 'Slate', tide: 'Tide', moss: 'Moss', ember: 'Ember', plum: 'Plum' };
@@ -179,6 +181,41 @@ function uiSwitch(label, checked, onChange, hint) {
   const row = uiSetting(label, input, hint);
   row.input = input;
   return row;
+}
+
+// A segmented control: one pressed button per choice. Arrow keys move between choices, Home and End
+// jump; choosing calls onChange with the value. `set(value)` changes it without calling onChange.
+function uiSegmented(label, options, selected, onChange) {
+  const element = uiElement('div', 'ui-segmented');
+  element.setAttribute('role', 'group');
+  element.setAttribute('aria-label', label);
+  const buttons = options.map(([value, text, title]) => {
+    const node = button(text, () => { if (element.value !== value) { set(value); onChange(value); } }, title || text);
+    node.dataset.value = value;
+    return node;
+  });
+  function set(value) {
+    element.value = value;
+    for (const node of buttons) {
+      const on = node.dataset.value === value;
+      node.setAttribute('aria-pressed', String(on));
+      node.tabIndex = on ? 0 : -1;
+    }
+  }
+  element.addEventListener('keydown', event => {
+    const index = buttons.indexOf(document.activeElement);
+    if (index < 0) return;
+    const keys = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1 };
+    if (!(event.key in keys)) return;
+    event.preventDefault();
+    const target = buttons[(keys[event.key] + buttons.length) % buttons.length];
+    target.focus();
+    target.click();
+  });
+  element.append(...buttons);
+  element.set = set;
+  set(selected);
+  return element;
 }
 
 function uiActions(...buttons) {
@@ -446,12 +483,22 @@ const commands = [
   ['Open terminal in folder', 'folder', '', () => openFolder()],
   ['Open File Viewer', 'file', '', () => pickPreview()],
   ['Git: Commit…', 'branch', '', () => launchWidget('git')],
+  ['Git: Show Log', 'branch', 'Alt+9 in Git', () => gitCommand('log')],
   ['Git: Branches…', 'branch', '', () => gitCommand('branches')],
   ['Git: New Branch…', 'plus', 'Ctrl+Alt+N in Git', () => gitCommand('new-branch')],
   ['Git: Update Project…', 'update', 'Ctrl+T in Git', () => gitCommand('update')],
   ['Git: Push', 'push', 'Ctrl+Shift+K in Git', () => gitCommand('push')],
   ['Git: Fetch', 'fetch', '', () => gitCommand('fetch')],
   ['Git: Show Console', 'console', '', () => gitCommand('console')],
+  ['Git: Resolve Conflicts…', 'merge', '', () => gitCommand('resolve')],
+  ['Git: Stash Changes…', 'stack', '', () => gitCommand('stash')],
+  ['Git: Show Stashes', 'stack', 'Alt+8 in Git', () => gitCommand('stashes')],
+  ['Git: Interactive Rebase…', 'edit', '', () => gitCommand('rebase')],
+  ['Git: Undo Last Commit', 'undo', '', () => gitCommand('undo-commit')],
+  ['Git: Manage Remotes…', 'remote', '', () => gitCommand('remotes')],
+  ['Git: Push All Tags', 'push', '', () => gitCommand('push-tags')],
+  ['Git: Clone…', 'fetch', '', () => gitCommand('clone')],
+  ['Git: Create Repository', 'plus', '', () => gitCommand('init')],
   ['Open block launcher', 'grid', 'Ctrl+Shift+N', () => openPalette('blocks')],
   ['Switch workspace', 'stack', 'Ctrl+Shift+O', () => openSpaceMenu()],
   ['New workspace', 'plus', '', () => newSpace()],
@@ -469,6 +516,7 @@ const commands = [
   ['Toggle status bar', 'collapse', '', () => updateChromeSetting('showStatus', !settings.showStatus)],
   ['Toggle distraction-free mode', 'terminal', 'Ctrl+Shift+J', () => updateChromeSetting('zen', !settings.zen)],
   ['Settings', 'settings', '', () => $('preferences').showModal()],
+  ['Saved backgrounds', 'image', '', () => openBackgroundLibrary()],
   ['Check for updates', 'refresh', '', () => window.jov.checkForUpdates().then(showUpdate).catch(report)],
 ];
 
@@ -499,7 +547,16 @@ function commandResults() {
   }
   const folders = projects.map(entry => ['Open project: ' + entry.name, entry.icon, '', () => openProject(entry), entry.directory]);
   const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
-  return matching([...commands, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
+  // Git actions for the file in the focused File Viewer.
+  const viewer = workspaceWidgets.get(active.current)?.record;
+  const viewed = viewer?.type === 'preview' && viewer.config.path;
+  const pane = active.current;
+  const fileRows = viewed ? [
+    ['Git: Show History for File', 'history', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'history' }), viewer.config.name],
+    ['Git: Annotate', 'annotate', '', () => pane.dispatchEvent(new CustomEvent('file-annotate')), viewer.config.name],
+    ['Git: Show Diff with Branch…', 'compare', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'choose-ref' }), viewer.config.name],
+  ] : [];
+  return matching([...commands, ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
 }
 
 function executeCommand(command, alternate = false) {
@@ -587,8 +644,7 @@ function tabMenu(tab, x, y) {
     if (name === (tab.background || '')) row.setAttribute('aria-current', 'true');
     actions.push(row);
   }
-  actions.push(actionRow('image', 'Image or Video for This Tab…', () => chooseTabMedia(tab)));
-  actions.push(actionRow('image', 'Image or Video from Link…', () => openBackgroundLink(tab)));
+  actions.push(actionRow('image', 'Background…', () => openBackgroundLibrary(tab)));
   if (tab.media && tab.media !== 'none') {
     actions.push(actionRow('close', 'Remove Tab Image', () => setTabMedia(tab, settings.backgroundMedia ? 'none' : undefined)));
   }
@@ -606,13 +662,6 @@ function setTabMedia(tab, media) {
   layoutChanged();
 }
 
-async function chooseTabMedia(tab) {
-  try {
-    const chosen = await window.jov.chooseBackground();
-    if (chosen && tabs.includes(tab)) setTabMedia(tab, chosen.id);
-  } catch (error) { report(error); }
-}
-
 // Turns the background showing now. The turn is saved for that file wherever it is used.
 function rotateBackdrop(turn) {
   if (!backdropMedia) return;
@@ -624,8 +673,8 @@ function rotateBackdrop(turn) {
 }
 
 // Downloads a background from a pasted link, for every tab or for the tab whose menu opened the dialog.
-// After applying, the dialog stays open to show the resolution and, for a pin that links to its
-// creator's page, to offer that page's version when it is sharper.
+// After applying, the dialog closes and a notice shows the resolution. Only a pin that links to its
+// creator's page keeps it open, to offer that page's version when it is sharper.
 let linkTab;
 let linkResult;
 function openBackgroundLink(tab) {
@@ -683,13 +732,29 @@ function initBackgroundLink() {
     status.textContent = text;
     status.toggleAttribute('data-error', Boolean(error));
   };
+  // After a download the main button reads Done for that link, so a second press closes the dialog
+  // instead of downloading the same file again. Editing the link brings Download back.
+  let downloaded = '';
   const busy = value => {
     $('link-submit').disabled = original.disabled = $('link-url').readOnly = value;
-    $('link-submit').textContent = value ? 'Downloading…' : 'Download';
+    $('link-submit').textContent = value ? 'Downloading…' : downloaded ? 'Done' : 'Download';
     $('link-cancel').textContent = value ? 'Cancel' : 'Close';
   };
+  const finish = text => {
+    $('link-dialog').close();
+    report(text, true);
+  };
+  $('link-url').addEventListener('input', () => {
+    if (!downloaded) return;
+    downloaded = '';
+    linkResult = undefined;
+    original.hidden = true;
+    say('');
+    busy(false);
+  });
   const failure = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const apply = result => {
+    rememberBackground(result);
     if ($('link-target').value === 'tab') setTabMedia(tabs.includes(linkTab) ? linkTab : active, result.id);
     else setBackground({ backgroundMedia: result.id, backgroundName: result.name });
   };
@@ -701,17 +766,21 @@ function initBackgroundLink() {
   $('link-form').onsubmit = async event => {
     event.preventDefault();
     const value = $('link-url').value.trim();
+    if (downloaded && value === downloaded) return $('link-dialog').close();
     if (!/^https:\/\/\S+$/i.test(value)) return invalidField($('link-url'), 'Paste an https:// link.');
     original.hidden = true;
     try {
       linkResult = await download(value);
       apply(linkResult);
-      say('Applied · ' + (mediaQuality(linkResult.id, await mediaSize(linkResult.id)) || 'size unknown'));
-      if (linkResult.source) {
-        original.textContent = 'Try Original from ' + linkResult.source.domain;
-        original.dataset.tooltip = linkResult.source.url;
-        original.hidden = false;
-      }
+      const applied = 'Background applied · ' + (mediaQuality(linkResult.id, await mediaSize(linkResult.id)) || 'size unknown');
+      // Only a pin with a creator's page keeps the dialog open, to offer that page's sharper version.
+      if (!linkResult.source) return finish(applied);
+      downloaded = value;
+      busy(false);
+      say(applied);
+      original.textContent = 'Try Original from ' + linkResult.source.domain;
+      original.dataset.tooltip = linkResult.source.url;
+      original.hidden = false;
     } catch (error) { say(failure(error), true); }
   };
   // The creator's version replaces the pin's only when it has clearly more pixels.
@@ -725,12 +794,186 @@ function initBackgroundLink() {
       if (after && (!before || after.width * after.height > before.width * before.height * 1.2)) {
         linkResult = { ...found, name: pinned.source.domain };
         apply(linkResult);
-        say('Using the original · ' + mediaQuality(found.id, after));
+        finish('Background applied · using the original · ' + mediaQuality(found.id, after));
       } else say('The version on ' + pinned.source.domain + ' is not sharper. Keeping the pin’s version.');
     } catch (error) { say(failure(error), true); }
   };
   $('link-cancel').onclick = () => $('link-dialog').close();
-  $('link-dialog').addEventListener('close', () => window.jov.cancelBackgroundLink().catch(() => {}));
+  $('link-dialog').addEventListener('close', () => {
+    window.jov.cancelBackgroundLink().catch(() => {});
+    downloaded = '';
+    busy(false);
+  });
+}
+
+// Background library: every image or video added from a file or a link stays on this PC until it is
+// deleted here. Entries hold only the generated file name, a display name and when it was added.
+const backgroundLimit = 200;
+function backgroundEntry(value) {
+  const id = backgroundMediaId(value?.id, false);
+  if (!id) return null;
+  const name = typeof value.name === 'string' ? value.name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 120) : '';
+  const added = Number.isSafeInteger(value.added) && value.added > 0 ? value.added : Date.now();
+  return { id, name: name || 'Saved background', added };
+}
+
+function saveBackgroundLibrary() {
+  try { localStorage.setItem('backgroundLibrary', JSON.stringify(backgroundLibrary)); } catch (error) { report(error); }
+}
+
+// Newest first. Past the limit the oldest entries leave the list; their files go at the next launch
+// unless something still uses them.
+function rememberBackground(result, save = true) {
+  const entry = backgroundEntry(result);
+  if (!entry || backgroundLibrary.some(item => item.id === entry.id)) return;
+  backgroundLibrary.unshift(entry);
+  backgroundLibrary.length = Math.min(backgroundLibrary.length, backgroundLimit);
+  if (save) saveBackgroundLibrary();
+  if ($('backgrounds-dialog').open) renderBackgroundLibrary();
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+  return (bytes / 1024 / 1024 / 1024).toFixed(1) + ' GB';
+}
+
+let libraryTab;
+let librarySizes = new Map();
+let libraryRequest = 0;
+async function openBackgroundLibrary(tab) {
+  libraryTab = tab;
+  $('backgrounds-dialog').showModal();
+  renderBackgroundLibrary();
+  const request = ++libraryRequest;
+  try {
+    const files = await window.jov.listBackgrounds();
+    if (request !== libraryRequest || !$('backgrounds-dialog').open) return;
+    librarySizes = new Map(files.map(file => [file.id, file.size]));
+    renderBackgroundLibrary();
+  } catch (error) { report(error); }
+}
+
+function libraryTarget() {
+  return tabs.includes(libraryTab) ? libraryTab : active;
+}
+
+function renderBackgroundLibrary() {
+  const list = $('backgrounds-list');
+  const tab = libraryTarget();
+  const known = librarySizes.size > 0;
+  // A file that is gone from disk leaves the list once the folder has been read.
+  const entries = known ? backgroundLibrary.filter(entry => librarySizes.has(entry.id)) : backgroundLibrary;
+  const total = entries.reduce((sum, entry) => sum + (librarySizes.get(entry.id) || 0), 0);
+  $('backgrounds-summary').textContent = entries.length
+    ? entries.length + (entries.length === 1 ? ' background' : ' backgrounds') + (known ? ' · ' + formatBytes(total) : '')
+    : '';
+  $('backgrounds-empty').hidden = entries.length > 0;
+  list.hidden = !entries.length;
+  list.replaceChildren(...entries.map(entry => backgroundRow(entry, tab)));
+}
+
+function backgroundRow(entry, tab) {
+  const row = document.createElement('li');
+  row.className = 'background-item';
+  const video = /\.(mp4|m4v|webm)$/.test(entry.id);
+  const thumb = document.createElement('span');
+  thumb.className = 'background-thumb';
+  const media = document.createElement(video ? 'video' : 'img');
+  if (video) Object.assign(media, { muted: true, preload: 'metadata', src: 'jov-media://media/' + entry.id + '#t=0.1' });
+  else Object.assign(media, { loading: 'lazy', decoding: 'async', alt: '', src: 'jov-media://media/' + entry.id });
+  media.style.rotate = (settings.mediaRotation[entry.id] || 0) + 'deg';
+  thumb.append(media);
+
+  const text = document.createElement('span');
+  text.className = 'background-text';
+  const name = document.createElement('span');
+  name.textContent = entry.name;
+  name.title = entry.name;
+  const meta = document.createElement('small');
+  const used = [settings.backgroundMedia === entry.id && 'Default', tab?.media === entry.id && 'This tab'].filter(Boolean);
+  const describe = size => [video ? 'Video' : 'Image', size && size.width + ' × ' + size.height, formatBytes(librarySizes.get(entry.id))]
+    .filter(Boolean).join(' · ');
+  meta.textContent = describe();
+  mediaSize(entry.id).then(size => { if (size) meta.textContent = describe(size); });
+  text.append(name, meta);
+  if (used.length) {
+    const badge = document.createElement('em');
+    badge.textContent = 'In use: ' + used.join(', ');
+    text.append(badge);
+    row.setAttribute('aria-current', 'true');
+  }
+
+  const actions = document.createElement('span');
+  actions.className = 'background-actions';
+  const all = button('All Tabs', () => {
+    setBackground({ backgroundMedia: entry.id, backgroundName: entry.name });
+    renderBackgroundLibrary();
+  }, 'Use ' + entry.name + ' for every tab without its own background');
+  all.disabled = settings.backgroundMedia === entry.id;
+  const own = button('This Tab', () => {
+    const target = libraryTarget();
+    if (target) setTabMedia(target, entry.id);
+    renderBackgroundLibrary();
+  }, 'Use ' + entry.name + ' for this tab only');
+  own.disabled = !tab || tab.media === entry.id;
+  const remove = button('Delete', () => deleteBackground(entry), 'Delete ' + entry.name + ' from this PC');
+  remove.className = 'danger';
+  actions.append(all, own, remove);
+  row.append(thumb, text, actions);
+  return row;
+}
+
+// Removes the file and every reference to it: the default, open tabs, open and saved workspaces.
+async function deleteBackground(entry) {
+  if (!await window.jov.confirm('delete-background', entry.name).catch(report) || !backgroundLibrary.includes(entry)) return;
+  const id = entry.id;
+  const clear = tab => { if (tab?.media === id) tab.media = undefined; };
+  for (const tab of new Set([...tabs, ...spaces.flatMap(item => item.tabs)])) clear(tab);
+  for (const item of spaces) for (const tab of Array.isArray(item.pending?.layout) ? item.pending.layout : []) clear(tab);
+  let savedChanged = false;
+  for (const saved of workspaces) {
+    for (const tab of Array.isArray(saved?.layout) ? saved.layout : []) {
+      if (tab?.media === id) { delete tab.media; savedChanged = true; }
+    }
+  }
+  if (savedChanged) localStorage.setItem('workspaces', JSON.stringify(workspaces));
+  delete settings.mediaRotation[id];
+  backgroundLibrary.splice(backgroundLibrary.indexOf(entry), 1);
+  saveBackgroundLibrary();
+  if (settings.backgroundMedia === id) setBackground({ backgroundMedia: '', backgroundName: '' });
+  else saveSettings();
+  mediaSizes.delete(id);
+  updateBackdrop();
+  layoutChanged();
+  librarySizes.delete(id);
+  renderBackgroundLibrary();
+  // The backdrop and the thumbnail let go of the file before it is removed.
+  await new Promise(requestAnimationFrame);
+  try { await window.jov.removeBackground(id); } catch (error) { report(error); }
+}
+
+function initBackgroundLibrary() {
+  const dialog = $('backgrounds-dialog');
+  $('backgrounds-link').onclick = () => { dialog.close(); openBackgroundLink(libraryTab); };
+  $('backgrounds-choose').onclick = async () => {
+    try {
+      const chosen = await window.jov.chooseBackground();
+      if (!chosen) return;
+      rememberBackground(chosen);
+      // Opened from a tab's menu, the file goes on that tab; from Settings, on every tab.
+      if (libraryTab) { if (tabs.includes(libraryTab)) setTabMedia(libraryTab, chosen.id); }
+      else setBackground({ backgroundMedia: chosen.id, backgroundName: chosen.name });
+      librarySizes = new Map((await window.jov.listBackgrounds()).map(file => [file.id, file.size]));
+      renderBackgroundLibrary();
+    } catch (error) { report(error); }
+  };
+  // Thumbnails let go of their decoded frames when the dialog closes.
+  dialog.addEventListener('close', () => {
+    libraryRequest++;
+    $('backgrounds-list').replaceChildren();
+  });
 }
 
 // One media element at most, for the active tab: its own image or video, else the default one.
@@ -784,6 +1027,17 @@ function setTabBackground(tab, name) {
   layoutChanged();
 }
 
+// Middle-click closes a tab or workspace through its usual close path (with its confirmations).
+// Pressing the middle button is cancelled so Chromium does not start autoscroll.
+function bindMiddleClose(node, close) {
+  node.addEventListener('mousedown', event => { if (event.button === 1) event.preventDefault(); });
+  node.addEventListener('auxclick', event => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    close();
+  });
+}
+
 function bindTab(tab, group) {
   group.draggable = true;
   group.ondragstart = event => {
@@ -794,7 +1048,7 @@ function bindTab(tab, group) {
   group.ondragover = event => {
     if (!draggingTab || draggingTab === tab) return;
     event.preventDefault();
-    group.setAttribute('data-drag-over', '');
+    group.dataset.dragOver = tabs.indexOf(draggingTab) < tabs.indexOf(tab) ? 'after' : 'before';
   };
   group.ondragleave = () => group.removeAttribute('data-drag-over');
   group.ondragend = () => { draggingTab = undefined; };
@@ -803,6 +1057,7 @@ function bindTab(tab, group) {
     group.removeAttribute('data-drag-over');
     if (draggingTab) moveTab(draggingTab, tabs.indexOf(tab));
   };
+  bindMiddleClose(group, () => closeTab(tab));
   group.oncontextmenu = event => {
     event.preventDefault();
     tabMenu(tab, event.clientX, event.clientY);

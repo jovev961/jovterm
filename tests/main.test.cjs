@@ -24,8 +24,10 @@ test('git status reads branch, changes, renames, conflicts and untracked files',
 
 test('git log and branches parse delimited records', () => {
   const hash = 'a'.repeat(40);
-  assert.deepEqual(parseLog(`\x1e${hash}\x1faaaaaaa\x1fAda\x1f1700000000\x1fFix it\n`),
-    [{ hash, short: 'aaaaaaa', author: 'Ada', date: 1700000000000, subject: 'Fix it' }]);
+  const parent = 'b'.repeat(40);
+  assert.deepEqual(parseLog(`\x1e${hash}\x1faaaaaaa\x1f${parent}\x1fAda\x1fada@example.invalid\x1f1700000000\x1fHEAD -> refs/heads/main, tag: refs/tags/v1\x1fFix it\n`),
+    [{ hash, short: 'aaaaaaa', parents: [parent], author: 'Ada', email: 'ada@example.invalid', date: 1700000000000,
+      refs: [{ kind: 'local', name: 'main', current: true }, { kind: 'tag', name: 'v1' }], subject: 'Fix it' }]);
   assert.deepEqual(parseBranches('main\x1f*\x1forigin/main\ndev\x1f \x1f'),
     [{ name: 'main', current: true, upstream: 'origin/main' }, { name: 'dev', current: false, upstream: null }]);
 });

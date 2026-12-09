@@ -55,7 +55,7 @@ let gitService;
   dialog.showMessageBox = async () => ({ response: 1 });
   app.on('browser-window-created', (_, win) => {
     win.webContents.setBackgroundThrottling(false);
-    const js = source => win.webContents.executeJavaScript(source);
+    const js = source => win.webContents.executeJavaScript(source).catch(error => { throw new Error(error.message + ' | ' + String(source).slice(0, 300)); });
     const shot = async name => {
       await wait(250);
       await fs.writeFile(path.join(shots, name + '.png'), (await win.capturePage()).toPNG());
@@ -69,7 +69,7 @@ let gitService;
     }
     const rowLabels = () => js('[...gitPane.querySelectorAll(".git-row")].map(row => row.getAttribute("aria-label"))');
     const clickBox = label => js(`[...gitPane.querySelectorAll('.git-row')].find(row => row.getAttribute('aria-label').startsWith(${JSON.stringify(label)})).querySelector('input').click()`);
-    const button = label => js(`[...gitPane.querySelectorAll('button')].find(item => item.textContent === ${JSON.stringify(label)} || item.getAttribute('aria-label') === ${JSON.stringify(label)}).click()`);
+    const button = label => js(`[...gitPane.querySelectorAll('button:not(.ui-segmented button)')].find(item => item.textContent === ${JSON.stringify(label)} || item.getAttribute('aria-label') === ${JSON.stringify(label)}).click()`);
     const typeMessage = text => js(`(() => { const box = gitPane.querySelector('.git-message'); box.value = ${JSON.stringify(text)}; box.dispatchEvent(new Event('input')); })()`);
 
     win.webContents.once('did-finish-load', async () => {
@@ -200,7 +200,8 @@ let gitService;
         await until('gitPane.querySelectorAll(".git-diff-check").length >= 1', 'change checkboxes');
         const changeBox = n => `gitPane.querySelector('.git-diff-check[aria-label="Include change ${n} of 3"]')`;
         await js(`(() => { ${'const right = gitPane.querySelector(".git-diff-side.right");'} right.scrollTop = 20 * 20; })()`);
-        await until(changeBox(2), 'second change checkbox');
+        // The diff may still be easing to the first change, so the scroll is set until it holds.
+        await until(`(() => { if (${changeBox(2)}) return true; gitPane.querySelector('.git-diff-side.right').scrollTop = 400; return false; })()`, 'second change checkbox');
         await js(changeBox(2) + '.click()');
         await until('gitPane.querySelector(".git-diff-summary").textContent.includes("3 differences, 2 included")', 'included count');
         assert.equal(await js(`gitPane.querySelector('[aria-label="src/app.js, Modified"]').getAttribute('aria-checked')`), 'mixed');
@@ -270,11 +271,21 @@ let gitService;
         assert.match(await js('gitPane.querySelector(".git-diff-editor").value'), /value5 = 5; \/\/ edited/);
         await js(`(() => { const left = gitPane.querySelector('.git-diff-side.left'); left.scrollTop = 0; })()`);
         await until(`gitPane.querySelector('.git-diff-revert[aria-label="Revert change 1 of 2"]')`, 'revert arrow');
+        win.focus();
+        const beforeRevert = await js('gitPane.querySelector(".git-diff-editor").value');
         await js(`gitPane.querySelector('.git-diff-revert[aria-label="Revert change 1 of 2"]').click()`);
         await until('gitPane.querySelector(".git-diff-summary").textContent.includes("1 difference")', 'revert');
         assert.match(await rightHead(), /Unsaved/);
         await js(`gitPane.querySelector('.git-diff-editor').focus({ preventScroll: true })`);
-        win.webContents.undo();
+        // The revert goes through the editing commands, so Ctrl+Z undoes it. Chromium runs those
+        // commands only while the window has OS focus; without it the edit is not undoable, so the
+        // text is put back directly and the undo check is reported as skipped.
+        if (await js('document.hasFocus()')) {
+          win.webContents.undo();
+        } else {
+          console.log('SKIP undo after revert: the window does not have OS focus');
+          await js(`(() => { const editor = gitPane.querySelector('.git-diff-editor'); editor.value = ${JSON.stringify(beforeRevert)}; editor.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        }
         await until('gitPane.querySelector(".git-diff-summary").textContent.includes("2 differences")', 'undo revert');
         await js(`gitPane.querySelector('.git-diff-revert[aria-label="Revert change 1 of 2"]').click()`);
         await until('gitPane.querySelector(".git-diff-summary").textContent.includes("1 difference")', 'revert again');
@@ -378,6 +389,109 @@ let gitService;
         git('reset', '-q', '--hard', 'origin/develop');
         await until('gitPane.querySelector(".widget-state:not([hidden])") || gitPane.querySelectorAll(".git-row").length === 0', 'clean tree after update');
 
+        // Phase 10: a merge stops on a both-modified file and a file deleted by them. Accept Theirs
+        // removes the deleted one; the merge view starts with each one-sided change applied, takes your
+        // conflicting line, appends theirs, keeps a typed edit, and Apply resolves the file for Continue.
+        const words = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'iota', 'kappa'];
+        const lines = words.map(word => `export const ${word} = '${word}';`);
+        await write('src/merge.js', lines.join('\n') + '\n');
+        await write('src/drop.txt', 'drop\n');
+        git('add', '.');
+        git('commit', '-q', '-m', 'Add merge fixtures');
+        git('switch', '-q', '-c', 'feature/merge');
+        const theirsLines = [...lines];
+        theirsLines[0] = "export const alpha = 'ALPHA';";
+        theirsLines[5] = "export const zeta = 'zeta theirs';";
+        await write('src/merge.js', theirsLines.join('\n') + '\n');
+        git('rm', '-q', 'src/drop.txt');
+        git('commit', '-q', '-am', 'Their merge changes');
+        git('switch', '-q', 'develop');
+        const yoursLines = [...lines];
+        yoursLines[9] = "export const kappa = 'kappa mine';";
+        yoursLines[5] = "export const zeta = 'zeta mine';";
+        await write('src/merge.js', yoursLines.join('\n') + '\n');
+        await write('src/drop.txt', 'drop mine\n');
+        git('commit', '-q', '-am', 'My merge changes');
+        try { git('merge', '-q', 'feature/merge'); } catch {}
+        await until('gitPane.querySelector(".git-banner-text")?.textContent.startsWith("Merge in progress · 2 conflicts")', 'merge conflicts banner');
+        const conflictRows = (await rowLabels()).filter(label => /Both|Deleted by/.test(label));
+        assert.deepEqual(conflictRows.sort(), ['src/drop.txt, Deleted by them', 'src/merge.js, Both modified']);
+        const stateButton = label => js(`[...gitPane.querySelectorAll('.git-diff .widget-state button')].find(item => item.textContent === ${JSON.stringify(label)}).click()`);
+        await selectFile('src/drop.txt');
+        await until(`gitPane.querySelector('.git-diff .widget-state:not([hidden])')?.textContent.includes('Deleted by them · drop.txt')`, 'deleted conflict state');
+        // A file one side deleted can be merged too (the deleted side shows empty); here it takes theirs whole.
+        await until(`[...gitPane.querySelectorAll('.git-diff .widget-state button')].some(item => item.textContent === 'Merge…')`, 'merge offered for a deleted side');
+        await stateButton('Accept Theirs…');
+        await until(`gitPane.querySelector('.git-row[aria-label="src/drop.txt, Deleted"]')`, 'deleted file resolved and staged');
+        await assert.rejects(fs.access(path.join(repo, 'src', 'drop.txt')));
+        await selectFile('src/merge.js');
+        await until(`gitPane.querySelector('.git-diff .widget-state:not([hidden])')?.textContent.includes('Both modified · merge.js')`, 'conflict state');
+        assert.match(await js(`gitPane.querySelector('.git-diff .widget-state').textContent`), /Yours: develop · Theirs: feature\/merge \([0-9a-f]{7}\)/);
+        await until(`[...gitPane.querySelectorAll('.git-diff .widget-state button')].some(item => item.textContent === 'Merge…')`, 'merge action');
+        await shot('git-conflict-state');
+        await js('setMaximized(active, gitPane)');
+        await stateButton('Merge…');
+        await until('!gitPane.querySelector(".git-merge").hidden && gitPane.querySelectorAll(".git-merge .git-diff-side.result .git-diff-line").length >= 10', 'merge view');
+        const mergeSummary = () => js('gitPane.querySelector(".git-merge .git-diff-summary").textContent');
+        const result = () => js('gitPane.querySelector(".git-merge .git-diff-editor").value');
+        assert.match(await mergeSummary(), /1 conflict left · 3 changes/);
+        assert.match(await result(), /'ALPHA'/, 'their one-sided change is applied');
+        assert.match(await result(), /'kappa mine'/, 'your one-sided change is applied');
+        assert.match(await result(), /export const zeta = 'zeta';/, 'the conflict starts at the base');
+        assert.equal(await js('gitPane.querySelectorAll(".git-merge .git-merge-buttons").length'), 2);
+        assert.ok(await js('gitPane.querySelectorAll(".git-merge .git-diff-bands path[data-kind=conflict]").length') >= 2);
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          await shot('git-merge-' + theme + '-wide');
+        }
+        assert.equal(await js('gitPane.querySelector(".git-merge").classList.contains("narrow")'), false);
+        await js('setMaximized(active)');
+        win.setSize(700, 560);
+        await until('gitPane.querySelector(".git-merge").classList.contains("narrow")', 'narrow merge view');
+        await shot('git-merge-compact');
+        await js(`gitPane.querySelector('.git-merge-reference button[data-value="theirs"]').click()`);
+        await until(`getComputedStyle(gitPane.querySelector('.git-merge .git-diff-side.yours')).display === 'none' && getComputedStyle(gitPane.querySelector('.git-merge .git-diff-side.theirs')).display !== 'none'`, 'narrow shows theirs');
+        await js(`gitPane.querySelector('.git-merge-reference button[data-value="yours"]').click()`);
+        win.setSize(1280, 800);
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        await js('setMaximized(active, gitPane)');
+        await until('!gitPane.querySelector(".git-merge").classList.contains("narrow")', 'wide merge view');
+        await until('gitPane.querySelector(".git-merge-buttons.yours")', 'merge arrows');
+        await js(`gitPane.querySelector('.git-merge-buttons.yours .git-merge-action:last-child').click()`);
+        assert.match(await mergeSummary(), /All conflicts resolved/);
+        assert.match(await result(), /'zeta mine'/);
+        // Undo (the text going back to what it was) brings the conflict back; redo resolves it again.
+        const setResult = text => js(`(() => { const box = gitPane.querySelector('.git-merge .git-diff-editor'); box.value = ${JSON.stringify('')} + ${'__TEXT__'}; box.dispatchEvent(new Event('input')); })()`.replace('__TEXT__', JSON.stringify(text)));
+        const taken = await result();
+        await setResult(taken.replace("'zeta mine'", "'zeta'"));
+        await until(`gitPane.querySelector('.git-merge .git-diff-summary').textContent.includes('1 conflict left')`, 'undo restores the conflict');
+        await setResult(taken);
+        await until(`gitPane.querySelector('.git-merge .git-diff-summary').textContent.includes('All conflicts resolved')`, 'redo resolves it again');
+        // The other side's arrow turns into + (append) on the next frame.
+        await until(`gitPane.querySelector('.git-merge-buttons.theirs .git-merge-action')?.textContent === '+' && !gitPane.querySelector('.git-merge-buttons.yours')`, 'append arrow');
+        await js(`gitPane.querySelector('.git-merge-buttons.theirs .git-merge-action').click()`);
+        assert.match(await result(), /'zeta mine';\nexport const zeta = 'zeta theirs';/);
+        await js(`(() => { const box = gitPane.querySelector('.git-merge .git-diff-editor'); box.value = box.value.replace("'iota'", "'iota edited'"); box.dispatchEvent(new Event('input')); })()`);
+        assert.equal(await js('dirtyFilePanes.has(gitPane)'), true);
+        await wait(250);
+        assert.match(await js('gitPane.querySelector(".git-merge-heads .result").textContent'), /Unsaved/);
+        await shot('git-merge-resolved');
+        await js(`[...gitPane.querySelectorAll('.git-merge-bar button')].find(item => item.textContent === 'Apply').click()`);
+        await until('gitPane.querySelector(".git-merge").hidden', 'merge applied');
+        await js('setMaximized(active)');
+        assert.equal(await status(), 'Resolved merge.js.');
+        assert.equal(await js('dirtyFilePanes.has(gitPane)'), false);
+        const merged = await fs.readFile(path.join(repo, 'src', 'merge.js'), 'utf8');
+        assert.equal(merged, [theirsLines[0], ...lines.slice(1, 5), yoursLines[5], theirsLines[5], lines[6], lines[7], "export const iota = 'iota edited';", yoursLines[9]].join('\n') + '\n');
+        assert.equal(git('ls-files', '-u').trim(), '');
+        await until(`[...gitPane.querySelectorAll('.git-banner button')].find(item => item.textContent === 'Continue')?.disabled === false`, 'continue enabled');
+        await js(`[...gitPane.querySelectorAll('.git-banner button')].find(item => item.textContent === 'Continue').click()`);
+        await until('gitPane.querySelector(".git-banner").hidden', 'merge continued');
+        assert.match(git('log', '-1', '--format=%s'), /^Merge branch 'feature\/merge'/);
+        git('reset', '-q', '--hard', 'origin/develop');
+        git('branch', '-q', '-D', 'feature/merge');
+        await until('gitPane.querySelector(".widget-state:not([hidden])") || gitPane.querySelectorAll(".git-row").length === 0', 'clean tree after the merge');
+
         // Phase 8: the branch popup lists Recent, Local and Remote with folders, filters by search,
         // creates and checks out branches, keeps favourites first and deletes with confirmation.
         git('branch', 'fix/login');
@@ -395,7 +509,7 @@ let gitService;
         assert.equal(await js(`gitPane.querySelector('.git-branch').getAttribute('aria-expanded')`), 'true');
         assert.equal(await js(`${popup}.querySelector('[data-key="local:develop"]').dataset.current`), 'true');
         const keys = await optionKeys();
-        assert.deepEqual(keys.slice(0, 6), ['action:update', 'action:commit', 'action:push', 'action:new', 'action:worktree', 'action:revision']);
+        assert.deepEqual(keys.slice(0, 8), ['action:update', 'action:commit', 'action:push', 'action:stash', 'action:unstash', 'action:new', 'action:worktree', 'action:revision']);
         assert.ok(keys.includes('folder:local:fix') && keys.includes('local:fix/login') && keys.includes('remote:origin/develop'), JSON.stringify(keys));
         await shot('git-branches');
         await js(`(() => { const input = ${popup}.querySelector('input'); input.value = 'login'; input.dispatchEvent(new Event('input')); })()`);
@@ -425,7 +539,7 @@ let gitService;
         await until(`!!document.querySelector('.git-branch-menu:popover-open')`, 'branch submenu');
         const items = await js(`[...document.querySelectorAll('.git-branch-menu button')].map(item => item.textContent + (item.disabled ? ' (off)' : ''))`);
         assert.deepEqual(items, ['Checkout', 'New Branch from \u2018develop\u2019…', 'Checkout and Rebase onto \u2018feature/ledger\u2019', 'Compare with \u2018feature/ledger\u2019',
-          'Rebase \u2018feature/ledger\u2019 onto \u2018develop\u2019', 'Merge \u2018develop\u2019 into \u2018feature/ledger\u2019', 'Update', 'Push', 'Rename…', 'Add to Favourites', 'Delete']);
+          'Rebase \u2018feature/ledger\u2019 onto \u2018develop\u2019', 'Merge \u2018develop\u2019 into \u2018feature/ledger\u2019', 'Show Diff with Working Tree', 'Update', 'Push', 'Rename…', 'Add to Favourites', 'Delete']);
         await shot('git-branch-menu');
         await menuItem('Checkout');
         await until(`gitPane.querySelector('.git-branch').textContent === 'develop'`, 'checkout from submenu');
@@ -445,6 +559,581 @@ let gitService;
         await until('gitPane.querySelector(".widget-status").textContent === "Deleted feature/ledger."', 'branch deleted');
         assert.equal(git('branch', '--list', 'feature/ledger').trim(), '');
         await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+
+        // Phase 9: the Log view lists history with its graph and refs, filters it, pages past 500
+        // commits, shows a commit's files and diff, and runs New Tag, Cherry-pick, Revert, Reset and
+        // Compare with Local from the commit menu.
+        git('switch', '-q', '-c', 'pick');
+        await write('picked.txt', 'picked\n');
+        git('add', 'picked.txt');
+        git('commit', '-q', '-m', 'Pick me');
+        git('switch', '-q', 'fix/login');
+        await write('login.txt', 'login\n');
+        git('add', 'login.txt');
+        git('commit', '-q', '-m', 'Fix login');
+        git('switch', '-q', 'develop');
+        git('merge', '-q', '--no-ff', '--no-edit', 'fix/login', '-m', 'Merge fix/login');
+        let stream = '';
+        for (let n = 1; n <= 520; n++) {
+          const text = 'bulk ' + n + '\n';
+          const message = 'Bulk commit ' + n;
+          stream += 'commit refs/heads/history\ncommitter Bot <bot@example.invalid> ' + (1700000000 + n) + ' +0000\ndata ' + Buffer.byteLength(message) + '\n' + message + '\n'
+            + (n === 1 ? 'from refs/heads/develop^0\n' : '') + 'M 644 inline bulk.txt\ndata ' + Buffer.byteLength(text) + '\n' + text + '\n';
+        }
+        execFileSync('git', ['-C', repo, 'fast-import', '--quiet'], { input: stream, windowsHide: true });
+        const logRow = subject => `[...gitPane.querySelectorAll('.git-log-row')].find(row => row.querySelector('.git-log-text')?.textContent === ${JSON.stringify(subject)})`;
+        const logMenu = async subject => {
+          for (let i = 0; i < 100 && !await js(`!!${logRow(subject)}`); i++) await wait(50);
+          assert.ok(await js(`!!${logRow(subject)}`), 'row ' + subject + ': ' + await js(`[...gitPane.querySelectorAll('.git-log-row .git-log-text')].slice(0, 8).map(item => item.textContent).join(' | ') + ' @' + gitPane.querySelector('.git-log-scroll').scrollTop`));
+          await js(`(() => { const row = ${logRow(subject)}; const box = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: box.left + 40, clientY: box.top + 8 })); })()`);
+          await until(`document.getElementById('widget-menu').matches(':popover-open')`, 'commit menu');
+        };
+        const logMenuItem = label => js(`[...document.querySelectorAll('#widget-menu button')].find(item => item.textContent === ${JSON.stringify(label)}).click()`);
+        const setFilter = (name, value) => js(`(() => { const field = gitPane.querySelector('.git-log-filters [name=${JSON.stringify(name)}]'); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input')); })()`);
+
+        await js(`gitPane.querySelector('.git-views [data-value="log"]').click()`);
+        await until(`${logRow('Merge fix/login')}`, 'log rows');
+        assert.equal(await js('gitPane.querySelector(".git-main").hidden'), true);
+        assert.equal(await js(`gitPane.querySelector('[data-icon="undo"]').hidden`), true, 'commit tools hide in the Log');
+        assert.equal(await js(`${logRow('Merge fix/login')}.querySelector('.git-ref[data-current]').textContent`), 'develop');
+        assert.ok(await js(`${logRow('Merge fix/login')}.querySelector('.git-graph circle.merge')`), 'merge dot');
+        assert.ok(await js(`gitPane.querySelectorAll('.git-log-row .git-graph line').length`) >= 4, 'graph lines');
+        // The newest commit is selected and its details, files and diff load.
+        await until(`gitPane.querySelector('.git-log-title strong')?.textContent === 'Merge fix/login'`, 'merge details');
+        await until(`/against the first parent/.test(gitPane.querySelector('.git-log-files-head').textContent)`, 'merge files');
+        await until(`gitPane.querySelector('.git-log-file')?.getAttribute('aria-label') === 'login.txt, Added'`, 'changed files');
+        await until(`gitPane.querySelector('.git-log-diff .git-diff-heads .git-diff-head')?.textContent === 'New file · login.txt'`, 'commit diff');
+        // Selecting another commit shows its details; arrow keys move the selection.
+        await js(`${logRow('Fix login')}.click()`);
+        await until(`gitPane.querySelector('.git-log-title strong')?.textContent === 'Fix login'`, 'commit details');
+        await js(`gitPane.querySelector('.git-log-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))`);
+        await until(`gitPane.querySelector('.git-log-title strong')?.textContent === 'Merge fix/login'`, 'arrow keys');
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          win.setSize(1280, 800);
+          await js('setMaximized(active, gitPane)');
+          await wait(200);
+          assert.equal(await js('gitPane.querySelector(".git-log-main").classList.contains("stacked")'), false);
+          await shot('git-log-' + theme + '-wide');
+          await js('setMaximized(active)');
+          win.setSize(700, 560);
+          await wait(200);
+          assert.equal(await js('gitPane.querySelector(".git-log-main").classList.contains("stacked")'), true);
+          await shot('git-log-' + theme + '-compact');
+        }
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        win.setSize(1280, 800);
+
+        // Filters: text hides the graph, author and path narrow the list, and Clear Filters resets.
+        await setFilter('log-text', 'merge FIX');
+        await until(`gitPane.querySelectorAll('.git-log-row').length === 1 && gitPane.querySelector('.git-log').classList.contains('no-graph')`, 'text filter');
+        await setFilter('log-text', '');
+        await setFilter('log-author', 'nobody at all');
+        await until(`gitPane.querySelector('.git-log-list .widget-state:not([hidden])')?.textContent.includes('No matching commits')`, 'no matches');
+        await shot('git-log-no-matches');
+        await button('Clear Filters');
+        await until(`${logRow('Merge fix/login')} && !gitPane.querySelector('.git-log').classList.contains('no-graph')`, 'filters cleared');
+        await setFilter('log-path', 'login.txt');
+        await until(`gitPane.querySelectorAll('.git-log-row').length === 1 && ${logRow('Fix login')}`, 'path filter');
+        await setFilter('log-path', '');
+
+        // Paging: the history branch has 520 commits on top of develop; scrolling to the end loads more.
+        await until(`[...gitPane.querySelectorAll('.git-log-filters [name="branch"] option')].some(option => option.value === 'history')`, 'branch options');
+        await setFilter('branch', 'history');
+        await until(`gitPane.querySelector('.git-log-scroll').getAttribute('aria-label') === 'Commits (500+)'`, 'first page');
+        const total = Number(git('rev-list', '--count', 'history').trim());
+        await js(`(() => { const list = gitPane.querySelector('.git-log-scroll'); list.scrollTop = list.scrollHeight; })()`);
+        await until(`gitPane.querySelector('.git-log-scroll').getAttribute('aria-label') === 'Commits (${total})'`, 'second page');
+        await setFilter('branch', 'all');
+        await until(`gitPane.querySelector('.git-log-scroll').getAttribute('aria-label').startsWith('Commits (500+')`, 'all branches loaded');
+        await js(`gitPane.querySelector('.git-log-scroll').scrollTop = 0`);
+        await until(`${logRow('Pick me')}`, 'all branches');
+
+        // New Tag from the commit menu.
+        await logMenu('Pick me');
+        const entries = await js(`[...document.querySelectorAll('#widget-menu button')].map(item => item.textContent + (item.disabled ? ' (off)' : ''))`);
+        assert.deepEqual(entries, ['Copy Hash', 'Checkout Revision', 'New Branch…', 'New Tag…', 'Cherry-pick', 'Revert Commit', 'Reset Current Branch to Here…', 'Interactively Rebase from Here…', 'Compare with Local']);
+        await shot('git-log-menu');
+        await logMenuItem('New Tag…');
+        await until(`!!gitPane.querySelector('.git-log-form:not([hidden]) form')`, 'tag form');
+        await js(`(() => { const input = gitPane.querySelector('.git-log-form input.mono'); input.value = 'v9.0'; input.dispatchEvent(new Event('input')); })()`);
+        await shot('git-log-tag');
+        await js(`[...gitPane.querySelectorAll('.git-log-form button')].find(item => item.textContent === 'Create Tag').click()`);
+        await until(`gitPane.querySelector(".widget-status").textContent.startsWith('Tagged ')`, 'tag created');
+        assert.equal(git('rev-parse', 'v9.0').trim(), git('rev-parse', 'pick').trim());
+        await until(`${logRow('Pick me')}?.querySelector('.git-ref[data-kind="tag"]')?.textContent === 'v9.0'`, 'tag chip');
+
+        // Cherry-pick, then revert it, then reset hard back (the confirmation is stubbed to accept).
+        const before = git('rev-parse', 'HEAD').trim();
+        await logMenu('Pick me');
+        await logMenuItem('Cherry-pick');
+        await until(`gitPane.querySelector(".widget-status").textContent.startsWith('Cherry-picked')`, 'cherry-pick');
+        assert.equal(git('log', '-1', '--format=%s').trim(), 'Pick me');
+        assert.equal(git('branch', '--show-current').trim(), 'develop');
+        await until(`[...gitPane.querySelectorAll('.git-log-row')].filter(row => row.querySelector('.git-log-text').textContent === 'Pick me').length === 2`, 'picked commit listed');
+        await js(`(() => { const row = [...gitPane.querySelectorAll('.git-log-row')].find(item => item.querySelector('.git-ref[data-current]')); const box = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: box.left + 40, clientY: box.top + 8 })); })()`);
+        await until(`document.getElementById('widget-menu').matches(':popover-open')`, 'head menu');
+        await logMenuItem('Revert Commit');
+        await until(`gitPane.querySelector(".widget-status").textContent.startsWith('Reverted')`, 'revert');
+        assert.equal(git('log', '-1', '--format=%s').trim(), 'Revert "Pick me"');
+        await until(`${logRow('Revert "Pick me"')}`, 'revert listed');
+        // The bulk history is built on the merge, so with All branches the merge comes after it.
+        await setFilter('branch', 'HEAD');
+        await logMenu('Merge fix/login');
+        await logMenuItem('Reset Current Branch to Here…');
+        await until(`!!gitPane.querySelector('.git-log-form:not([hidden]) select[name="reset-mode"]')`, 'reset form');
+        await js(`(() => { const select = gitPane.querySelector('.git-log-form select[name="reset-mode"]'); select.value = 'hard'; select.dispatchEvent(new Event('change')); })()`);
+        assert.match(await js('gitPane.querySelector(".git-log-hint").textContent'), /Discards uncommitted changes/);
+        await shot('git-log-reset');
+        await js(`[...gitPane.querySelectorAll('.git-log-form button')].find(item => item.textContent === 'Reset').click()`);
+        await until(`gitPane.querySelector(".widget-status").textContent.startsWith('Reset develop to ')`, 'reset');
+        assert.equal(git('rev-parse', 'HEAD').trim(), before);
+
+        // Compare with Local lists what differs between a commit and the files on disk.
+        await write('README.md', '# Finance\n\nLocal edit.\n');
+        await logMenu('Merge fix/login');
+        await logMenuItem('Compare with Local');
+        await until(`gitPane.querySelector('.git-log-files-head')?.textContent.startsWith('Changes between')`, 'compare with local');
+        await until(`gitPane.querySelector('.git-log-file[aria-label="README.md, Modified"]')`, 'local file listed');
+        await until(`[...gitPane.querySelectorAll('.git-log-diff .git-diff-head')].some(head => head.textContent === 'Your version')`, 'local diff');
+        await shot('git-log-compare-local');
+        await button('Back to Commit');
+        await until(`!gitPane.querySelector('.git-log-files-head').textContent.startsWith('Changes between')`, 'back to commit');
+        git('checkout', '--', 'README.md');
+        git('branch', '-D', 'history', 'pick');
+        git('tag', '-d', 'v9.0');
+
+        // Back to the Commit view; Alt+0 and Alt+9 switch too.
+        await js(`gitPane.querySelector('.git-log-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: '0', code: 'Digit0', altKey: true, bubbles: true }))`);
+        await until('!gitPane.querySelector(".git-main").hidden && gitPane.querySelector(".git-log").hidden', 'commit view');
+        assert.equal(await js('workspaceWidgets.get(gitPane).record.config.view'), 'commit');
+
+        // Phase 11: Stash Changes takes the checked changes with one change of a file left out; the
+        // Stashes view lists the entry and previews it; Pop is refused while the part left out is on
+        // disk and works once it is rolled back; a stash with unversioned files shows them in their own
+        // group; Enter applies, Apply as New Branch, Drop and Clear All work from the toolbar and menu.
+        const ledger = Array.from({ length: 30 }, (_, i) => 'entry ' + i);
+        await write('ledger.txt', ledger.join('\n') + '\n');
+        git('add', 'ledger.txt');
+        git('commit', '-q', '-m', 'Add ledger');
+        const edited = [...ledger];
+        edited[1] = 'entry 1 (stays)';
+        edited[27] = 'entry 27 (stashed)';
+        await write('ledger.txt', edited.join('\n') + '\n');
+        await write('README.md', '# Finance\n\nStash me.\n');
+        await write('draft.txt', 'draft\n');
+        await until(`gitPane.querySelector('[aria-label="ledger.txt, Modified"]') && gitPane.querySelector('[aria-label="draft.txt, Unversioned"]')`, 'stash changes listed');
+        await selectFile('ledger.txt');
+        await until(`gitPane.querySelector('.git-diff-check[aria-label="Include change 1 of 2"]')`, 'ledger change checkboxes');
+        await js(`gitPane.querySelector('.git-diff-check[aria-label="Include change 1 of 2"]').click()`);
+        await until(`gitPane.querySelector('[aria-label="ledger.txt, Modified"]').getAttribute('aria-checked') === 'mixed'`, 'ledger partly included');
+        await js(`gitPane.dispatchEvent(new CustomEvent('git-command', { detail: 'stash' }))`);
+        await until(`!gitPane.querySelector('.git-stash-panel').hidden`, 'stash form');
+        assert.equal(await js(`gitPane.querySelector('[name="stash-scope"]').value`), 'checked');
+        assert.equal(await js(`gitPane.querySelector('.git-stash-panel [name="include-unversioned-files"]').closest('.widget-setting').hidden`), true, 'unversioned switch only for all changes');
+        await js(`gitPane.querySelector('[name="stash-message"]').value = 'Ledger tweak'`);
+        await shot('git-stash-form');
+        await button('Stash');
+        await until(`gitPane.querySelector('.widget-status').textContent.startsWith('Stashed 2 files')`, 'stashed');
+        assert.match(git('stash', 'list'), /^stash@\{0\}: On develop: Ledger tweak$/m);
+        const stashedLedger = git('show', 'stash@{0}:ledger.txt');
+        assert.ok(stashedLedger.includes('entry 27 (stashed)') && !stashedLedger.includes('entry 1 (stays)'), 'only the checked change is stashed');
+        const leftLedger = await fs.readFile(path.join(repo, 'ledger.txt'), 'utf8');
+        assert.ok(leftLedger.includes('entry 1 (stays)') && !leftLedger.includes('entry 27 (stashed)'), 'the left-out change stays on disk');
+        assert.equal(await fs.readFile(path.join(repo, 'README.md'), 'utf8'), '# Finance\n');
+        assert.equal(await fs.readFile(path.join(repo, 'draft.txt'), 'utf8'), 'draft\n');
+
+        // Alt+8 opens the Stashes view with the new entry selected and previewed.
+        const stashRow = message => `[...gitPane.querySelectorAll('.git-stash-row')].find(row => row.querySelector('.git-log-text')?.textContent === ${JSON.stringify(message)})`;
+        await js(`gitPane.querySelector('.git-tree').dispatchEvent(new KeyboardEvent('keydown', { key: '8', code: 'Digit8', altKey: true, bubbles: true }))`);
+        await until(`${stashRow('Ledger tweak')}?.classList.contains('selected')`, 'stash row');
+        assert.equal(await js('workspaceWidgets.get(gitPane).record.config.view'), 'stash');
+        assert.equal(await js(`${stashRow('Ledger tweak')}.querySelector('.git-stash-ref').textContent`), 'stash@{0}');
+        await until(`gitPane.querySelector('.git-stash .git-log-title strong')?.textContent === 'Ledger tweak'`, 'stash details');
+        await until(`gitPane.querySelector('.git-stash .git-log-file[aria-label="ledger.txt, Modified"]') && gitPane.querySelector('.git-stash .git-log-file[aria-label="README.md, Modified"]')`, 'stash files');
+        await until(`[...gitPane.querySelectorAll('.git-stash .git-log-diff .git-diff-head')].some(head => head.textContent === 'Stashed · ledger.txt' || head.textContent === 'Stashed · README.md')`, 'stash diff');
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          win.setSize(1280, 800);
+          await js('setMaximized(active, gitPane)');
+          await wait(200);
+          assert.equal(await js('gitPane.querySelector(".git-stash .git-log-main").classList.contains("stacked")'), false);
+          await shot('git-stash-' + theme + '-wide');
+          await js('setMaximized(active)');
+          win.setSize(700, 560);
+          await wait(200);
+          assert.equal(await js('gitPane.querySelector(".git-stash .git-log-main").classList.contains("stacked")'), true);
+          await shot('git-stash-' + theme + '-compact');
+        }
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        win.setSize(1280, 800);
+
+        // Git will not pop over the part left on disk, and says which file is in the way.
+        await button('Pop');
+        await until(`/Local changes to ledger\\.txt would be overwritten/.test(gitPane.querySelector('.widget-status').textContent)`, 'pop refused');
+        git('checkout', '--', 'ledger.txt');
+        await until(`!gitPane.querySelector('.git-stash-tools button[data-tooltip^="Apply the stash and drop"]').disabled`, 'pop ready');
+        await button('Pop');
+        await until(`gitPane.querySelector('.widget-status').textContent.startsWith('Popped stash@{0}')`, 'popped');
+        assert.equal(git('stash', 'list').trim(), '');
+        assert.ok((await fs.readFile(path.join(repo, 'ledger.txt'), 'utf8')).includes('entry 27 (stashed)'));
+        await until(`gitPane.querySelector('.git-stash .widget-state:not([hidden])')?.textContent.includes('No stashes')`, 'empty stash list');
+        await shot('git-stash-empty');
+
+        // All local changes with unversioned files: the preview lists them in their own group.
+        await button('Stash Changes…');
+        await until(`!gitPane.querySelector('.git-stash-panel').hidden`, 'stash form again');
+        assert.equal(await js(`gitPane.querySelector('[name="stash-scope"]').value`), 'all');
+        await js(`gitPane.querySelector('.git-stash-panel [name="include-unversioned-files"]').click()`);
+        await button('Stash');
+        await until(`${stashRow('Add ledger')}`, 'stash with unversioned files');
+        await assert.rejects(fs.stat(path.join(repo, 'draft.txt')));
+        assert.equal(git('status', '--porcelain').trim(), '');
+        assert.equal(await js(`${stashRow('Add ledger')}.querySelector('.git-ref[data-kind="stash"]').textContent`), 'unversioned');
+        await until(`gitPane.querySelector('.git-stash .git-log-file[aria-label="draft.txt, Unversioned"]')`, 'unversioned group');
+        assert.equal(await js(`[...gitPane.querySelectorAll('.git-stash .git-log-file-group')].map(node => node.textContent).join('|')`), 'Changes|Unversioned Files');
+        await js(`gitPane.querySelector('.git-stash .git-log-file[aria-label="draft.txt, Unversioned"]').click()`);
+        await until(`[...gitPane.querySelectorAll('.git-stash .git-log-diff .git-diff-head')].some(head => head.textContent === 'Stashed · draft.txt')`, 'unversioned diff');
+        await shot('git-stash-unversioned');
+
+        // Enter applies and keeps the stash.
+        await js(`gitPane.querySelector('.git-stash .git-log-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+        await until(`gitPane.querySelector('.widget-status').textContent.startsWith('Applied stash@{0}')`, 'applied');
+        assert.equal(await fs.readFile(path.join(repo, 'draft.txt'), 'utf8'), 'draft\n');
+        assert.equal(git('stash', 'list').trim().split('\n').length, 1);
+        git('reset', '-q', '--hard');
+        await fs.rm(path.join(repo, 'draft.txt'));
+
+        // Apply as New Branch from the menu checks out a branch at the stash's base, applies and drops it.
+        const stashMenu = async message => {
+          await until(`${stashRow(message)}`, 'row ' + message);
+          await js(`(() => { const row = ${stashRow(message)}; const box = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: box.left + 40, clientY: box.top + 8 })); })()`);
+          await until(`document.getElementById('widget-menu').matches(':popover-open')`, 'stash menu');
+        };
+        await stashMenu('Add ledger');
+        await shot('git-stash-menu');
+        await logMenuItem('Apply as New Branch…');
+        await until(`gitPane.querySelector('.git-stash .git-log-form:not([hidden]) input')`, 'branch form');
+        await js(`(() => { const input = gitPane.querySelector('.git-stash .git-log-form input'); input.value = 'from-stash'; input.dispatchEvent(new Event('input')); })()`);
+        await js(`gitPane.querySelector('.git-stash .git-log-form form').requestSubmit()`);
+        await until(`gitPane.querySelector('.widget-status').textContent.startsWith('Created from-stash')`, 'stash branch');
+        assert.equal(git('branch', '--show-current').trim(), 'from-stash');
+        assert.equal(await fs.readFile(path.join(repo, 'draft.txt'), 'utf8'), 'draft\n');
+        assert.equal(git('stash', 'list').trim(), '');
+        git('reset', '-q', '--hard');
+        await fs.rm(path.join(repo, 'draft.txt'));
+        git('switch', '-q', 'develop');
+        git('branch', '-D', 'from-stash');
+
+        // Drop asks first (stubbed to confirm); Clear All empties the list.
+        await write('README.md', '# Finance\n\nFirst.\n');
+        git('stash', 'push', '-q', '-m', 'First');
+        await write('README.md', '# Finance\n\nSecond.\n');
+        git('stash', 'push', '-q', '-m', 'Second');
+        await js(`gitPane.querySelector('[aria-label="Refresh"]').click()`);
+        await until(`${stashRow('Second')} && ${stashRow('First')}`, 'two stashes');
+        await js(`${stashRow('First')}.click()`);
+        await button('Drop…');
+        await until(`!${stashRow('First')}`, 'dropped');
+        assert.match(git('stash', 'list'), /^stash@\{0\}: On develop: Second\s*$/);
+        await stashMenu('Second');
+        await logMenuItem('Clear All…');
+        await until(`gitPane.querySelector('.git-stash .widget-state:not([hidden])')?.textContent.includes('No stashes')`, 'cleared');
+        assert.equal(git('stash', 'list').trim(), '');
+        assert.equal(git('status', '--porcelain').trim(), '');
+        await js(`gitPane.querySelector('.git-views [data-value="commit"]').click()`);
+        await until('!gitPane.querySelector(".git-main").hidden && gitPane.querySelector(".git-stash").hidden', 'commit view after stashes');
+
+        // Phase 12: Show History follows a file across a rename, Show Diff with Working Tree compares
+        // a branch with the files on disk, and Annotate in File Viewer opens a line's commit.
+        git('mv', 'login.txt', 'signin.txt');
+        git('commit', '-q', '-m', 'Rename login');
+        await write('signin.txt', 'login\nremember me\n');
+        await until(`gitPane.querySelector('[aria-label="signin.txt, Modified"]')`, 'renamed file modified');
+        await js(`(() => { const row = gitPane.querySelector('[aria-label="signin.txt, Modified"]'); const box = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: box.left + 40, clientY: box.top + 8 })); })()`);
+        await until(`document.getElementById('widget-menu').matches(':popover-open')`, 'tree menu');
+        assert.ok((await js(`[...document.querySelectorAll('#widget-menu button')].map(item => item.textContent)`)).includes('Show Diff with Branch…'));
+        await logMenuItem('Show History');
+        await until(`!gitPane.querySelector('.git-log').hidden && gitPane.querySelectorAll('.git-log-row').length === 2 && ${logRow('Rename login')} && ${logRow('Fix login')}`, 'file history follows the rename');
+        assert.equal(await js(`gitPane.querySelector('.git-log-filters [name="log-path"]').value`), 'signin.txt');
+        assert.equal(await js(`gitPane.querySelector('.git-log-follow').getAttribute('aria-pressed')`), 'true');
+        assert.equal(await js(`gitPane.querySelector('.git-log').classList.contains('no-graph')`), true);
+        await js(`${logRow('Fix login')}.click()`);
+        await until(`gitPane.querySelector('.git-log-title strong')?.textContent === 'Fix login' && gitPane.querySelector('.git-log-file.selected')?.getAttribute('aria-label') === 'login.txt, Added'`, 'old name selected in history');
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          win.setSize(1280, 800);
+          await js('setMaximized(active, gitPane)');
+          await shot('git-history-' + theme + '-wide');
+          await js('setMaximized(active)');
+          win.setSize(700, 560);
+          await shot('git-history-' + theme + '-compact');
+        }
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        win.setSize(1280, 800);
+        await js(`gitPane.querySelector('.git-log-follow').click()`);
+        await until(`gitPane.querySelectorAll('.git-log-row').length === 1 && ${logRow('Rename login')}`, 'history without following');
+        await setFilter('log-path', '');
+
+        await openBranches();
+        await pick('local:fix/login');
+        await until(`!!document.querySelector('.git-branch-menu:popover-open')`, 'submenu for diff');
+        await menuItem('Show Diff with Working Tree');
+        await until(`gitPane.querySelector('.git-log-files-head')?.textContent.startsWith('Changes between fix/login (')`, 'diff with working tree');
+        const against = await js(`[...gitPane.querySelectorAll('.git-log-file')].map(node => node.getAttribute('aria-label'))`);
+        assert.ok(against.includes('signin.txt, Added') || against.includes('signin.txt, Renamed'), against.join(' | '));
+        await shot('git-diff-branch-dark');
+
+        await js(`showPreview(active, { path: ${JSON.stringify(path.join(repo, 'signin.txt'))}, name: 'signin.txt' }); 0`);
+        await until(`!!document.querySelector('.pane .file-viewer .file-source')?.textContent.includes('remember me')`, 'viewer opened');
+        await js(`window.viewerPane = document.querySelector('.file-viewer').closest('.pane'); viewerPane.querySelector('[aria-label="Annotate with Git blame"]').click()`);
+        await until(`viewerPane.querySelectorAll('.file-annotate-row').length >= 2`, 'annotations');
+        assert.match(await js(`viewerPane.querySelector('.file-annotate-row').title`), /Fix login/);
+        assert.equal(await js(`viewerPane.querySelectorAll('.file-annotate-row')[1].dataset.age`), 'new');
+        assert.equal(await js(`viewerPane.querySelector('.file-annotate-author').textContent`), 'Verifier');
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          await js('setMaximized(active, viewerPane)');
+          await shot('git-annotate-' + theme);
+          await js('setMaximized(active)');
+        }
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        assert.ok(!(await js('JSON.stringify(captureLayout(active.page.firstElementChild))')).includes('Fix login'), 'annotations are not saved');
+        await js(`viewerPane.querySelector('.file-annotate-row').click()`);
+        await until(`gitPane.querySelector('.git-log-title strong')?.textContent === 'Fix login' && gitPane.querySelector('.git-log-filters [name="log-path"]').value === 'signin.txt'`, 'annotation opens its commit');
+        assert.equal(await js('document.querySelectorAll(".pane.git-block").length'), 1, 'the open Git block shows the commit: ' + await js('[...document.querySelectorAll(".pane.git-block")].map(pane => workspaceWidgets.get(pane).record.config.directory).join(" | ")'));
+        await js(`viewerPane.querySelector('[aria-label="Annotate with Git blame"]').click()`);
+        assert.equal(await js('viewerPane.querySelector(".file-annotate").hidden'), true);
+        await js('closePane(active, viewerPane)');
+        git('checkout', '--', 'signin.txt');
+        await setFilter('log-path', '');
+        await js(`gitPane.querySelector('.git-views [data-value="commit"]').click()`);
+        await until('!gitPane.querySelector(".git-main").hidden', 'commit view after history');
+
+        // Phase 13: interactive rebase from the Log (reorder, squash with a written message, reword and
+        // drop), Undo Commit back into the commit box, a rebase that stops on conflicts and is aborted,
+        // and cancelling an edited plan.
+        for (const name of ['one', 'two', 'three', 'four']) {
+          await write('ledger-' + name + '.txt', name + '\n');
+          git('add', 'ledger-' + name + '.txt');
+          git('commit', '-q', '-m', 'Ledger ' + name);
+        }
+        const rebaseRows = `[...gitPane.querySelectorAll('.git-rebase-row')]`;
+        const rebaseOrder = () => js(`${rebaseRows}.map(row => row.dataset.action + ' ' + row.querySelector('.git-log-text').textContent)`);
+        const rebaseKey = (code, key, extra = {}) => js(`gitPane.querySelector('.git-rebase-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, code: ${JSON.stringify(code)}, bubbles: true, ...${JSON.stringify(extra)} }))`);
+        const rebaseChoose = index => js(`(() => { gitPane.querySelector('.git-rebase-scroll').focus(); ${rebaseRows}[${index}].click(); })()`);
+        await js(`gitPane.querySelector('.git-views [data-value="log"]').click()`);
+        await logMenu('Ledger one');
+        assert.ok((await js(`[...document.querySelectorAll('#widget-menu button')].map(item => item.textContent)`)).includes('Interactively Rebase from Here…'));
+        await logMenuItem('Interactively Rebase from Here…');
+        await until(`!gitPane.querySelector('.git-rebase').hidden && ${rebaseRows}.length === 4`, 'rebase editor');
+        assert.equal(await js(`gitPane.querySelector('.git-log').hidden`), true, 'the plan replaces the history');
+        assert.deepEqual(await rebaseOrder(), ['pick Ledger one', 'pick Ledger two', 'pick Ledger three', 'pick Ledger four']);
+        assert.equal(await js(`[...gitPane.querySelectorAll('.git-rebase-tools button')].find(item => item.textContent === 'Start Rebasing').disabled`), true, 'an unchanged plan cannot start');
+        await rebaseChoose(0);
+        await rebaseKey('ArrowDown', 'ArrowDown', { altKey: true });
+        await rebaseKey('KeyS', 's');
+        await until(`${rebaseRows}[1].dataset.action === 'squash'`, 'squash');
+        assert.equal(await js(`gitPane.querySelector('.git-rebase-message').value`), 'Ledger two\n\nLedger one', 'squash joins the messages');
+        await js(`(() => { const box = gitPane.querySelector('.git-rebase-message'); box.value = 'Ledger one and two'; box.dispatchEvent(new Event('input')); })()`);
+        await rebaseChoose(2);
+        await rebaseKey('KeyR', 'r');
+        await js(`(() => { const box = gitPane.querySelector('.git-rebase-message'); box.value = 'Ledger three, reworded'; box.dispatchEvent(new Event('input')); })()`);
+        await rebaseChoose(3);
+        await rebaseKey('Delete', 'Delete');
+        assert.deepEqual(await rebaseOrder(), ['pick Ledger one and two', 'squash Ledger one', 'reword Ledger three, reworded', 'drop Ledger four']);
+        assert.equal(await js('dirtyFilePanes.has(gitPane)'), true, 'an edited plan guards closing');
+        await rebaseChoose(1);
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          win.setSize(1280, 800);
+          await js('setMaximized(active, gitPane)');
+          await shot('git-rebase-' + theme + '-wide');
+          await js('setMaximized(active)');
+          win.setSize(700, 560);
+          await wait(200);
+          assert.equal(await js(`gitPane.querySelector('.git-rebase-main').classList.contains('stacked')`), true, 'stacked when narrow');
+          await shot('git-rebase-' + theme + '-compact');
+        }
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        win.setSize(1280, 800);
+        await js(`gitPane.querySelector('.git-rebase').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`);
+        await until(`gitPane.querySelector('.widget-status').textContent.startsWith('Rebased develop')`, 'rebased');
+        assert.equal(await js(`gitPane.querySelector('.git-rebase').hidden && !gitPane.querySelector('.git-log').hidden`), true, 'back to the Log');
+        assert.equal(await js('dirtyFilePanes.has(gitPane)'), false);
+        assert.deepEqual(git('log', '--format=%s', '-3').trim().split('\n').slice(0, 2), ['Ledger three, reworded', 'Ledger one and two']);
+        assert.equal(git('ls-files', 'ledger-four.txt').trim(), '');
+
+        await until(`${logRow('Ledger three, reworded')}`, 'rebased history in the Log');
+        await logMenu('Ledger three, reworded');
+        await logMenuItem('Undo Commit…');
+        await until(`!gitPane.querySelector('.git-main').hidden && gitPane.querySelector('.git-message').value === 'Ledger three, reworded'`, 'undo commit fills the message');
+        assert.equal(git('log', '-1', '--format=%s').trim(), 'Ledger one and two');
+        assert.equal(git('diff', '--cached', '--name-only').trim(), 'ledger-three.txt');
+        await shot('git-undo-commit');
+        git('commit', '-q', '-m', 'Ledger three, reworded');
+        await js(`(() => { const box = gitPane.querySelector('.git-message'); box.value = ''; box.dispatchEvent(new Event('input')); })()`);
+
+        // Moving a change above the one it builds on stops on conflicts; the banner aborts it.
+        await write('ledger-one.txt', 'first\n');
+        git('commit', '-q', '-am', 'Ledger first edit');
+        await write('ledger-one.txt', 'second\n');
+        git('commit', '-q', '-am', 'Ledger second edit');
+        const beforeConflict = git('rev-parse', 'HEAD').trim();
+        await js(`gitPane.querySelector('.git-views [data-value="log"]').click()`);
+        await logMenu('Ledger first edit');
+        await logMenuItem('Interactively Rebase from Here…');
+        await until(`${rebaseRows}.length === 2`, 'conflict plan');
+        await rebaseChoose(0);
+        await rebaseKey('ArrowDown', 'ArrowDown', { altKey: true });
+        await button('Start Rebasing');
+        await until(`!gitPane.querySelector('.git-main').hidden && !gitPane.querySelector('.git-banner').hidden && gitPane.querySelector('.git-banner').textContent.includes('Rebase')`, 'rebase conflict banner');
+        assert.match(await js(`gitPane.querySelector('.widget-status').textContent`), /stopped on conflicts/);
+        await shot('git-rebase-conflict');
+        await button('Abort…');
+        await until(`gitPane.querySelector('.git-banner').hidden`, 'rebase aborted');
+        assert.equal(git('rev-parse', 'HEAD').trim(), beforeConflict);
+
+        // Cancelling an edited plan asks first (the dialog stub accepts) and leaves nothing dirty.
+        await js(`gitPane.querySelector('.git-views [data-value="log"]').click()`);
+        await logMenu('Ledger first edit');
+        await logMenuItem('Interactively Rebase from Here…');
+        await until(`${rebaseRows}.length === 2`, 'plan to cancel');
+        await rebaseChoose(1);
+        await rebaseKey('KeyF', 'f');
+        assert.equal(await js('dirtyFilePanes.has(gitPane)'), true);
+        await js(`gitPane.querySelector('.git-rebase-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        await until(`gitPane.querySelector('.git-rebase').hidden && !gitPane.querySelector('.git-log').hidden`, 'plan cancelled');
+        assert.equal(await js('dirtyFilePanes.has(gitPane)'), false);
+        assert.equal(git('rev-parse', 'HEAD').trim(), beforeConflict);
+        await js(`gitPane.querySelector('.git-views [data-value="commit"]').click()`);
+        await until('!gitPane.querySelector(".git-main").hidden', 'commit view after rebase');
+
+        // Phase 14: tags in the branch popup (push, delete on the remote, delete here), Manage Remotes
+        // (add with credentials kept out of view, rename, remove), Add to .gitignore, Create Repository
+        // in an empty folder, and Clone into a folder chosen in the picker.
+        const remoteTags = () => execFileSync('git', ['-C', remote, 'tag', '--list'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+        if (!git('tag', '--list', 'v9.0').trim()) git('tag', 'v9.0');
+        await openBranches();
+        const setupKeys = await optionKeys();
+        assert.ok(setupKeys.includes('action:push-tags') && setupKeys.includes('action:remotes'), JSON.stringify(setupKeys));
+        assert.ok(setupKeys.includes('folder:tag:') && !setupKeys.includes('tag:v9.0'), 'tags start folded');
+        await pick('folder:tag:');
+        await until(`!!${popup}.querySelector('[data-key="tag:v9.0"]')`, 'tag rows');
+        await pick('tag:v9.0');
+        await until(`!!document.querySelector('.git-branch-menu:popover-open')`, 'tag submenu');
+        assert.deepEqual(await js(`[...document.querySelectorAll('.git-branch-menu button')].map(item => item.textContent)`),
+          ['Checkout', 'New Branch from ‘v9.0’…', 'Show Diff with Working Tree', 'Push', 'Copy Name', 'Delete…', 'Delete on origin…']);
+        await shot('git-tags');
+        await menuItem('Push');
+        await until('gitPane.querySelector(".widget-status").textContent === "Pushed the tag v9.0 to origin."', 'tag pushed');
+        assert.ok(remoteTags().includes('v9.0'));
+        await openBranches();
+        // The folder stays open while the block lives.
+        await until(`!!${popup}.querySelector('[data-key="tag:v9.0"]')`, 'tag rows again');
+        await pick('tag:v9.0');
+        await until(`!!document.querySelector('.git-branch-menu:popover-open')`, 'tag submenu again');
+        await menuItem('Delete on origin…');
+        await until('gitPane.querySelector(".widget-status").textContent === "Deleted the tag v9.0 on origin."', 'remote tag deleted');
+        assert.ok(!remoteTags().includes('v9.0'));
+        await openBranches();
+        // The folder stays open while the block lives.
+        await until(`!!${popup}.querySelector('[data-key="tag:v9.0"]')`, 'tag rows for delete');
+        await pick('tag:v9.0');
+        await until(`!!document.querySelector('.git-branch-menu:popover-open')`, 'tag submenu for delete');
+        await menuItem('Delete…');
+        await until('gitPane.querySelector(".widget-status").textContent === "Deleted the tag v9.0."', 'local tag deleted');
+        assert.equal(git('tag', '--list', 'v9.0').trim(), '');
+
+        // Manage Remotes from the palette command.
+        const slot = 'gitPane.querySelector(".git-stash-panel")';
+        const setField = (selector, value) => js(`(() => { const input = ${slot}.querySelector(${JSON.stringify(selector)}); input.value = ${JSON.stringify(value)}; input.dispatchEvent(new Event('input')); })()`);
+        const slotButton = label => js(`[...${slot}.querySelectorAll('button')].find(item => item.textContent === ${JSON.stringify(label)} || item.getAttribute('aria-label') === ${JSON.stringify(label)}).click()`);
+        const remoteNames = () => js(`[...${slot}.querySelectorAll('.git-remote-name')].map(item => item.textContent)`);
+        await js(`gitCommand('remotes')`);
+        await until(`${slot}.querySelectorAll('.git-remote').length === 1`, 'remotes list');
+        assert.deepEqual(await remoteNames(), ['origin']);
+        await slotButton('Add Remote…');
+        await until(`!!${slot}.querySelector('input[name="remote-url"]')`, 'add remote form');
+        await setField('input[aria-label="Name"]', 'backup');
+        await setField('input[name="remote-url"]', 'https://verifier:s3cret-token@example.invalid/finance.git');
+        await slotButton('Add');
+        await until(`${slot}.querySelectorAll('.git-remote').length === 2`, 'remote added');
+        assert.deepEqual(await remoteNames(), ['backup', 'origin']);
+        assert.ok(!(await js('document.body.innerHTML')).includes('s3cret-token'), 'credentials stay out of the page');
+        assert.match(await js(`${slot}.textContent`), /https:\/\/\*\*\*@example\.invalid\/finance\.git/);
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          win.setSize(1280, 800);
+          await js('setMaximized(active, gitPane)');
+          await wait(200);
+          await shot('git-remotes-' + theme + '-wide');
+          await js('setMaximized(active)');
+        }
+        win.setSize(700, 560);
+        await wait(200);
+        await shot('git-remotes-compact');
+        win.setSize(1280, 800);
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        // Renaming keeps the hidden URL: its field starts empty.
+        await js(`${slot}.querySelector('[data-remote="backup"]').click()`);
+        await until(`!!${slot}.querySelector('input[name="remote-url"]')`, 'edit remote form');
+        assert.equal(await js(`${slot}.querySelector('input[name="remote-url"]').value`), '');
+        await setField('input[aria-label="Name"]', 'mirror');
+        await slotButton('Save');
+        await until(`${slot}.querySelector('.git-remote-name')?.textContent === 'mirror'`, 'remote renamed');
+        assert.equal(git('remote', 'get-url', 'mirror').trim(), 'https://verifier:s3cret-token@example.invalid/finance.git');
+        await slotButton('Remove mirror…');
+        await until(`${slot}.querySelectorAll('.git-remote').length === 1`, 'remote removed');
+        assert.equal(git('remote').trim(), 'origin');
+        await slotButton('Close');
+        await until(`${slot}.hidden`, 'remotes closed');
+
+        // Add to .gitignore from an unversioned file's menu.
+        await write('debug.log', 'trace\n');
+        await until(`gitPane.querySelector('[aria-label="debug.log, Unversioned"]')`, 'unversioned log');
+        await js(`gitPane.querySelector('[aria-label="debug.log, Unversioned"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 160, clientY: 200 }))`);
+        await until(`!!document.querySelector('#widget-menu:popover-open')`, 'tree menu');
+        const ignoreItems = await js(`[...document.querySelectorAll('#widget-menu button')].map(item => item.textContent)`);
+        assert.ok(ignoreItems.includes('Add to .gitignore') && ignoreItems.includes('Ignore All .log Files'), JSON.stringify(ignoreItems));
+        await shot('git-ignore-menu');
+        await js(`[...document.querySelectorAll('#widget-menu button')].find(item => item.textContent === 'Ignore All .log Files').click()`);
+        await until('gitPane.querySelector(".widget-status").textContent === "Added *.log to .gitignore."', 'ignored');
+        await until(`!gitPane.querySelector('[aria-label="debug.log, Unversioned"]') && gitPane.querySelector('[aria-label=".gitignore, Unversioned"]')`, 'tree after ignore');
+        assert.equal(await fs.readFile(path.join(repo, '.gitignore'), 'utf8'), '*.log\n');
+        await fs.rm(path.join(repo, '.gitignore'));
+        await fs.rm(path.join(repo, 'debug.log'));
+        await until(`!gitPane.querySelector('[aria-label=".gitignore, Unversioned"]')`, 'ignore cleaned up');
+
+        // Create Repository in an empty folder, then Clone from it into a chosen folder.
+        const fresh = path.join(temporary, 'fresh');
+        const clones = path.join(temporary, 'clones');
+        await fs.mkdir(fresh);
+        await fs.mkdir(clones);
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fresh] });
+        await js(`window.mainGit = gitPane; window.gitPane = addWidget(active, gitRecord({})); 0`);
+        // A new block opens the terminal's folder, which this profile has not been granted.
+        await until('gitPane.querySelector(".widget-state:not([hidden])")?.textContent.includes("Choose")', 'empty block');
+        await button('Choose Folder…');
+        await until('gitPane.querySelector(".widget-state:not([hidden])")?.textContent.includes("Not a Git repository")', 'not a repository');
+        await shot('git-init-empty');
+        await button('Create Repository');
+        await until(`gitPane.querySelector(".widget-status").textContent === ${JSON.stringify('Created a Git repository in ' + fresh + '.')}`, 'repository created');
+        await fs.access(path.join(fresh, '.git', 'HEAD'));
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [clones] });
+        await js(`gitCommand('clone')`);
+        await until(`!!${slot}.querySelector('input[name="clone-name"]')`, 'clone form');
+        await setField('input[aria-label="Repository URL"]', repo);
+        assert.equal(await js(`${slot}.querySelector('input[name="clone-name"]').value`), 'finance');
+        await slotButton('Choose…');
+        await until(`${slot}.querySelector('.git-clone-parent').textContent === ${JSON.stringify(clones)}`, 'clone folder');
+        await shot('git-clone');
+        await slotButton('Clone');
+        await until(`gitPane.querySelector(".widget-status").textContent === ${JSON.stringify('Cloned into ' + path.join(clones, 'finance') + '.')}`, 'cloned');
+        await fs.access(path.join(clones, 'finance', 'README.md'));
+        await until(`[...document.querySelectorAll('.pane.git-block')].some(pane => workspaceWidgets.get(pane)?.record.config.directory === ${JSON.stringify(path.join(clones, 'finance'))})`, 'clone opened in a new block');
+        await js(`for (const pane of [...active.page.querySelectorAll('.pane.git-block')]) if (pane !== mainGit) closePane(active, pane); window.gitPane = mainGit; 0`);
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
 
         // A change on disk refreshes the tree through the watcher; Rollback restores it.
         await write('README.md', '# Finance\n\nChanged.\n');
@@ -485,7 +1174,7 @@ let gitService;
         await settleStats(() => idle(), 'nothing left after repeated open and close');
         assert.equal(await js('[...document.querySelectorAll(".pane.git-block")].length'), 0);
         assert.equal(await js('dirtyFilePanes.size'), 0);
-        console.log('PASS git folder access, tree, include checkboxes, partial commit, editing and revert, commit, amend, commit and push, fetch, update, conflict abort, console, branch popup, watcher, rollback, layout, lifecycle and disposal');
+        console.log('PASS git folder access, tree, include checkboxes, partial commit, editing and revert, commit, amend, commit and push, fetch, update, conflict abort, console, branch popup, log (graph, filters, paging, details, tag, cherry-pick, revert, reset, compare with local), stashes, file history across renames, diff with working tree, annotate, interactive rebase (reorder, squash, reword, drop, conflict abort, cancel), undo commit, tags (push, delete here and on the remote), remotes (add, rename, remove, credentials hidden), add to .gitignore, create repository, clone, watcher, rollback, layout, lifecycle and disposal');
         win.close();
       } catch (error) {
         console.error(error);

@@ -6,6 +6,52 @@
 const gitDiffRow = 20;
 const gitHighlighted = /\.(?:js|cjs|mjs|ts|jsx|tsx|json|xml|html|css|py|ps1|sh|go|rs|java|cpp|c|h|rb|ya?ml|properties|cs|kt|sql)$/i;
 
+// Pieces shared by the diff viewer and the merge viewer (git-merge-view.js).
+
+// One scrolling pane of virtualized rows: scroller > canvas (full height) > layer (visible rows).
+function gitDiffPane(name) {
+  const scroller = uiElement('div', 'git-diff-side ' + name);
+  scroller.tabIndex = 0;
+  scroller.setAttribute('role', 'document');
+  const canvas = uiElement('div', 'git-diff-canvas');
+  const layer = uiElement('div', 'git-diff-layer');
+  canvas.append(layer);
+  scroller.append(canvas);
+  return { scroller, canvas, layer, rows: [], expected: null };
+}
+
+// The rows of a pane worth drawing: the visible ones plus a few either side.
+function gitVisibleRange(view) {
+  const start = Math.max(0, Math.floor(view.scroller.scrollTop / gitDiffRow) - 4);
+  const end = Math.min(view.rows.length, start + Math.ceil(view.scroller.clientHeight / gitDiffRow) + 9);
+  return [start, end];
+}
+
+// One line of code: syntax tokens when `highlight` is on, with the changed column ranges wrapped.
+function gitCodeLine(text, ranges, highlight) {
+  const node = uiElement('span', 'git-diff-code');
+  const paint = (target, part) => highlight ? highlightFileSource(target, part) : target.append(part);
+  if (!ranges?.length) { paint(node, text); return node; }
+  let offset = 0;
+  for (const [start, end] of ranges) {
+    if (start > offset) paint(node, text.slice(offset, start));
+    const word = uiElement('span', 'git-diff-word');
+    paint(word, text.slice(start, end));
+    node.append(word);
+    offset = end;
+  }
+  if (offset < text.length) paint(node, text.slice(offset));
+  return node;
+}
+
+// A band joining rows y1..y2 on the left edge to rows y3..y4 on the right edge of a gutter.
+function gitBandPath(width, y1, y2, y3, y4) {
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const mid = width / 2;
+  path.setAttribute('d', `M0 ${y1}C${mid} ${y1} ${mid} ${y3} ${width} ${y3}L${width} ${y4}C${mid} ${y4} ${mid} ${y2} 0 ${y2}Z`);
+  return path;
+}
+
 // `inclusion`, when given, adds a checkbox to each change: state(index) answers 'on', 'off', 'mixed'
 // or null (no checkbox), toggle(index) flips it, and onDiff(diff) sees each computed diff first.
 // `onEdit(dirty)` reports unsaved edits of "Your version"; `onSave()` asks the owner to save them.
@@ -40,16 +86,7 @@ function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit =
   heads.append(leftHead, uiElement('span', 'git-diff-head-gap'), rightHead);
 
   const body = uiElement('div', 'git-diff-body');
-  const side = name => {
-    const scroller = uiElement('div', 'git-diff-side ' + name);
-    scroller.tabIndex = 0;
-    scroller.setAttribute('role', 'document');
-    const canvas = uiElement('div', 'git-diff-canvas');
-    const layer = uiElement('div', 'git-diff-layer');
-    canvas.append(layer);
-    scroller.append(canvas);
-    return { scroller, canvas, layer, rows: [], expected: null };
-  };
+  const side = gitDiffPane;
   const left = side('left');
   const right = side('right');
   left.scroller.setAttribute('aria-label', 'Base version');
@@ -270,7 +307,8 @@ function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit =
     if (isDirty() !== was) onEdit(isDirty());
     rightHead.textContent = file.workLabel + (isDirty() ? ' · Unsaved' : '');
     clearTimeout(editTimer);
-    editTimer = setTimeout(() => { editTimer = 0; flushEdit(); }, 150);
+    // flushEdit clears the timer itself; it does nothing once the timer is already cleared.
+    editTimer = setTimeout(() => flushEdit(), 150);
   });
   editor.addEventListener('keydown', event => {
     if (event.key.toLowerCase() === 's' && event.ctrlKey && !event.altKey && !event.shiftKey) { event.preventDefault(); onSave(); }
@@ -303,21 +341,7 @@ function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit =
   }
 
   // One line of code: syntax tokens, with changed words wrapped when word highlighting is on.
-  function code(text, ranges) {
-    const node = uiElement('span', 'git-diff-code');
-    const paint = (target, part) => highlightable() ? highlightFileSource(target, part) : target.append(part);
-    if (!ranges?.length) { paint(node, text); return node; }
-    let offset = 0;
-    for (const [start, end] of ranges) {
-      if (start > offset) paint(node, text.slice(offset, start));
-      const word = uiElement('span', 'git-diff-word');
-      paint(word, text.slice(start, end));
-      node.append(word);
-      offset = end;
-    }
-    if (offset < text.length) paint(node, text.slice(offset));
-    return node;
-  }
+  const code = (text, ranges) => gitCodeLine(text, ranges, highlightable());
 
   function foldRow(row, top) {
     const node = button('⋯ ' + row.fold.count + ' unchanged ' + (row.fold.count === 1 ? 'line' : 'lines'), () => {
@@ -329,11 +353,7 @@ function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit =
     return node;
   }
 
-  function visibleRange(view) {
-    const start = Math.max(0, Math.floor(view.scroller.scrollTop / gitDiffRow) - 4);
-    const end = Math.min(view.rows.length, start + Math.ceil(view.scroller.clientHeight / gitDiffRow) + 9);
-    return [start, end];
-  }
+  const visibleRange = gitVisibleRange;
 
   function drawSide(view, lines, which) {
     const [start, end] = visibleRange(view);
@@ -389,9 +409,7 @@ function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit =
       const y3 = segment.rightRow * gitDiffRow - rightTop;
       const y4 = (segment.rightRow + segment.rightRows) * gitDiffRow - rightTop;
       if (Math.max(y2, y4) < 0 || Math.min(y1, y3) > height) continue;
-      const mid = width / 2;
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', `M0 ${y1}C${mid} ${y1} ${mid} ${y3} ${width} ${y3}L${width} ${y4}C${mid} ${y4} ${mid} ${y2} 0 ${y2}Z`);
+      const path = gitBandPath(width, y1, y2, y3, y4);
       path.dataset.kind = gitChunkKind(segment.chunk);
       if (segment.index === current) path.dataset.current = '';
       paths.push(path);

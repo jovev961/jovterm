@@ -596,6 +596,7 @@ function initializeFileExplorer({ pane, tab, record, signal }) {
     const add = (symbol, label, action) => menu.push(actionRow(symbol, label, action));
     if (entry?.directory) add('folder', 'Go to Folder', () => navigate(entry.path));
     if (entry && !entry.directory) add('file', 'Open in File Viewer', () => openViewer(entry));
+    if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history' }));
     add('terminal', 'Open in Terminal', () => dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', directory));
     for (const [label, folder] of [['New File', false], ['New Folder', true]]) {
       add('plus', label, () => operation(async () => {
@@ -862,6 +863,9 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const region = fileElement('div', 'file-document');
   const gutter = fileElement('div', 'file-gutter');
   gutter.setAttribute('aria-hidden', 'true');
+  // Annotate: who last changed each line, beside the line numbers. Read lazily, never saved.
+  const annotation = fileElement('div', 'file-annotate');
+  annotation.hidden = true;
   const reading = fileElement('pre', 'file-source preview-content');
   reading.tabIndex = 0;
   const editor = fileElement('textarea', 'file-source');
@@ -874,7 +878,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   rendered.tabIndex = 0;
   const empty = widgetState();
   const status = widgetStatus();
-  region.append(gutter, reading, editor, rendered);
+  region.append(annotation, gutter, reading, editor, rendered);
   content.append(panel.element, findBar, region, empty.element, status.element);
   pane.append(content);
 
@@ -894,6 +898,10 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   let lineCount = 0;
   let findOffset = 0;
   let message = '';
+  let annotate = false;
+  let blame = null;
+  let blameTicket = 0;
+  let blameLoading = false;
   if (file?.text !== undefined) draft = file.text.replace(/\r\n/g, '\n');
 
   function dirty() { return dirtyFilePanes.has(pane); }
@@ -933,12 +941,104 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     numbers.style.transform = 'translateY(' + (4 - source.scrollTop % 20) + 'px)';
     numbers.textContent = Array.from({ length: Math.max(0, last - first) }, (_, index) => first + index + 1).join('\n');
     gutter.replaceChildren(numbers);
+    drawAnnotation(source, first, last);
+  }
+
+  // Annotate is shown in the Source view of a whole text file without unsaved edits.
+  function annotatable() {
+    return typeof file?.text === 'string' && !file.offset && !file.truncated && !follow && viewing === 'read' && !config.wrap && !dirty() && Boolean(config.path);
+  }
+
+  const annotateDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+  // One row per visible line: date and author on the first line of each run of the same commit,
+  // tinted by age within this file (newest strongest).
+  function drawAnnotation(source, first, last) {
+    if (annotation.hidden || !blame) { annotation.replaceChildren(); return; }
+    annotation.classList.toggle('narrow', region.clientWidth < 520);
+    const rows = fileElement('div');
+    rows.style.transform = 'translateY(' + (4 - source.scrollTop % 20) + 'px)';
+    const times = blame.commits.filter(commit => !commit.uncommitted && commit.time).map(commit => commit.time);
+    const newest = Math.max(...times, 0);
+    const oldest = Math.min(...times, newest);
+    for (let line = first; line < last; line++) {
+      const index = blame.lines[line] ?? -1;
+      const commit = blame.commits[index];
+      const row = fileElement('div', 'file-annotate-row');
+      if (commit) {
+        const age = commit.uncommitted ? 'new' : String(newest === oldest ? 0 : Math.round(4 * (newest - commit.time) / (newest - oldest)));
+        row.dataset.age = age;
+        if (line === first || blame.lines[line - 1] !== index) {
+          row.append(uiElement('span', 'file-annotate-date', commit.uncommitted ? '' : annotateDate.format(commit.time)), uiElement('span', 'file-annotate-author', commit.author));
+        }
+        row.title = commit.uncommitted ? 'Not committed yet' : [commit.hash.slice(0, 8) + ' · ' + commit.author, annotateDate.format(commit.time), commit.summary].join('\n');
+        if (!commit.uncommitted) row.onclick = () => dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history', hash: commit.hash });
+      }
+      rows.append(row);
+    }
+    annotation.replaceChildren(rows);
+  }
+
+  function syncAnnotation() {
+    const on = annotate && annotatable();
+    annotateButton.hidden = typeof file?.text !== 'string' || Boolean(file.offset) || file.truncated;
+    annotateButton.setAttribute('aria-pressed', String(annotate));
+    annotation.hidden = !on || !blame;
+    if (on && !blame && !blameLoading) loadBlame();
+  }
+
+  async function loadBlame() {
+    const ticket = ++blameTicket;
+    const target = config.path;
+    blameLoading = true;
+    message = 'Reading annotations…';
+    showStatus();
+    try {
+      const next = await fileApi.gitBlame(fileParent(target), { path: fileName(target) });
+      if (ticket !== blameTicket || !visible || target !== config.path) return;
+      blame = next;
+      message = '';
+      syncAnnotation();
+      drawGutter();
+      showStatus();
+    } catch (error) {
+      if (ticket !== blameTicket || !visible) return;
+      annotate = false;
+      message = 'Annotate: ' + errorText(error).replace(/^NOTREPO: /, '');
+      syncAnnotation();
+      showStatus();
+    } finally {
+      if (ticket === blameTicket) blameLoading = false;
+    }
+  }
+
+  function dropBlame() {
+    blameTicket++;
+    blameLoading = false;
+    blame = null;
+    annotation.hidden = true;
+    annotation.replaceChildren();
+  }
+
+  function toggleAnnotate() {
+    annotate = !annotate;
+    if (annotate && !annotatable()) {
+      if (dirty()) { annotate = false; message = 'Save or reload before annotating.'; showStatus(); syncAnnotation(); return; }
+      follow = false;
+      if (config.wrap) { config.wrap = false; layoutChanged(); }
+      viewing = 'read';
+      render();
+      return;
+    }
+    if (!annotate) { dropBlame(); if (message === 'Reading annotations…') message = ''; showStatus(); }
+    syncAnnotation();
+    drawGutter();
   }
 
   function updateDraft(value) {
     draft = value;
     if (draft === file?.text?.replace(/\r\n/g, '\n')) dirtyFilePanes.delete(pane);
-    else dirtyFilePanes.add(pane);
+    else { dirtyFilePanes.add(pane); if (blame) dropBlame(); }
     message = '';
     recount();
     drawGutter();
@@ -981,7 +1081,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     reading.classList.toggle('wrap', config.wrap && text);
     rendered.replaceChildren();
     reading.replaceChildren();
-    if (!file) { showStatus(); return; }
+    if (!file) { syncAnnotation(); showStatus(); return; }
     if (file.image) {
       const image = fileElement('img');
       image.src = file.image;
@@ -1007,11 +1107,13 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       if (follow) reading.scrollTop = reading.scrollHeight;
     }
     recount();
+    syncAnnotation();
     drawGutter();
     showStatus();
   }
 
   function apply(next) {
+    dropBlame();
     file = next;
     draft = next.text?.replace(/\r\n/g, '\n') ?? '';
     stale = false;
@@ -1084,8 +1186,10 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       const text = current.eol === 'crlf' ? snapshot.replaceAll('\n', '\r\n') : snapshot;
       const result = await fileApi.fsWrite(current.path, text, current.revision, current.encoding);
       file = { ...current, ...result, text };
+      dropBlame();
       updateDraft(draft);
       message = 'Saved';
+      syncAnnotation();
     } catch (error) { message = errorText(error); }
     finally {
       saving = false;
@@ -1135,6 +1239,8 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const markdownButton = toolButton('markdownLine', 'Rendered Markdown', () => setMode('markdown'), false);
   const editButton = toolButton('edit', 'Edit', () => setMode('edit'), false);
   const saveButton = toolButton('save', 'Save (Ctrl+S)', save);
+  const annotateButton = toolButton('annotate', 'Annotate with Git blame', toggleAnnotate, false);
+  const historyButton = button('Show Git History', () => { if (config.path) dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history' }); });
   const formatButton = button('Format', () => {
     try {
       const next = /\.json$/i.test(file.name) ? formatFileJson(draft) : formatFileXml(draft);
@@ -1189,8 +1295,9 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   }
   const findButton = toolButton('search', 'Find (Ctrl+F)', toggleFind, false);
   const closeFind = toolButton('close', 'Close find (Escape)', () => { toggleFind(); focusDocument(); });
-  paneTools(pane).append(openButton, readButton, markdownButton, editButton, saveButton, findButton, panel.button);
-  panel.element.append(wrapSwitch, followSwitch, uiActions(reloadButton, formatButton, copyButton));
+  paneTools(pane).append(openButton, readButton, markdownButton, editButton, saveButton, annotateButton, findButton, panel.button);
+  panel.element.append(wrapSwitch, followSwitch, uiActions(reloadButton, formatButton, copyButton, historyButton));
+  pane.addEventListener('file-annotate', () => { if (file && !annotateButton.hidden) toggleAnnotate(); });
   findBar.append(icon('search'), field, nextButton, replacement, replaceButton, closeFind);
   findBar.hidden = true;
   field.oninput = () => { findOffset = 0; };
@@ -1219,6 +1326,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     visible = false;
     panel.close();
     generation++;
+    dropBlame();
     watcher.set([]);
     observer.disconnect();
     queued = queuedDiscard = false;

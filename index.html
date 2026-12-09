@@ -239,6 +239,22 @@
     </footer>
   </form>
 </dialog>
+<dialog id="backgrounds-dialog" class="sheet backgrounds" closedby="any" aria-labelledby="backgrounds-heading" aria-describedby="backgrounds-description">
+  <header class="sheet-head">
+    <div><h2 id="backgrounds-heading">Saved backgrounds</h2><p id="backgrounds-description">Images and videos you added stay on this PC until you delete them.</p></div>
+    <button type="button" data-dismiss="backgrounds-dialog" data-icon="close" title="Close" aria-label="Close saved backgrounds"></button>
+  </header>
+  <div class="sheet-fields">
+    <ul id="backgrounds-list" class="backgrounds-list" aria-label="Saved backgrounds"></ul>
+    <p id="backgrounds-empty" class="backgrounds-empty" hidden>No saved backgrounds yet. Add one from a link or a file.</p>
+  </div>
+  <footer class="sheet-foot">
+    <output id="backgrounds-summary" class="form-status"></output>
+    <button id="backgrounds-link" type="button">From Link…</button>
+    <button id="backgrounds-choose" type="button">Choose File…</button>
+    <button type="button" data-dismiss="backgrounds-dialog">Close</button>
+  </footer>
+</dialog>
 <dialog id="preferences" class="sheet" closedby="any" aria-labelledby="settings-title" aria-describedby="settings-description">
   <header class="sheet-head">
     <div><h2 id="settings-title">Settings</h2><p id="settings-description">Changes apply right away and are saved on this PC.</p></div>
@@ -257,7 +273,7 @@
         <label><span>Show directory in status bar</span><input id="show-cwd" name="show-cwd" type="checkbox" role="switch"></label>
         <label><span>Show terminal dimensions in status bar</span><input id="show-grid" name="show-grid" type="checkbox" role="switch"></label>
         <h4>Background</h4>
-        <div class="setting-row"><span>Image or video<small id="background-name">None. Tabs can also choose their own from the tab menu.</small></span><span class="setting-controls"><button id="background-clear" type="button">Remove</button><button id="background-link" type="button">From Link…</button><button id="background-choose" type="button">Choose…</button></span></div>
+        <div class="setting-row"><span>Image or video<small id="background-name">None. Tabs can also choose their own from the tab menu.</small></span><span class="setting-controls"><button id="background-clear" type="button">Remove</button><button id="background-library" type="button">Saved…</button><button id="background-link" type="button">From Link…</button><button id="background-choose" type="button">Choose…</button></span></div>
         <label>Fit <select id="background-fit" name="background-fit"><option value="cover">Fill</option><option value="contain">Fit</option><option value="center">Center</option><option value="tile">Tile</option></select></label>
         <label><span>Rotate<small>Turns the background showing now, for files saved sideways.</small></span><select id="background-rotate" name="background-rotate"><option value="0">None</option><option value="90">90° right</option><option value="180">180°</option><option value="270">90° left</option></select></label>
         <label><span>Block background<small>Only the fill behind text. Text and icons stay solid.</small></span><span class="range"><input id="background-opacity" name="background-opacity" type="range" min="0" max="100" step="1"><output id="background-opacity-value" for="background-opacity"></output></span></label>
@@ -302,7 +318,13 @@
 <script src="file-widgets.js" defer></script>
 <script src="git-diff.js" defer></script>
 <script src="git-diff-view.js" defer></script>
+<script src="git-merge-view.js" defer></script>
 <script src="git-branches.js" defer></script>
+<script src="git-graph.js" defer></script>
+<script src="git-log.js" defer></script>
+<script src="git-stash.js" defer></script>
+<script src="git-rebase.js" defer></script>
+<script src="git-setup.js" defer></script>
 <script src="git-widget.js" defer></script>
 <script src="renderer.js" defer></script>
 </html>

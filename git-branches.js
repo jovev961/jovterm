@@ -13,8 +13,9 @@ function gitBranchNameValid(name) {
 }
 
 // Flattens branches into popup rows. Without a query: Recent, then Local and Remote, each with
-// favourites first and the rest in folders by prefix. With a query: every match by full name.
-// `toggled` holds folder keys whose default open state the user flipped.
+// favourites first and the rest in folders by prefix, then Tags in one folder that starts closed.
+// With a query: every match by full name. `toggled` holds folder keys whose default open state the
+// user flipped.
 function gitBranchRows(refs, { query = '', favorites = [], toggled = new Set() } = {}) {
   const rows = [];
   const favored = new Set(favorites);
@@ -23,10 +24,11 @@ function gitBranchRows(refs, { query = '', favorites = [], toggled = new Set() }
   const local = new Map(refs.local.map(branch => [branch.name, branch]));
   const branchRow = (kind, name, depth, label = name) => ({
     type: 'branch', kind, name, label, depth, key: kind + ':' + name,
-    favorite: favored.has(name), current: kind === 'local' && name === refs.current, branch: kind === 'local' ? local.get(name) : undefined,
+    favorite: kind !== 'tag' && favored.has(name), current: kind === 'local' && name === refs.current, branch: kind === 'local' ? local.get(name) : undefined,
   });
+  const tags = refs.tags || [];
   if (words.length) {
-    const found = [['Local', 'local', refs.local.map(branch => branch.name)], ['Remote', 'remote', refs.remote.map(branch => branch.name)]];
+    const found = [['Local', 'local', refs.local.map(branch => branch.name)], ['Remote', 'remote', refs.remote.map(branch => branch.name)], ['Tags', 'tag', tags]];
     for (const [title, kind, names] of found) {
       const hits = names.filter(matches).sort((a, b) => Number(favored.has(b)) - Number(favored.has(a)) || a.localeCompare(b));
       if (!hits.length) continue;
@@ -75,7 +77,82 @@ function gitBranchRows(refs, { query = '', favorites = [], toggled = new Set() }
     // Remotes start open; folders inside them start closed, since remotes often hold many branches.
     tree('remote', refs.remote.map(branch => branch.name), depth => depth === 0);
   }
+  if (tags.length) {
+    // Repositories often have hundreds of tags, newest first; they stay folded until asked for.
+    rows.push({ type: 'section', label: 'Tags', key: 'section:tag' });
+    const key = 'folder:tag:';
+    const open = toggled.has(key);
+    rows.push({ type: 'folder', kind: 'tag', label: 'All tags', depth: 0, key, open, count: tags.length });
+    if (open) for (const name of tags) rows.push(branchRow('tag', name, 1));
+  }
   return rows;
+}
+
+// A compact form: title and detail, an optional mono input with validation, extra controls, an inline
+// message, then the primary action and Cancel. `action(value)` returning false keeps the form open;
+// a thrown error shows in the message. Used by the branch popup and the Log view.
+function gitForm({ id, title, detail, label, value = '', placeholder, hint, submit, action, check, options = [], extra = [], onCancel, onDone }) {
+  const element = uiElement('form', 'git-branches-form');
+  element.noValidate = true;
+  const heading = uiElement('div', 'git-branches-title');
+  heading.append(uiElement('strong', '', title));
+  if (detail) heading.append(uiElement('small', '', detail));
+  element.append(heading);
+  let input;
+  if (label) {
+    input = uiElement('input', 'mono');
+    input.value = value;
+    input.placeholder = placeholder || '';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', label);
+    if (options.length) {
+      const datalist = uiElement('datalist');
+      datalist.id = id + '-options';
+      for (const option of options.slice(0, 600)) datalist.append(new Option(option));
+      input.setAttribute('list', datalist.id);
+      element.append(datalist);
+    }
+    const field = uiElement('label', 'git-branches-field');
+    field.append(uiElement('span', '', label), input);
+    element.append(field);
+  }
+  const message = uiElement('p', 'form-status');
+  message.setAttribute('aria-live', 'polite');
+  const go = Object.assign(button(submit, () => {}), { type: 'submit', className: 'primary' });
+  const cancel = button('Cancel', () => onCancel());
+  const current = () => (input ? input.value.trim() : '');
+  const validate = () => {
+    const problem = check ? check(current()) : '';
+    message.textContent = problem || hint?.(current()) || '';
+    if (problem) message.dataset.error = '';
+    else delete message.dataset.error;
+    go.disabled = Boolean(problem) || (input ? !current() : false);
+    return !problem;
+  };
+  input?.addEventListener('input', validate);
+  element.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!validate() || go.disabled) return;
+    go.disabled = true;
+    try {
+      const done = await action(current(), element);
+      if (done !== false) onDone();
+      else go.disabled = false;
+    } catch (error) {
+      message.textContent = errorText(error);
+      message.dataset.error = '';
+      go.disabled = false;
+    }
+  });
+  element.append(...extra, message, uiActions(go, cancel));
+  validate();
+  return {
+    element, validate,
+    focus() {
+      if (input) { input.focus(); input.select(); } else go.focus();
+    },
+  };
 }
 
 function gitBranchPopup(host) {
@@ -123,9 +200,13 @@ function gitBranchPopup(host) {
     { key: 'update', icon: 'update', label: 'Update Project…', shortcut: 'Ctrl+T', run: () => host.update(), disabled: !host.canUpdate() },
     { key: 'commit', icon: 'edit', label: 'Commit…', shortcut: 'Ctrl+K', run: () => host.commit() },
     { key: 'push', icon: 'push', label: 'Push…', shortcut: 'Ctrl+Shift+K', run: () => host.push(), disabled: !refs?.current },
+    { key: 'stash', icon: 'stack', label: 'Stash Changes…', run: () => host.stash() },
+    { key: 'unstash', icon: 'stack', label: 'Unstash…', shortcut: 'Alt+8', run: () => host.unstash() },
     { key: 'new', icon: 'plus', label: 'New Branch…', shortcut: 'Ctrl+Alt+N', run: () => newBranch() },
     { key: 'worktree', icon: 'folder', label: 'New Worktree…', run: () => newWorktree() },
     { key: 'revision', icon: 'tag', label: 'Checkout Tag or Revision…', run: () => checkoutRevision() },
+    { key: 'push-tags', icon: 'push', label: 'Push All Tags', run: () => pushTags(), disabled: !refs?.tags?.length || !refs?.remotes?.length },
+    { key: 'remotes', icon: 'remote', label: 'Manage Remotes…', run: () => host.manageRemotes() },
   ];
 
   function render() {
@@ -143,7 +224,7 @@ function gitBranchPopup(host) {
       if (row.type === 'branch' && ++shown > gitBranchRowLimit) { hidden++; continue; }
       nodes.push(rowNode(row, words));
     }
-    if (hidden) nodes.push(uiElement('p', 'git-branches-note', hidden + ' more branches. Type to narrow the list.'));
+    if (hidden) nodes.push(uiElement('p', 'git-branches-note', hidden + ' more branches and tags. Type to narrow the list.'));
     if (!refs) nodes.push(uiElement('p', 'git-branches-note', 'Loading branches…'));
     else if (words.length && rows.every(row => row.type === 'action' || row.type === 'separator')) nodes.push(uiElement('p', 'git-branches-note', 'No branches match.'));
     list.replaceChildren(...nodes);
@@ -194,6 +275,11 @@ function gitBranchPopup(host) {
       node.append(icon(row.open ? 'down' : 'right'), icon('folder'));
       text.textContent = row.label;
       node.append(text, uiElement('small', 'git-branch-count', String(row.count)));
+    } else if (row.kind === 'tag') {
+      node.append(uiElement('span', 'git-branch-star'), icon('tag'));
+      highlight(text, row.label, words);
+      node.append(text);
+      node.setAttribute('aria-label', row.name + ', tag');
     } else {
       const star = uiElement('span', 'git-branch-star');
       star.dataset.on = String(row.favorite);
@@ -260,6 +346,7 @@ function gitBranchPopup(host) {
 
   // The submenu for one branch; its items depend on whether it is current, local or remote.
   function branchMenu(row, node) {
+    if (row.kind === 'tag') { tagMenu(row, node); return; }
     const current = refs.current;
     const name = row.name;
     const quote = value => '‘' + value + '’';
@@ -278,6 +365,7 @@ function gitBranchPopup(host) {
       add('merge', 'Rebase ' + quote(current) + ' onto ' + quote(name), () => integrate({ action: 'rebase', ref: name }), busy);
       add('merge', 'Merge ' + quote(name) + ' into ' + quote(current), () => integrate({ action: 'merge', ref: name }), busy);
     }
+    add('compare', 'Show Diff with Working Tree', () => { close(); host.diffWithWorkingTree(name); });
     if (row.kind === 'local') {
       if (row.current) add('update', 'Update', () => host.update(), !host.canUpdate());
       else add('update', 'Update', () => host.remote('Updating ' + name, op => api.gitBranchUpdate(host.root(), op, name), () => 'Updated ' + name + ' from ' + row.branch.upstream + '.'), !row.branch?.upstream || row.branch?.gone);
@@ -291,6 +379,54 @@ function gitBranchPopup(host) {
     showMenu(submenu, items, bounds.right - 8, bounds.top, node);
     const reopen = () => { if (!submenu.matches(':popover-open') && popup.matches(':popover-open')) search.focus(); };
     submenu.addEventListener('toggle', reopen, { once: true });
+  }
+
+  // A tag: check it out, branch from it, push it to or delete it on each remote, or delete it here.
+  function tagMenu(row, node) {
+    const name = row.name;
+    const remotes = refs.remotes || [];
+    const items = [];
+    const add = (glyph, label, action, disabled) => {
+      const item = actionRow(glyph, label, action);
+      item.disabled = Boolean(disabled);
+      items.push(item);
+    };
+    add('branch', 'Checkout', () => checkoutTag(name), Boolean(refs.operation));
+    add('plus', 'New Branch from ‘' + name + '’…', () => newBranch(name));
+    add('compare', 'Show Diff with Working Tree', () => { close(); host.diffWithWorkingTree(name); });
+    if (!remotes.length) add('push', 'Push', () => {}, true);
+    for (const remote of remotes) add('push', remotes.length > 1 ? 'Push to ' + remote : 'Push', () => pushTag(name, remote));
+    add('stack', 'Copy Name', () => { window.jov.writeClipboard(name); host.status('Copied the tag name ' + name + '.', 'info'); });
+    add('close', 'Delete…', () => deleteTag(name));
+    for (const remote of remotes) add('close', 'Delete on ' + remote + '…', () => deleteTag(name, remote));
+    const bounds = node.getBoundingClientRect();
+    showMenu(submenu, items, bounds.right - 8, bounds.top, node);
+    const reopen = () => { if (!submenu.matches(':popover-open') && popup.matches(':popover-open')) search.focus(); };
+    submenu.addEventListener('toggle', reopen, { once: true });
+  }
+
+  async function checkoutTag(name) {
+    if (!await host.saveEdits()) return;
+    const result = await host.run(() => api.gitCheckout(host.root(), { kind: 'revision', name, hooks: config.hooks }));
+    if (!result || result.result === 'cancelled') return;
+    host.status(checkoutText(result, name + ' (detached HEAD)'), result.stashConflicts ? 'error' : undefined);
+  }
+
+  function pushTag(name, remote) {
+    return host.remote('Pushing ' + name, op => api.gitTagPush(host.root(), op, { name, remote, hooks: config.hooks }), result => 'Pushed the tag ' + name + ' to ' + result.remote + '.');
+  }
+
+  function pushTags() {
+    return host.remote('Pushing tags', op => api.gitTagPush(host.root(), op, { all: true, hooks: config.hooks }), result => 'Pushed all tags to ' + result.remote + '.');
+  }
+
+  async function deleteTag(name, remote) {
+    if (remote) {
+      await host.remote('Deleting ' + name + ' on ' + remote, op => api.gitTagDelete(host.root(), op, { name, remote }), done => (done ? 'Deleted the tag ' + name + ' on ' + remote + '.' : ''));
+      return;
+    }
+    const done = await host.run(() => api.gitTagDelete(host.root(), null, { name }));
+    if (done) host.status('Deleted the tag ' + name + '.');
   }
 
   submenu.addEventListener('keydown', event => {
@@ -404,60 +540,11 @@ function gitBranchPopup(host) {
     showList();
   });
 
-  function form({ title, detail, label, value = '', placeholder, hint, submit, action, check, options = [], extra = [] }) {
-    const element = uiElement('form', 'git-branches-form');
-    element.noValidate = true;
-    const heading = uiElement('div', 'git-branches-title');
-    heading.append(uiElement('strong', '', title));
-    if (detail) heading.append(uiElement('small', '', detail));
-    const input = uiElement('input', 'mono');
-    input.value = value;
-    input.placeholder = placeholder || '';
-    input.spellcheck = false;
-    input.autocomplete = 'off';
-    input.setAttribute('aria-label', label);
-    if (options.length) {
-      const datalist = uiElement('datalist');
-      datalist.id = id + '-options';
-      for (const option of options.slice(0, 600)) datalist.append(new Option(option));
-      input.setAttribute('list', datalist.id);
-      element.append(datalist);
-    }
-    const field = uiElement('label', 'git-branches-field');
-    field.append(uiElement('span', '', label), input);
-    const message = uiElement('p', 'form-status');
-    message.setAttribute('aria-live', 'polite');
-    const go = Object.assign(button(submit, () => {}), { type: 'submit', className: 'primary' });
-    const cancel = button('Cancel', () => showList());
-    const validate = () => {
-      const problem = check ? check(input.value.trim()) : '';
-      message.textContent = problem || hint?.(input.value.trim()) || '';
-      if (problem) message.dataset.error = '';
-      else delete message.dataset.error;
-      go.disabled = Boolean(problem) || !input.value.trim();
-      return !problem;
-    };
-    input.addEventListener('input', validate);
-    element.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (!validate() || go.disabled) return;
-      go.disabled = true;
-      try {
-        const done = await action(input.value.trim(), element);
-        if (done !== false) close();
-        else go.disabled = false;
-      } catch (error) {
-        message.textContent = errorText(error);
-        message.dataset.error = '';
-        go.disabled = false;
-      }
-    });
-    element.append(heading, field, ...extra, message, uiActions(go, cancel));
-    showView(element);
-    validate();
-    input.focus();
-    input.select();
-    return element;
+  function form(options) {
+    const built = gitForm({ ...options, id, onCancel: () => showList(), onDone: () => close() });
+    showView(built.element);
+    built.focus();
+    return built.element;
   }
 
   const localNames = () => new Set(refs.local.map(branch => branch.name));
@@ -586,7 +673,7 @@ function gitBranchPopup(host) {
   }
 
   function checkoutText(result, target) {
-    if (result.stashConflicts) return 'Checked out ' + target + '. Your local changes conflict with it and are kept in the stash.';
+    if (result.stashConflicts) return 'Checked out ' + target + '. Your local changes conflict with it and are kept in the stash (see Stashes).';
     return 'Checked out ' + target + (result.smart ? ', keeping local changes.' : '.');
   }
 
@@ -627,6 +714,7 @@ function gitBranchPopup(host) {
 
   return {
     open, close, newBranch,
+    pushTags: () => pushTags(),
     get isOpen() { return popup.matches(':popover-open'); },
     dispose() {
       ticket++;

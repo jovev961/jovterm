@@ -293,9 +293,141 @@ function gitRevertEdit(text, chunk, leftLines) {
   return { start, end, text: insert };
 }
 
+// Three-way merge for the conflict resolver. Both sides are compared with the base; changes from one
+// side apply on their own, and changes from both sides whose base ranges overlap or touch form one
+// block: 'same' when both made the same change, otherwise a 'conflict'. Blocks cover the base in
+// order, with 'equal' runs between them; ranges are [start, end) line indexes into each version.
+function gitMerge3(baseText, yoursText, theirsText, whitespace = 'none', budget = gitDiffLimits) {
+  const toYours = gitDiffLines(baseText, yoursText, whitespace, budget);
+  const toTheirs = gitDiffLines(baseText, theirsText, whitespace, budget);
+  const base = toYours.left;
+  const yours = toYours.right;
+  const theirs = toTheirs.right;
+  const changes = [
+    ...toYours.chunks.map(chunk => ({ side: 'yours', chunk })),
+    ...toTheirs.chunks.map(chunk => ({ side: 'theirs', chunk })),
+  ].sort((a, b) => a.chunk.leftStart - b.chunk.leftStart || a.chunk.leftEnd - b.chunk.leftEnd);
+  const blocks = [];
+  // Line offset of each side against the base, after the changes handled so far.
+  const delta = { yours: 0, theirs: 0 };
+  let position = 0;
+  const equal = end => {
+    if (end <= position) return;
+    blocks.push({ kind: 'equal', base: [position, end], yours: [position + delta.yours, end + delta.yours], theirs: [position + delta.theirs, end + delta.theirs] });
+  };
+  for (let index = 0; index < changes.length;) {
+    let start = changes[index].chunk.leftStart;
+    let end = changes[index].chunk.leftEnd;
+    const group = [changes[index++]];
+    while (index < changes.length && changes[index].chunk.leftStart <= end) {
+      end = Math.max(end, changes[index].chunk.leftEnd);
+      group.push(changes[index++]);
+    }
+    equal(start);
+    const range = side => {
+      const own = group.filter(change => change.side === side);
+      const growth = own.reduce((sum, { chunk }) => sum + (chunk.rightEnd - chunk.rightStart) - (chunk.leftEnd - chunk.leftStart), 0);
+      const from = start + delta[side];
+      delta[side] += growth;
+      return [from, end + delta[side]];
+    };
+    const sides = new Set(group.map(change => change.side));
+    const block = { base: [start, end], yours: range('yours'), theirs: range('theirs') };
+    if (sides.size === 1) block.kind = sides.has('yours') ? 'yours' : 'theirs';
+    else {
+      const key = (lines, [from, to]) => lines.slice(from, to).map(line => gitLineKey(line, whitespace)).join('\n');
+      block.kind = key(yours, block.yours) === key(theirs, block.theirs) ? 'same' : 'conflict';
+    }
+    blocks.push(block);
+    position = end;
+  }
+  equal(base.length);
+  return { base, yours, theirs, blocks, approximate: toYours.approximate || toTheirs.approximate };
+}
+
+// The starting result: unchanged lines, every non-conflicting change applied, and the base lines where
+// both sides conflict. Returns the LF text, each block's result range and the per-side choices.
+function gitMergeInitial(model, yoursText = '') {
+  const lines = [];
+  const ranges = model.blocks.map(block => {
+    const start = lines.length;
+    const [side, from, to] = block.kind === 'theirs' ? ['theirs', ...block.theirs]
+      : block.kind === 'conflict' ? ['base', ...block.base] : ['yours', ...block.yours];
+    lines.push(...model[side].slice(from, to));
+    return [start, lines.length];
+  });
+  const open = yoursText !== '' && !/\n$/.test(yoursText);
+  const text = lines.join('\n') + (lines.length && !open ? '\n' : '');
+  const states = model.blocks.map(block => ({
+    yours: block.kind === 'yours' || block.kind === 'same' ? 'taken' : block.kind === 'conflict' ? 'pending' : 'none',
+    theirs: block.kind === 'theirs' || block.kind === 'same' ? 'taken' : block.kind === 'conflict' ? 'pending' : 'none',
+    edited: false,
+  }));
+  return { text, ranges, states };
+}
+
+// Result ranges after the result text changed from `before` to `after`. A block whose lines the edit
+// touched is marked `touched`; an empty block (a conflict between two insertions) is touched by text
+// inserted at its position and grows to hold it.
+function gitMergeRemap(ranges, before, after, budget = gitDiffLimits) {
+  const { chunks } = gitDiffLines(before, after, 'none', budget);
+  const shift = (position, empty, isEnd) => {
+    let offset = 0;
+    for (const chunk of chunks) {
+      if (chunk.leftStart > position) break;
+      const insertion = chunk.leftStart === chunk.leftEnd;
+      if (insertion && chunk.leftStart === position) {
+        // Text inserted at a boundary belongs to an empty block, and otherwise to its neighbour.
+        if (empty ? !isEnd : isEnd) break;
+        offset += chunk.rightEnd - chunk.rightStart;
+        continue;
+      }
+      if (chunk.leftEnd <= position) { offset += (chunk.rightEnd - chunk.rightStart) - (chunk.leftEnd - chunk.leftStart); continue; }
+      return isEnd ? chunk.rightEnd : chunk.rightStart;
+    }
+    return position + offset;
+  };
+  return ranges.map(([start, end]) => {
+    const empty = start === end;
+    const touched = chunks.some(chunk => (chunk.leftStart < end && chunk.leftEnd > start)
+      || (chunk.leftStart === chunk.leftEnd && (empty ? chunk.leftStart === start : chunk.leftStart > start && chunk.leftStart < end))
+      || (empty && chunk.leftStart <= start && chunk.leftEnd > start));
+    const from = shift(start, empty, false);
+    return { range: [from, Math.max(from, shift(end, empty, true))], touched };
+  });
+}
+
+// The edit that replaces one block's result lines in an LF result text: { start, end, text }.
+function gitMergeApply(text, [start, end], lines) {
+  return gitRevertEdit(text, { leftStart: 0, leftEnd: lines.length, rightStart: start, rightEnd: end }, lines);
+}
+
+// Aligned display rows for the three merge panes, shaped for gitSideRow and gitSharedRow with the sides
+// 'yours', 'result' and 'theirs'.
+function gitMergeSegments(model, ranges) {
+  const segments = [];
+  const rows = { yours: 0, result: 0, theirs: 0 };
+  let sharedRow = 0;
+  model.blocks.forEach((block, index) => {
+    const counts = { yours: block.yours[1] - block.yours[0], result: ranges[index][1] - ranges[index][0], theirs: block.theirs[1] - block.theirs[0] };
+    const segment = { index, kind: block.kind === 'equal' && counts.yours === counts.result && counts.result === counts.theirs ? 'equal' : 'chunk', sharedRow };
+    for (const side of ['yours', 'result', 'theirs']) {
+      segment[side + 'Row'] = rows[side];
+      segment[side + 'Rows'] = counts[side];
+      rows[side] += counts[side];
+    }
+    segment.sharedRows = Math.max(counts.yours, counts.result, counts.theirs);
+    sharedRow += segment.sharedRows;
+    segments.push(segment);
+  });
+  if (!segments.length) segments.push({ index: -1, kind: 'equal', sharedRow: 0, sharedRows: 0, yoursRow: 0, yoursRows: 0, resultRow: 0, resultRows: 0, theirsRow: 0, theirsRows: 0 });
+  return { segments, yoursRows: rows.yours, resultRows: rows.result, theirsRows: rows.theirs, sharedRows: sharedRow };
+}
+
 if (typeof module === 'object' && module.exports) {
   module.exports = {
     gitSplitLines, gitMyers, gitDiffLines, gitChunkKind, gitWordDiff, gitDiffSegments, gitSideRow, gitSharedRow, gitDiffLimits,
     gitSplitKeep, gitChunkSignatures, gitChunkGroups, gitComposeText, gitRevertEdit,
+    gitMerge3, gitMergeInitial, gitMergeRemap, gitMergeApply, gitMergeSegments,
   };
 }

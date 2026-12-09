@@ -160,3 +160,77 @@ test('reverting a chunk restores the base lines in the working text', () => {
   assert.equal(revert('', 'new\n', 0), '');
   assert.equal(revert('old\n', '', 0), 'old\n');
 });
+
+const merge = require('../git-diff');
+
+test('three-way merge applies one-sided changes and finds conflicts', () => {
+  const base = 'a\nb\nc\nd\ne\nf\ng\n';
+  const yours = 'A\nb\nc\nD mine\ne\nf\ng\n';
+  const theirs = 'a\nb\nc\nD theirs\ne\nf\nG\n';
+  const model = merge.gitMerge3(base, yours, theirs);
+  assert.deepEqual(model.blocks.map(block => block.kind), ['yours', 'equal', 'conflict', 'equal', 'theirs']);
+  assert.deepEqual(model.blocks[2], { kind: 'conflict', base: [3, 4], yours: [3, 4], theirs: [3, 4] });
+  const initial = merge.gitMergeInitial(model, yours);
+  assert.equal(initial.text, 'A\nb\nc\nd\ne\nf\nG\n');
+  assert.deepEqual(initial.ranges, [[0, 1], [1, 3], [3, 4], [4, 6], [6, 7]]);
+  assert.deepEqual(initial.states.map(state => state.yours), ['taken', 'none', 'pending', 'none', 'none']);
+});
+
+test('three-way merge treats identical and adjacent changes', () => {
+  const same = merge.gitMerge3('a\nb\nc\n', 'a\nX\nc\n', 'a\nX\nc\n');
+  assert.deepEqual(same.blocks.map(block => block.kind), ['equal', 'same', 'equal']);
+  assert.equal(merge.gitMergeInitial(same).text, 'a\nX\nc\n');
+  // Changes on neighbouring lines touch, so they conflict, as in Git.
+  const adjacent = merge.gitMerge3('a\nb\nc\nd\n', 'a\nB\nc\nd\n', 'a\nb\nC\nd\n');
+  assert.deepEqual(adjacent.blocks.map(block => block.kind), ['equal', 'conflict', 'equal']);
+  assert.deepEqual(adjacent.blocks[1].base, [1, 3]);
+  assert.deepEqual(adjacent.blocks[1].yours, [1, 3]);
+  // Lines added and removed shift the other side's ranges.
+  const shifted = merge.gitMerge3('a\nb\nc\nd\ne\n', 'new\na\nb\nc\nd\ne\n', 'a\nb\nc\nd\n');
+  assert.deepEqual(shifted.blocks.map(block => [block.kind, block.yours, block.theirs]),
+    [['yours', [0, 1], [0, 0]], ['equal', [1, 5], [0, 4]], ['theirs', [5, 6], [4, 4]]]);
+  assert.equal(merge.gitMergeInitial(shifted).text, 'new\na\nb\nc\nd\n');
+});
+
+test('three-way merge handles both-added files, line endings and a missing final newline', () => {
+  const added = merge.gitMerge3('', 'one\n', 'two\n');
+  assert.deepEqual(added.blocks.map(block => [block.kind, block.base]), [['conflict', [0, 0]]]);
+  assert.equal(merge.gitMergeInitial(added).text, '');
+  const crlf = merge.gitMerge3('a\r\nb\r\n', 'a\r\nB\r\n', 'a\r\nb\r\n');
+  assert.deepEqual(crlf.blocks.map(block => block.kind), ['equal', 'yours']);
+  assert.equal(merge.gitMergeInitial(merge.gitMerge3('a\nb', 'a\nB', 'a\nb'), 'a\nB').text, 'a\nB');
+  const budget = { ...merge.gitDiffLimits, maxEdits: 0 };
+  const rough = merge.gitMerge3('a\nb\nc\n', 'a\nX\nc\n', 'a\nY\nc\n', 'none', budget);
+  assert.equal(rough.approximate, true);
+  assert.deepEqual(rough.blocks.map(block => block.kind), ['equal', 'conflict', 'equal']);
+});
+
+test('result ranges follow edits and mark touched blocks', () => {
+  const ranges = [[0, 1], [1, 3], [3, 4], [4, 4], [4, 6]];
+  const before = 'a\nb\nc\nd\ne\nf\n';
+  // A line inserted above shifts every later block.
+  assert.deepEqual(merge.gitMergeRemap(ranges, before, 'top\n' + before).map(entry => entry.range), [[1, 2], [2, 4], [4, 5], [5, 5], [5, 7]]);
+  // Editing a line inside a block touches only that block.
+  const edited = merge.gitMergeRemap(ranges, before, 'a\nb\nc\nD!\ne\nf\n');
+  assert.deepEqual(edited.map(entry => entry.touched), [false, false, true, false, false]);
+  // Text typed at an empty block's position belongs to it.
+  const grown = merge.gitMergeRemap(ranges, before, 'a\nb\nc\nd\nnew\ne\nf\n');
+  assert.deepEqual(grown[3], { range: [4, 5], touched: true });
+  assert.deepEqual(grown[4].range, [5, 7]);
+  assert.equal(grown[2].touched, false);
+});
+
+test('merge edits replace a block and segments align the three panes', () => {
+  const text = 'a\nbase\nc\n';
+  const edit = merge.gitMergeApply(text, [1, 2], ['mine', 'more']);
+  assert.equal(text.slice(0, edit.start) + edit.text + text.slice(edit.end), 'a\nmine\nmore\nc\n');
+  const append = merge.gitMergeApply('a\nc', [1, 1], ['b']);
+  assert.equal('a\nc'.slice(0, append.start) + append.text + 'a\nc'.slice(append.end), 'a\nb\nc');
+  const model = merge.gitMerge3('a\nb\nc\n', 'a\nB\nB2\nc\n', 'a\nc\n');
+  const layout = merge.gitMergeSegments(model, merge.gitMergeInitial(model).ranges);
+  assert.deepEqual(layout.segments.map(segment => [segment.kind, segment.yoursRows, segment.resultRows, segment.theirsRows, segment.sharedRows]),
+    [['equal', 1, 1, 1, 1], ['chunk', 2, 1, 0, 2], ['equal', 1, 1, 1, 1]]);
+  assert.equal(layout.sharedRows, 4);
+  assert.equal(gitSideRow(layout, 3, 'theirs'), 1);
+  assert.equal(gitSharedRow(layout, 2, 'yours'), 2);
+});
