@@ -317,6 +317,20 @@ let gitService;
         await clickBox('webui/src/package-lock.json');
         await typeMessage('Bump the web UI version');
         await button('Commit and Push');
+        // The commit is made first; Push Commits then shows where it goes and what will be sent.
+        await until('document.querySelector("dialog.git-push[open] .git-push-commit")', 'push dialog');
+        assert.equal(git('log', '-1', '--format=%s').trim(), 'Bump the web UI version');
+        assert.equal(await js('document.querySelector("dialog.git-push .git-push-target").textContent'), 'develop→origin/develop');
+        const pushing = await js('[...document.querySelectorAll("dialog.git-push .git-push-subject")].map(node => node.textContent)');
+        assert.equal(pushing[0], 'Bump the web UI version');
+        await until('[...document.querySelectorAll("dialog.git-push .git-log-file")].some(node => node.title.startsWith("webui/src/package-lock.json"))', 'push dialog files');
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          await shot('git-push-' + theme);
+        }
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+        assert.equal(execFileSync('git', ['-C', remote, 'log', '-1', '--format=%s', 'develop'], { encoding: 'utf8' }).trim() === 'Bump the web UI version', false, 'nothing pushed before confirming');
+        await js('document.querySelector("dialog.git-push button.primary").click()');
         await until('gitPane.querySelector(".widget-status").textContent.includes("Pushed to origin/develop")', 'push result');
         assert.equal(execFileSync('git', ['-C', remote, 'log', '-1', '--format=%s', 'develop'], { encoding: 'utf8' }).trim(), 'Bump the web UI version');
         assert.equal(git('show', 'HEAD:src/app.js'), changed.join('\n') + '\n');
@@ -539,7 +553,7 @@ let gitService;
         await until(`!!document.querySelector('.git-branch-menu:popover-open')`, 'branch submenu');
         const items = await js(`[...document.querySelectorAll('.git-branch-menu button')].map(item => item.textContent + (item.disabled ? ' (off)' : ''))`);
         assert.deepEqual(items, ['Checkout', 'New Branch from \u2018develop\u2019…', 'Checkout and Rebase onto \u2018feature/ledger\u2019', 'Compare with \u2018feature/ledger\u2019',
-          'Rebase \u2018feature/ledger\u2019 onto \u2018develop\u2019', 'Merge \u2018develop\u2019 into \u2018feature/ledger\u2019', 'Show Diff with Working Tree', 'Update', 'Push', 'Rename…', 'Add to Favourites', 'Delete']);
+          'Rebase \u2018feature/ledger\u2019 onto \u2018develop\u2019', 'Merge \u2018develop\u2019 into \u2018feature/ledger\u2019', 'Show Diff with Working Tree', 'Update', 'Push…', 'Rename…', 'Add to Favourites', 'Delete']);
         await shot('git-branch-menu');
         await menuItem('Checkout');
         await until(`gitPane.querySelector('.git-branch').textContent === 'develop'`, 'checkout from submenu');
@@ -1151,6 +1165,182 @@ let gitService;
         await js('closePane(active, gitPane)');
         assert.equal(await js('[...active.page.querySelectorAll(".pane")].some(pane => pane.classList.contains("git-block"))'), false);
 
+        // Several repositories in one block: a nested repository with its own remote and a submodule.
+        // Commit, push, fetch and update reach each one; the header chooses the current repository.
+        {
+          const settleMultiStats = async () => {
+            for (let i = 0; i < 100; i++) { const stats = gitService.stats(); if (stats.watchers === 1 && stats.leases === 1) return; await wait(50); }
+            assert.fail('one watcher for several repositories: ' + JSON.stringify(gitService.stats()));
+          };
+          const run = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { windowsHide: true, encoding: 'utf8' });
+          const setup = (folder, branch = 'main') => {
+            run(folder, 'init', '-q', '-b', branch);
+            run(folder, 'config', 'user.name', 'Verifier');
+            run(folder, 'config', 'user.email', 'verifier@example.invalid');
+            run(folder, 'config', 'core.autocrlf', 'false');
+          };
+          const workspace = path.join(temporary, 'workspace');
+          const tools = path.join(workspace, 'tools');
+          const library = path.join(temporary, 'library');
+          await fs.mkdir(tools, { recursive: true });
+          await fs.mkdir(library);
+          for (const name of ['workspace-remote.git', 'tools-remote.git']) execFileSync('git', ['init', '-q', '--bare', path.join(temporary, name)], { windowsHide: true });
+          setup(library);
+          await fs.writeFile(path.join(library, 'lib.txt'), 'one\n');
+          run(library, 'add', '.');
+          run(library, 'commit', '-q', '-m', 'Library');
+          setup(workspace);
+          await fs.writeFile(path.join(workspace, 'README.md'), '# Workspace\n');
+          await fs.writeFile(path.join(workspace, 'notes.md'), 'notes\n');
+          await fs.writeFile(path.join(workspace, '.gitignore'), '');
+          run(workspace, 'remote', 'add', 'origin', path.join(temporary, 'workspace-remote.git'));
+          run(workspace, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library, 'lib');
+          run(workspace, 'add', '.');
+          run(workspace, 'commit', '-q', '-m', 'Workspace');
+          run(workspace, 'push', '-q', '-u', 'origin', 'main');
+          setup(tools);
+          await fs.writeFile(path.join(tools, 'a.txt'), 'tool\n');
+          run(tools, 'remote', 'add', 'origin', path.join(temporary, 'tools-remote.git'));
+          run(tools, 'add', '.');
+          run(tools, 'commit', '-q', '-m', 'Tools initial');
+          run(tools, 'push', '-q', '-u', 'origin', 'main');
+          const lib = path.join(workspace, 'lib');
+          run(lib, 'config', 'user.name', 'Verifier');
+          run(lib, 'config', 'user.email', 'verifier@example.invalid');
+          // Submodules usually sit on a detached commit.
+          run(lib, 'checkout', '-q', '--detach');
+          await fs.writeFile(path.join(lib, 'lib.txt'), 'two\n');
+          run(lib, 'commit', '-q', '-am', 'Library two');
+          await fs.writeFile(path.join(workspace, 'README.md'), '# Workspace\n\nChanged.\n');
+          await fs.writeFile(path.join(tools, 'a.txt'), 'tool two\n');
+
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
+          await js(`window.gitPane = addWidget(active, gitRecord({})); 0`);
+          await until('gitPane.querySelector(".widget-state:not([hidden])")?.textContent.includes("Choose")', 'multi block asks for a folder');
+          await button('Choose Folder…');
+          await until(`gitPane.querySelector('.git-row[data-kind="repo"]')`, 'repository rows');
+          let labels = await rowLabels();
+          assert.ok(labels.includes('Repository workspace, main, 2 files'), JSON.stringify(labels));
+          assert.ok(labels.includes('Repository tools, main, 1 file'), JSON.stringify(labels));
+          assert.ok(labels.includes('lib, Modified'), JSON.stringify(labels));
+          assert.ok(!labels.some(label => label.startsWith('tools/')), 'the nested repository is not an unversioned folder');
+          assert.equal(await js('gitPane.querySelector(".git-repo").textContent'), 'workspace+2');
+          assert.match(await js(`gitPane.querySelector('.git-row[aria-label="lib, Modified"]').textContent`), /submodule/);
+          for (const theme of ['dark', 'light', 'midnight']) {
+            await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+            await js('setMaximized(active, gitPane)');
+            await shot('git-multi-repo-' + theme);
+            await js('setMaximized(active)');
+          }
+          await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+
+          // The repository menu makes tools current: the branch label and the Log follow it.
+          await js('gitPane.querySelector(".git-repo").click()');
+          await until(`!!document.querySelector('#widget-menu:popover-open')`, 'repository menu');
+          const repoItems = await js(`[...document.querySelectorAll('#widget-menu button')].map(item => item.textContent)`);
+          assert.deepEqual(repoItems.map(item => item.replace(/main$/, '').replace(/[0-9a-f]{7}$/, '')), ['workspace', 'tools', 'lib']);
+          await shot('git-repo-menu');
+          await js(`[...document.querySelectorAll('#widget-menu button')].find(item => item.textContent.startsWith('tools')).click()`);
+          await until('gitPane.querySelector(".git-repo").textContent === "tools+2"', 'tools current');
+          await js(`gitCommand('log')`);
+          await until(`[...gitPane.querySelectorAll('.git-log-row')].some(row => row.textContent.includes('Tools initial'))`, 'log of tools');
+          await js(`gitCommand('commit')`);
+          await js('gitPane.querySelector(".git-repo").click()');
+          await until(`!!document.querySelector('#widget-menu:popover-open')`, 'repository menu again');
+          await js(`[...document.querySelectorAll('#widget-menu button')].find(item => item.textContent.startsWith('workspace')).click()`);
+          await until('gitPane.querySelector(".git-repo").textContent === "workspace+2"', 'workspace current');
+
+          // One commit message for both repositories, the nested one first; the submodule pointer moves.
+          await typeMessage('Change both');
+          await until('!gitPane.querySelector(".git-commit .primary").disabled', 'commit ready');
+          await js('gitPane.querySelector(".git-commit .primary").click()');
+          await until('gitPane.querySelector(".widget-status").textContent.startsWith("Committed ")', 'multi commit');
+          const committed = await js('gitPane.querySelector(".widget-status").textContent');
+          assert.match(committed, /^Committed tools [0-9a-f]{7}, workspace [0-9a-f]{7}: Change both$/);
+          assert.equal(run(tools, 'log', '-1', '--format=%s').trim(), 'Change both');
+          assert.equal(run(workspace, 'log', '-1', '--format=%s').trim(), 'Change both');
+          assert.equal(run(workspace, 'ls-tree', 'HEAD', 'lib').split(/\s/)[2], run(lib, 'rev-parse', 'HEAD').trim());
+          await until(`!gitPane.querySelector('.git-row[data-kind="file"]')`, 'nothing left to commit');
+
+          // Push shows both repositories in one sheet and pushes each.
+          await until('!gitPane.querySelector(".pane-tools [data-icon=push]").disabled', 'push ready');
+          await js('gitPane.querySelector(".pane-tools [data-icon=push]").click()');
+          await until('document.querySelectorAll("dialog.git-push[open] .git-push-heading").length === 2', 'multi push sheet');
+          assert.deepEqual(await js('[...document.querySelectorAll("dialog.git-push .git-push-repo")].map(node => node.textContent)'), ['workspace', 'tools']);
+          for (const theme of ['dark', 'light', 'midnight']) {
+            await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+            await shot('git-push-multi-' + theme);
+          }
+          await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+          await js('document.querySelector("dialog.git-push button.primary").click()');
+          await until('gitPane.querySelector(".widget-status").textContent.startsWith("Pushed to ")', 'multi push');
+          for (const [folder, bare] of [[workspace, 'workspace-remote.git'], [tools, 'tools-remote.git']]) {
+            assert.equal(execFileSync('git', ['-C', path.join(temporary, bare), 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), run(folder, 'rev-parse', 'HEAD').trim());
+          }
+          await js('gitPane.querySelector(".pane-tools [data-icon=fetch]").click()');
+          await until('gitPane.querySelector(".widget-status").textContent.startsWith("Fetched 3 repositories")', 'multi fetch');
+          await js('gitPane.querySelector(".pane-tools [data-icon=update]").click()');
+          await until('!gitPane.querySelector(".git-update-panel").hidden', 'update panel');
+          assert.match(await js('gitPane.querySelector(".git-update-target").textContent'), /2 repositories: workspace, tools/);
+          await js(`[...gitPane.querySelectorAll('.git-update-panel button')].find(item => item.textContent === 'Update').click()`);
+          await until('gitPane.querySelector(".widget-status").textContent.includes("Skipped lib")', 'multi update');
+          assert.match(await js('gitPane.querySelector(".widget-status").textContent'), /^Everything is up to date\. Skipped lib/);
+
+          // Changelists: a new list, a file moved into it with F6, the list made active so new changes go
+          // there, a rename, a layout round trip, then deleting it puts its files back in Changes.
+          await fs.writeFile(path.join(workspace, 'README.md'), '# Workspace\n\nAgain.\n');
+          await fs.writeFile(path.join(tools, 'a.txt'), 'tool three\n');
+          await until(`gitPane.querySelector('[aria-label="README.md, Modified"]') && gitPane.querySelector('[aria-label="a.txt, Modified"]')`, 'new changes');
+          await js(`gitCommand('new-changelist')`);
+          await until(`!!${slot}.querySelector('input[aria-label="Name"]')`, 'new changelist form');
+          await setField('input[aria-label="Name"]', 'Changes');
+          assert.match(await js(`${slot}.querySelector('.form-status').textContent`), /already a changelist/);
+          await setField('input[aria-label="Name"]', 'Docs');
+          await slotButton('Create');
+          await until(`gitPane.querySelector('.git-row[data-list="Docs"]')`, 'Docs list');
+          await js(`gitPane.querySelector('[aria-label="README.md, Modified"]').click()`);
+          await js(`gitPane.querySelector('.git-tree').dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', bubbles: true }))`);
+          await until(`!!${slot}.querySelector('input[aria-label="Changelist"]')`, 'move form');
+          await setField('input[aria-label="Changelist"]', 'Docs');
+          await slotButton('Move');
+          await until(`gitPane.querySelector('.git-row[data-list="Docs"]')?.getAttribute('aria-label') === 'Docs, 1 file'`, 'moved to Docs');
+          await js(`gitPane.querySelector('.git-row[data-list="Docs"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 160, clientY: 200 }))`);
+          await until(`!!document.querySelector('#widget-menu:popover-open')`, 'changelist menu');
+          const listItems = await js(`[...document.querySelectorAll('#widget-menu button')].map(item => item.textContent)`);
+          for (const item of ['New Changelist…', 'Rename Changelist…', 'Set Active Changelist', 'Delete Changelist']) assert.ok(listItems.includes(item), item + ' in ' + JSON.stringify(listItems));
+          await js(`[...document.querySelectorAll('#widget-menu button')].find(item => item.textContent === 'Set Active Changelist').click()`);
+          await until(`gitPane.querySelector('.git-row[data-list="Docs"]').getAttribute('aria-label') === 'Docs (active changelist), 1 file'`, 'Docs active');
+          await fs.writeFile(path.join(workspace, 'notes.md'), 'notes two\n');
+          await until(`gitPane.querySelector('.git-row[data-list="Docs"]').getAttribute('aria-label') === 'Docs (active changelist), 2 files'`, 'new change joins the active list');
+          assert.equal(await js(`gitPane.querySelector('[aria-label="notes.md, Modified"]').getAttribute('aria-checked')`), 'true');
+          for (const theme of ['dark', 'light', 'midnight']) {
+            await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+            await js('setMaximized(active, gitPane)');
+            await shot('git-changelists-' + theme);
+            await js('setMaximized(active)');
+          }
+          await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+          await js(`gitPane.querySelector('.git-row[data-list="Docs"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 160, clientY: 200 }))`);
+          await until(`!!document.querySelector('#widget-menu:popover-open')`, 'changelist menu again');
+          await js(`[...document.querySelectorAll('#widget-menu button')].find(item => item.textContent === 'Rename Changelist…').click()`);
+          await until(`${slot}.querySelector('input[aria-label="Name"]')?.value === 'Docs'`, 'rename form');
+          await setField('input[aria-label="Name"]', 'Documentation');
+          await slotButton('Rename');
+          await until(`gitPane.querySelector('.git-row[data-list="Documentation"]')`, 'renamed list');
+          const layout = JSON.parse(await js('JSON.stringify(workspaceWidgets.get(gitPane).record.config)'));
+          assert.deepEqual(layout.changelists, [{ name: 'Documentation', paths: ['README.md', 'notes.md'] }]);
+          assert.equal(layout.activeChangelist, 'Documentation');
+          assert.equal(await js('gitRecord(JSON.parse(JSON.stringify(workspaceWidgets.get(gitPane).record.config))).config.changelists[0].paths.length'), 2);
+          await settleMultiStats();
+          await js(`gitPane.querySelector('.git-row[data-list="Documentation"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 160, clientY: 200 }))`);
+          await until(`!!document.querySelector('#widget-menu:popover-open')`, 'changelist menu to delete');
+          await js(`[...document.querySelectorAll('#widget-menu button')].find(item => item.textContent === 'Delete Changelist').click()`);
+          await until(`!gitPane.querySelector('.git-row[data-list="Documentation"]') && gitPane.querySelector('.git-row[aria-label="Changes, 3 files"]')`, 'list deleted');
+          assert.deepEqual(await js('workspaceWidgets.get(gitPane).record.config.changelists'), []);
+          await js('closePane(active, gitPane); window.gitPane = null; 0');
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
+        }
+
         // Lifecycle: closing releases the watcher; a hidden block holds none; reopening, closing while
         // loading and repeating it leave no watchers, leases or jobs behind.
         const idle = () => { const stats = gitService.stats(); return stats.watchers === 0 && stats.leases === 0 && stats.jobs === 0; };
@@ -1174,7 +1364,7 @@ let gitService;
         await settleStats(() => idle(), 'nothing left after repeated open and close');
         assert.equal(await js('[...document.querySelectorAll(".pane.git-block")].length'), 0);
         assert.equal(await js('dirtyFilePanes.size'), 0);
-        console.log('PASS git folder access, tree, include checkboxes, partial commit, editing and revert, commit, amend, commit and push, fetch, update, conflict abort, console, branch popup, log (graph, filters, paging, details, tag, cherry-pick, revert, reset, compare with local), stashes, file history across renames, diff with working tree, annotate, interactive rebase (reorder, squash, reword, drop, conflict abort, cancel), undo commit, tags (push, delete here and on the remote), remotes (add, rename, remove, credentials hidden), add to .gitignore, create repository, clone, watcher, rollback, layout, lifecycle and disposal');
+        console.log('PASS git folder access, several repositories (nested, submodule, commit, push, fetch, update, current repository), changelists, tree, include checkboxes, partial commit, editing and revert, commit, amend, commit and push, fetch, update, conflict abort, console, branch popup, log (graph, filters, paging, details, tag, cherry-pick, revert, reset, compare with local), stashes, file history across renames, diff with working tree, annotate, interactive rebase (reorder, squash, reword, drop, conflict abort, cancel), undo commit, tags (push, delete here and on the remote), remotes (add, rename, remove, credentials hidden), add to .gitignore, create repository, clone, watcher, rollback, layout, lifecycle and disposal');
         win.close();
       } catch (error) {
         console.error(error);

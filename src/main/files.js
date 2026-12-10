@@ -4,16 +4,11 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const { dialog, shell } = require('electron');
-const { isId, isLocalPath } = require('./util');
+const { spawn } = require('node:child_process');
+const { system, isId, isLocalPath } = require('./util');
 
 const listLimit = 10000;
-const previewLimit = 256 * 1024;
-const editLimit = 1024 * 1024;
-const imageLimit = 4 * 1024 * 1024;
-const imageTypes = new Map([
-  ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
-  ['.webp', 'image/webp'], ['.gif', 'image/gif'], ['.bmp', 'image/bmp'], ['.ico', 'image/x-icon'],
-]);
+const { readContent, encodeText, editLimit } = require('./file-content');
 
 async function mapLimit(items, limit, action) {
   const results = new Array(items.length);
@@ -37,46 +32,8 @@ async function readFile(filename, tail = false) {
   try {
     const info = await file.stat();
     if (!info.isFile()) throw new Error('Choose a regular file.');
-    const { size } = info;
-    const name = path.basename(filename);
-    const base = { name, path: filename, size, mtime: info.mtimeMs, revision: fileRevision(info) };
-    const mime = imageTypes.get(path.extname(filename).toLowerCase());
-    if (mime) {
-      if (size > imageLimit) throw new Error('Image previews are limited to 4 MiB.');
-      const buffer = Buffer.alloc(size);
-      const { bytesRead } = await file.read(buffer, 0, size, 0);
-      return { ...base, image: 'data:' + mime + ';base64,' + buffer.subarray(0, bytesRead).toString('base64') };
-    }
-    const head = Buffer.alloc(Math.min(size, 8192));
-    const sample = await file.read(head, 0, head.length, 0);
-    const prefix = head.subarray(0, sample.bytesRead);
-    const encoding = prefix[0] === 255 && prefix[1] === 254 ? 'utf16le'
-      : prefix[0] === 254 && prefix[1] === 255 ? 'utf16be'
-      : prefix[0] === 239 && prefix[1] === 187 && prefix[2] === 191 ? 'utf8bom' : 'utf8';
-    const utf16 = encoding.startsWith('utf16');
-    const binary = !utf16 && prefix.includes(0);
-    const limit = binary ? 8192 : tail || size > editLimit ? previewLimit : editLimit;
-    let offset = tail && !binary ? Math.max(0, size - limit) : 0;
-    if (utf16) offset -= offset % 2;
-    const buffer = Buffer.alloc(Math.min(size - offset, limit));
-    const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
-    const data = buffer.subarray(0, bytesRead);
-    if (binary) return { ...base, hex: data.toString('hex'), truncated: size > bytesRead };
-    let text;
-    let editable = offset === 0 && bytesRead === size;
-    const codec = utf16 ? encoding : 'utf-8';
-    try {
-      text = new TextDecoder(codec, { fatal: editable }).decode(data);
-    } catch {
-      text = new TextDecoder('windows-1252').decode(data);
-      editable = false;
-    }
-    if (offset && text.includes('\n')) text = text.slice(text.indexOf('\n') + 1);
-    return {
-      ...base, text, truncated: offset > 0 || bytesRead < size, offset,
-      encoding: editable || offset || bytesRead < size ? encoding : 'windows-1252',
-      editable, eol: text.includes('\r\n') ? 'crlf' : 'lf',
-    };
+    const base = { name: path.basename(filename), path: filename, size: info.size, mtime: info.mtimeMs, revision: fileRevision(info) };
+    return await readContent(base, async (buffer, position) => (await file.read(buffer, 0, buffer.length, position)).bytesRead, tail);
   } finally {
     await file.close();
   }
@@ -177,24 +134,34 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
     if (!isLocalPath(filename)) throw new Error('Choose a local file.');
     return readFile(await grants.check(filename, true), tail === true);
   });
-  handle('fs:confirm-discard', () => confirm('Unsaved changes', 'Discard unsaved changes?', 'Discard Changes'));
+  // Shows the item selected in Windows File Explorer.
+  handle('fs:reveal', async filename => {
+    if (!isLocalPath(filename)) throw new Error('Choose a local path.');
+    shell.showItemInFolder(await grants.check(path.resolve(filename), true));
+  });
+  // Opens the Windows "How do you want to open this file?" chooser for one granted file.
+  handle('fs:open-with', async filename => {
+    if (!isLocalPath(filename)) throw new Error('Choose a local file.');
+    const real = await grants.check(path.resolve(filename), true);
+    if (!(await fs.stat(real)).isFile()) throw new Error('Choose a file.');
+    await new Promise((resolve, reject) => {
+      const child = spawn(path.join(system, 'System32', 'rundll32.exe'), ['shell32.dll,OpenAs_RunDLL', real], {
+        detached: true, stdio: 'ignore', windowsHide: false,
+      });
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref(); resolve(); });
+    });
+  });
+  handle('fs:confirm-discard',() => confirm('Unsaved changes', 'Discard unsaved changes?', 'Discard Changes'));
 
   handle('fs:write', mutate(async (filename, text, revision, encoding) => {
-    if (typeof text !== 'string' || text.length > editLimit || typeof revision !== 'string' || revision.length > 160 || !['utf8', 'utf8bom', 'utf16le', 'utf16be'].includes(encoding)) {
-      throw new Error('Invalid editor save.');
-    }
+    const content = encodeText(text, revision, encoding);
     const real = await regularTarget(filename, true);
     const info = await fs.stat(real);
     if (!info.isFile() || info.size > editLimit) throw new Error('Choose a regular file up to 1 MiB.');
-    const utf16 = encoding.startsWith('utf16');
-    const body = Buffer.from(text, utf16 ? 'utf16le' : 'utf8');
-    const bom = encoding === 'utf16be' ? [254, 255] : encoding === 'utf16le' ? [255, 254]
-      : encoding === 'utf8bom' ? [239, 187, 191] : [];
-    if (body.length + bom.length > editLimit) throw new Error('The edited file exceeds 1 MiB.');
-    if (encoding === 'utf16be') body.swap16();
     const temporary = path.join(path.dirname(real), '.jovterm-' + randomUUID() + '.tmp');
     try {
-      await fs.writeFile(temporary, Buffer.concat([Buffer.from(bom), body]), { mode: info.mode, flag: 'wx' });
+      await fs.writeFile(temporary, content, { mode: info.mode, flag: 'wx' });
       const current = await fs.stat(real);
       if (fileRevision(current) !== revision) {
         throw new Error('The file changed on disk. Copy your edits before reloading.');

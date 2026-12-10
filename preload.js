@@ -19,6 +19,33 @@ contextBridge.exposeInMainWorld('jov', {
   fsTransfer: (...args) => ipcRenderer.invoke('fs:transfer', ...args),
   fsWatch: (...args) => ipcRenderer.invoke('fs:watch', ...args),
   fsUnwatch: (...args) => ipcRenderer.invoke('fs:unwatch', ...args),
+  fsReveal: path => ipcRenderer.invoke('fs:reveal', path),
+  fsOpenWith: path => ipcRenderer.invoke('fs:open-with', path),
+  sftpConnect: (lease, profile) => ipcRenderer.invoke('sftp:connect', lease, profile),
+  sftpRelease: lease => ipcRenderer.invoke('sftp:release', lease),
+  sftpList: (lease, directory) => ipcRenderer.invoke('sftp:list', lease, directory),
+  sftpRead: (lease, path, tail) => ipcRenderer.invoke('sftp:read', lease, path, tail),
+  sftpWrite: (lease, path, text, revision, encoding) => ipcRenderer.invoke('sftp:write', lease, path, text, revision, encoding),
+  sftpCreate: (lease, directory, name, folder) => ipcRenderer.invoke('sftp:create', lease, directory, name, folder),
+  sftpRename: (lease, path, name) => ipcRenderer.invoke('sftp:rename', lease, path, name),
+  sftpTransfer: (lease, path, directory, move) => ipcRenderer.invoke('sftp:transfer', lease, path, directory, move),
+  sftpDelete: (lease, path) => ipcRenderer.invoke('sftp:delete', lease, path),
+  sshAnswer: (id, answer) => ipcRenderer.invoke('ssh:answer', id, answer),
+  onSshPrompt: callback => {
+    const listener = (_, id, request) => callback(id, request);
+    ipcRenderer.on('ssh:prompt', listener);
+    return () => ipcRenderer.removeListener('ssh:prompt', listener);
+  },
+  onSshPromptDone: callback => {
+    const listener = (_, id) => callback(id);
+    ipcRenderer.on('ssh:prompt-done', listener);
+    return () => ipcRenderer.removeListener('ssh:prompt-done', listener);
+  },
+  onSshState: callback => {
+    const listener = (_, key, state, message) => callback(key, state, message);
+    ipcRenderer.on('ssh:state', listener);
+    return () => ipcRenderer.removeListener('ssh:state', listener);
+  },
   fsConfirmDiscard: (...args) => ipcRenderer.invoke('fs:confirm-discard', ...args),
   gitAvailable: () => ipcRenderer.invoke('git:available'),
   gitStatus: directory => ipcRenderer.invoke('git:status', directory),
@@ -39,6 +66,7 @@ contextBridge.exposeInMainWorld('jov', {
   gitIntegrate: (directory, request) => ipcRenderer.invoke('git:integrate', directory, request),
   gitBranchUpdate: (directory, operation, name) => ipcRenderer.invoke('git:branch-update', directory, operation, name),
   gitBranchPush: (directory, operation, name, hooks) => ipcRenderer.invoke('git:branch-push', directory, operation, name, hooks),
+  gitPushPreview: (directory, name) => ipcRenderer.invoke('git:push-preview', directory, name),
   gitCompare: (directory, ref) => ipcRenderer.invoke('git:compare', directory, ref),
   gitWorktreeAdd: (directory, request) => ipcRenderer.invoke('git:worktree-add', directory, request),
   gitLog: (directory, options) => ipcRenderer.invoke('git:log', directory, options),
@@ -91,6 +119,18 @@ contextBridge.exposeInMainWorld('jov', {
     const listener = (_, root) => callback(root);
     ipcRenderer.on('git:console', listener);
     return () => ipcRenderer.removeListener('git:console', listener);
+  },
+  dockerInfo: () => ipcRenderer.invoke('docker:info'),
+  dockerContainers: () => ipcRenderer.invoke('docker:containers'),
+  dockerImages: () => ipcRenderer.invoke('docker:images'),
+  dockerAction: (action, id) => ipcRenderer.invoke('docker:action', action, id),
+  dockerLogs: (id, tail) => ipcRenderer.invoke('docker:logs', id, tail),
+  dockerSubscribe: lease => ipcRenderer.invoke('docker:subscribe', lease),
+  dockerUnsubscribe: lease => ipcRenderer.invoke('docker:unsubscribe', lease),
+  onDockerChanged: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('docker:changed', listener);
+    return () => ipcRenderer.removeListener('docker:changed', listener);
   },
   confirm: (kind, name, count) => ipcRenderer.invoke('dialog:confirm', kind, name, count),
   notify: (id, title, body) => ipcRenderer.invoke('notify:show', id, title, body),

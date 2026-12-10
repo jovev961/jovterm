@@ -12,22 +12,62 @@ const gitConflictNames = {
   'added-by-us': 'Added by you', 'added-by-them': 'Added by them', 'both-deleted': 'Both deleted',
 };
 const gitConflictMarker = /^(?:<{7}|={7}|>{7})(?: |$)/m;
+// Repositories one block shows: the one it opened and those nested in it (submodules and folders with
+// their own .git), read level by level.
+const gitRepositoryLimit = 16;
+// The default changelist holds every change no named list claims. Named lists keep paths only.
+const gitDefaultChangelist = 'Changes';
+const gitChangelistLimit = 32;
+const gitChangelistPathLimit = 5000;
+
+function gitChangelistName(value) {
+  return typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 64 && !/[\x00-\x1f\x7f]/.test(value);
+}
+
+function gitChangelistPath(value) {
+  return typeof value === 'string' && value.length > 0 && value.length < 4096 && !/[\x00-\x1f\x7f]/.test(value) && !/^[\\/]|^[a-z]:/i.test(value)
+    && !value.split(/[\\/]/).includes('..');
+}
+
+// Named changelists from a saved layout: valid unique names (never the default's), valid unique paths,
+// each path in one list only, within the limits.
+function gitChangelists(value) {
+  if (!Array.isArray(value)) return [];
+  const names = new Set([gitDefaultChangelist.toLowerCase()]);
+  const paths = new Set();
+  const lists = [];
+  for (const entry of value) {
+    if (lists.length >= gitChangelistLimit) break;
+    if (!gitChangelistName(entry?.name) || names.has(entry.name.toLowerCase())) continue;
+    names.add(entry.name.toLowerCase());
+    const kept = [];
+    for (const file of Array.isArray(entry.paths) ? entry.paths : []) {
+      if (paths.size >= gitChangelistPathLimit || !gitChangelistPath(file) || paths.has(file)) continue;
+      paths.add(file);
+      kept.push(file);
+    }
+    lists.push({ name: entry.name, paths: kept });
+  }
+  return lists;
+}
 
 function gitServiceFor(context) {
   if (context?.kind === 'local') return window.jov;
   throw new Error('This Git context is unavailable.');
 }
 
-// Reads one status entry into what the tree shows.
-function gitChange(file) {
+// Reads one status entry into what the tree shows. `key` is the path from the block's repository, so
+// files of nested repositories stay distinct; `path` is relative to the file's own repository.
+function gitChange(file, repo) {
   const state = file.kind === 'untracked' ? 'unversioned' : file.kind === 'conflict' ? 'conflict' : file.kind === 'renamed' ? 'renamed'
     : file.index === 'A' ? 'added' : file.index === 'D' || file.worktree === 'D' ? 'deleted' : 'modified';
   const group = state === 'unversioned' ? 'unversioned' : state === 'conflict' ? 'conflicts' : 'changes';
   const clean = file.path.replace(/\/$/, '');
   const slash = clean.lastIndexOf('/');
   return {
-    key: file.path, path: file.path, orig: file.orig, state, group, conflictKind: file.conflictKind,
+    key: (repo?.rel ? repo.rel + '/' : '') + file.path, path: file.path, orig: file.orig, state, group, conflictKind: file.conflictKind,
     name: clean.slice(slash + 1) + (file.path.endsWith('/') ? '/' : ''), folder: slash < 0 ? '' : clean.slice(0, slash),
+    repo, root: repo?.root, submodule: file.submodule,
   };
 }
 
@@ -46,6 +86,8 @@ function openGitWidget(tab = active, directory, quiet = false) {
   });
   if (existing) {
     focusPane(tab, existing);
+    // A folder inside a nested repository makes that repository the block's current one.
+    if (directory) existing.dispatchEvent(new CustomEvent('git-repository', { detail: directory }));
     if (!quiet) existing.dispatchEvent(new CustomEvent('git-focus-message'));
     return existing;
   }
@@ -87,6 +129,7 @@ function registerGitWidget() {
       split: Number.isFinite(config?.split) ? Math.max(20, Math.min(80, Math.round(config.split))) : 36,
       updateMode: config?.updateMode === 'rebase' ? 'rebase' : 'merge',
       updateStash: config?.updateStash !== false,
+      confirmPush: config?.confirmPush !== false,
       // Favourite branches by name; only names are kept.
       view: ['log', 'stash'].includes(config?.view) ? config.view : 'commit',
       logSplit: Number.isFinite(config?.logSplit) ? Math.max(25, Math.min(80, Math.round(config.logSplit))) : 55,
@@ -106,6 +149,10 @@ function registerGitWidget() {
         highlight: ['lines', 'none'].includes(config?.stashDiff?.highlight) ? config.stashDiff.highlight : 'words',
         collapse: config?.stashDiff?.collapse !== false,
       },
+      nested: config?.nested !== false,
+      groupByRepository: config?.groupByRepository !== false,
+      changelists: gitChangelists(config?.changelists),
+      activeChangelist: gitChangelists(config?.changelists).some(list => list.name === config?.activeChangelist) ? config.activeChangelist : '',
       favorites: Array.isArray(config?.favorites) ? [...new Set(config.favorites.filter(name => typeof name === 'string' && name.length > 0 && name.length <= 255 && !/[\x00-\x1f]/.test(name)))].slice(0, 200) : [],
     }),
     create: initializeGitWidget,
@@ -123,7 +170,11 @@ function initializeGitWidget({ pane, tab, record }) {
   // Header: repository and branch, then the widget tools.
   const bar = pane.querySelector('.pane-bar');
   const location = uiElement('div', 'git-location');
-  const repoName = uiElement('span', 'git-repo');
+  // The repository name; with nested repositories it opens a menu that chooses the current one, which
+  // the branch, Log, Stashes and remote actions of one repository follow.
+  const repoName = uiElement('button', 'git-repo');
+  repoName.type = 'button';
+  repoName.onclick = () => repositoryMenu();
   const branchName = uiElement('button', 'git-branch');
   branchName.type = 'button';
   const sync = uiElement('span', 'git-sync');
@@ -139,9 +190,15 @@ function initializeGitWidget({ pane, tab, record }) {
     projection();
     layoutChanged();
   }, config.groupByFolder);
+  const repositoryToggle = toolButton('project', 'Group by repository', () => {
+    config.groupByRepository = !config.groupByRepository;
+    repositoryToggle.setAttribute('aria-pressed', String(config.groupByRepository));
+    projection();
+    layoutChanged();
+  }, config.groupByRepository);
   const expandButton = toolButton('down', 'Expand all', () => { collapsed.clear(); projection(); });
   const collapseButton = toolButton('up', 'Collapse all', () => {
-    for (const [group] of gitGroups) collapsed.add(group);
+    for (const row of rows) if (row.level === 0) collapsed.add(row.id);
     projection();
   });
   const rollbackButton = toolButton('undo', 'Rollback…', () => rollback(rows[selected]));
@@ -150,15 +207,19 @@ function initializeGitWidget({ pane, tab, record }) {
   const fetchButton = toolButton('fetch', 'Fetch', () => fetchRemotes());
   const consoleButton = toolButton('console', 'Git Console', () => toggleConsole(), false);
   const remoteButtons = [updateButton, pushOnlyButton, fetchButton];
-  paneTools(pane).append(updateButton, pushOnlyButton, fetchButton, toolButton('refresh', 'Refresh', () => refresh(true)), rollbackButton, folderToggle, expandButton, collapseButton, consoleButton, panel.button);
-  // Tools that act on the changes tree show only in the Commit view.
-  const commitTools = [rollbackButton, folderToggle, expandButton, collapseButton];
+  paneTools(pane).append(updateButton, pushOnlyButton, fetchButton, toolButton('refresh', 'Refresh', () => refresh(true)), rollbackButton, repositoryToggle, folderToggle, expandButton, collapseButton, consoleButton, panel.button);
+  // Tools that act on the changes tree show only in the Commit view; Group by repository only with
+  // more than one repository.
+  const commitTools = [rollbackButton, repositoryToggle, folderToggle, expandButton, collapseButton];
+  repositoryToggle.hidden = true;
   const remotesButton = button('Manage Remotes…', () => { panel.close(); openRemotes(); });
   const setting = (label, key, changed, hint) => uiSwitch(label, config[key], value => { config[key] = value; changed?.(); layoutChanged(); }, hint);
   panel.element.append(
     setting('Show unversioned files', 'showUnversioned', () => projection()),
+    setting('Detect nested repositories', 'nested', () => refresh(), 'Shows submodules and folders with their own repository beside this one.'),
     setting('Run Git hooks', 'hooks', undefined, 'Commit runs the repository’s pre-commit and commit-msg hooks.'),
     setting('Sign-off', 'signoff', undefined, 'Adds a Signed-off-by line to the commit message.'),
+    setting('Confirm before pushing', 'confirmPush', undefined, 'Shows the commits and where they go before each push.'),
     uiActions(
       button('Choose Repository…', () => { panel.close(); chooseFolder(); }),
       button('Clone…', () => { panel.close(); openClone(); }),
@@ -209,6 +270,7 @@ function initializeGitWidget({ pane, tab, record }) {
     canUpdate: () => !updateButton.disabled,
     update: () => openUpdate(),
     push: () => pushCommits(),
+    confirmPush: name => confirmPush(name),
     commit: () => focusMessage(),
     stash: () => openStash(),
     unstash: () => setView('stash'),
@@ -233,7 +295,7 @@ function initializeGitWidget({ pane, tab, record }) {
   progress.setAttribute('role', 'status');
   progress.hidden = true;
   const progressText = uiElement('span', 'git-progress-text');
-  const cancelButton = button('Cancel', () => { if (operation) gitApi.gitCancel(operation.op).catch(() => {}); });
+  const cancelButton = button('Cancel', () => { if (operation) { operation.cancelled = true; gitApi.gitCancel(operation.op).catch(() => {}); } });
   progress.append(uiElement('span', 'git-progress-dot'), progressText, cancelButton);
 
   // The Git Console: mutating commands and their output, newest last, capped by the service.
@@ -400,6 +462,16 @@ function initializeGitWidget({ pane, tab, record }) {
   // The conflicted file open in the merge view: its change, absolute path, revision and encoding.
   let merging;
   const collapsed = new Set();
+  // `home` is the repository the block opened (its watcher and saved folder); `repos` lists it first,
+  // then the repositories nested in it. `root` and `snapshot` belong to the current repository, which
+  // the header, branches, Log, Stashes and single-repository actions use.
+  let home;
+  let repos = [];
+  let current;
+  let activeRel = '';
+  // A folder asked for before the repositories were read; its repository becomes current.
+  let wantDirectory;
+  let warnedRepositories = false;
   let snapshot;
   let root;
   let rows = [];
@@ -408,6 +480,7 @@ function initializeGitWidget({ pane, tab, record }) {
   let disposed = false;
   let request = 0;
   let refreshing = false;
+  let foldedUntracked = false;
   let pending = false;
   let timer;
   let lease;
@@ -437,34 +510,81 @@ function initializeGitWidget({ pane, tab, record }) {
     status.set(text, tone);
   }
 
-  const changeList = () => snapshot ? snapshot.files.map(gitChange).filter(change => config.showUnversioned || change.group !== 'unversioned') : [];
+  // Every repository's changes, the block's own first.
+  const allChanges = () => repos.flatMap(repo => repo.snapshot.files.map(file => gitChange(file, repo)));
+  const changeList = () => allChanges().filter(change => config.showUnversioned || change.group !== 'unversioned');
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const byName = (a, b) => config.groupByFolder ? collator.compare(a.folder, b.folder) || collator.compare(a.name, b.name) : collator.compare(a.name, b.name) || collator.compare(a.folder, b.folder);
+
+  // Which named changelist claims a path; the default list takes the rest.
+  let claims = new Map();
+  function syncClaims() {
+    claims = new Map();
+    for (const list of config.changelists) for (const file of list.paths) claims.set(file, list.name);
+  }
+  syncClaims();
+  const changelistOf = change => claims.get(change.key) || '';
+  const activeList = () => config.activeChangelist || '';
+  const listLabel = name => name || gitDefaultChangelist;
+
+  // Rows under a group: a repository level when the block shows several repositories, then folders.
+  function appendMembers(prefix, members, level) {
+    const showRepos = config.groupByRepository && repos.length > 1;
+    if (showRepos) {
+      for (const repo of repos) {
+        const items = members.filter(change => change.repo === repo);
+        if (!items.length) continue;
+        const id = prefix + '@' + repo.rel;
+        const open = !collapsed.has(id);
+        rows.push({ id, kind: 'repo', repo, label: repo.name, level, members: items, open });
+        if (open) appendFolders(id, items, level + 1);
+      }
+      return;
+    }
+    appendFolders(prefix, members, level);
+  }
+
+  function appendFolders(prefix, members, level) {
+    if (!config.groupByFolder) {
+      for (const change of members) rows.push({ id: prefix + ':' + change.key, kind: 'file', change, level });
+      return;
+    }
+    const folders = new Map();
+    for (const change of members) {
+      const folder = (repos.length > 1 && !config.groupByRepository && change.repo.rel ? change.repo.rel + '/' : '') + change.folder;
+      if (!folders.has(folder)) folders.set(folder, []);
+      folders.get(folder).push(change);
+    }
+    for (const [folder, items] of folders) {
+      const id = prefix + '/' + folder;
+      const open = !collapsed.has(id);
+      rows.push({ id, kind: 'folder', label: folder || '(root)', level, members: items, open });
+      if (open) for (const change of items) rows.push({ id: prefix + ':' + change.key, kind: 'file', change, level: level + 1 });
+    }
+  }
 
   function projection() {
     const previous = rows[selected]?.id;
     const list = changeList();
     rows = [];
+    const named = config.changelists.length > 0;
     for (const [group, label] of gitGroups) {
-      const members = list.filter(change => change.group === group)
-        .sort((a, b) => config.groupByFolder ? collator.compare(a.folder, b.folder) || collator.compare(a.name, b.name) : collator.compare(a.name, b.name) || collator.compare(a.folder, b.folder));
-      if (!members.length) continue;
-      const open = !collapsed.has(group);
-      rows.push({ id: group, kind: 'group', group, label, level: 0, members, open });
-      if (!open) continue;
-      if (!config.groupByFolder) {
-        for (const change of members) rows.push({ id: group + ':' + change.key, kind: 'file', group, change, level: 1 });
+      const members = list.filter(change => change.group === group).sort(byName);
+      if (group !== 'changes') {
+        if (!members.length) continue;
+        const open = !collapsed.has(group);
+        rows.push({ id: group, kind: 'group', group, label, level: 0, members, open });
+        if (open) appendMembers(group, members, 1);
         continue;
       }
-      const folders = new Map();
-      for (const change of members) {
-        if (!folders.has(change.folder)) folders.set(change.folder, []);
-        folders.get(change.folder).push(change);
-      }
-      for (const [folder, items] of folders) {
-        const id = group + '/' + folder;
-        const openFolder = !collapsed.has(id);
-        rows.push({ id, kind: 'folder', group, label: folder || '(root)', level: 1, members: items, open: openFolder });
-        if (openFolder) for (const change of items) rows.push({ id: group + ':' + change.key, kind: 'file', group, change, level: 2 });
+      // Changes: one group per changelist. With named lists every list shows, even when empty.
+      for (const name of ['', ...config.changelists.map(item => item.name)]) {
+        const items = members.filter(change => changelistOf(change) === name);
+        if (!items.length && !named) continue;
+        const id = name ? 'list:' + name : 'changes';
+        const open = !collapsed.has(id);
+        rows.push({ id, kind: 'group', group, list: name, label: listLabel(name), active: named && name === activeList(), level: 0, members: items, open });
+        if (open) appendMembers(id, items, 1);
       }
     }
     selected = rows.findIndex(row => row.id === previous);
@@ -477,18 +597,34 @@ function initializeGitWidget({ pane, tab, record }) {
     draw();
   }
 
-  // Changes are checked by default when they first appear; unversioned and conflicted files are not.
-  function adoptSnapshot(next) {
-    const current = new Set();
-    for (const change of next.files.map(gitChange)) {
-      current.add(change.key);
-      if (!known.has(change.key) && change.group === 'changes') included.add(change.key);
+  // Changes are checked by default when they first appear in the active changelist; unversioned and
+  // conflicted files are not. New changes join the active list. Paths no longer changed leave their
+  // lists, but only after a complete read (`complete`), so a failed nested read loses nothing.
+  function adoptRepositories(list, complete) {
+    const changed = new Set();
+    let claimsChanged = false;
+    const target = config.changelists.find(item => item.name === activeList());
+    for (const repo of list) {
+      for (const change of repo.snapshot.files.map(file => gitChange(file, repo))) {
+        changed.add(change.key);
+        if (known.has(change.key) || change.group !== 'changes') continue;
+        if (target && !claims.has(change.key) && claims.size < gitChangelistPathLimit) { target.paths.push(change.key); claims.set(change.key, target.name); claimsChanged = true; }
+        if ((claims.get(change.key) || '') === activeList()) included.add(change.key);
+      }
     }
-    for (const key of [...known]) if (!current.has(key)) known.delete(key);
-    for (const key of [...included]) if (!current.has(key)) included.delete(key);
-    for (const key of [...excluded.keys()]) if (!current.has(key)) excluded.delete(key);
-    for (const key of current) known.add(key);
-    snapshot = next;
+    if (complete) {
+      const tracked = new Set(list.flatMap(repo => repo.snapshot.files.filter(file => file.kind !== 'untracked' && file.kind !== 'conflict').map(file => (repo.rel ? repo.rel + '/' : '') + file.path)));
+      for (const item of config.changelists) {
+        const kept = item.paths.filter(file => tracked.has(file));
+        if (kept.length !== item.paths.length) { item.paths = kept; claimsChanged = true; }
+      }
+    }
+    for (const key of [...known]) if (!changed.has(key)) known.delete(key);
+    for (const key of [...included]) if (!changed.has(key)) included.delete(key);
+    for (const key of [...excluded.keys()]) if (!changed.has(key)) excluded.delete(key);
+    for (const key of changed) known.add(key);
+    repos = list;
+    if (claimsChanged) { syncClaims(); layoutChanged(); }
   }
 
   function includable(change) {
@@ -583,7 +719,7 @@ function initializeGitWidget({ pane, tab, record }) {
       const base = change.orig ? { path: change.path, orig: change.orig } : { path: change.path };
       const set = excluded.get(change.key);
       if (!set?.size) { entries.push({ ...base, mode: 'whole' }); continue; }
-      const versions = await gitApi.gitVersions(root, change.path, change.orig);
+      const versions = await gitApi.gitVersions(change.root, change.path, change.orig);
       if (!versions.utf8 || !versions.exists.head || !versions.exists.work) {
         throw new Error('Part of ' + change.name + ' cannot be ' + (stash ? 'stashed' : 'committed') + ' on its own. Include or exclude the whole file.');
       }
@@ -608,9 +744,15 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   function syncHeader() {
-    const name = root ? root.split(/[\\/]/).filter(Boolean).pop() : '';
-    repoName.textContent = name;
-    repoName.title = root || '';
+    const name = current?.name || (root ? fileName(root) : '');
+    const others = repos.length - 1;
+    repoName.replaceChildren(uiElement('span', '', name));
+    if (others > 0) repoName.append(uiElement('span', 'git-repo-more', '+' + others));
+    repoName.title = (root || '') + (others > 0 ? ' · ' + (others + 1) + ' repositories, choose the current one' : '');
+    repoName.disabled = others < 1;
+    repoName.setAttribute('aria-label', 'Repository ' + name + (others > 0 ? ', ' + (others + 1) + ' repositories, choose one' : ''));
+    if (others > 0) repoName.setAttribute('aria-haspopup', 'menu');
+    else repoName.removeAttribute('aria-haspopup');
     const branch = snapshot ? snapshot.branch || (snapshot.oid ? snapshot.oid.slice(0, 7) + ' (detached)' : 'No commits') : '';
     branchName.replaceChildren();
     if (branch) branchName.append(icon('branch'), branch);
@@ -622,6 +764,7 @@ function initializeGitWidget({ pane, tab, record }) {
     sync.title = [ahead ? ahead + ' to push' : '', behind ? behind + ' to pull' : ''].filter(Boolean).join(', ');
     sync.hidden = !sync.textContent;
     location.hidden = !root;
+    syncCommitTools();
     syncBanner();
     const target = rows[selected];
     rollbackButton.disabled = !rollbackTargets(target).length;
@@ -631,10 +774,25 @@ function initializeGitWidget({ pane, tab, record }) {
     return changeList().filter(change => includable(change) && included.has(change.key));
   }
 
+  // The repositories the checked changes belong to, in commit order: nested ones before the
+  // repositories holding them, so a submodule's new commit exists before its pointer is committed.
+  function commitRepositories(list = checkedChanges()) {
+    const chosen = repos.filter(repo => list.some(change => change.repo === repo));
+    return chosen.sort((a, b) => (b.rel ? b.rel.split('/').length : 0) - (a.rel ? a.rel.split('/').length : 0));
+  }
+
+  // Amend changes one repository's last commit: the one every checked change is in, or with nothing
+  // checked the current one.
+  function amendRepository() {
+    const chosen = commitRepositories();
+    return chosen.length > 1 ? null : chosen[0] || current;
+  }
+
   function syncCommit() {
     const count = checkedChanges().length;
     const text = message.value;
-    const ready = !busy && Boolean(snapshot) && Boolean(text.trim()) && (count > 0 || amend.checked);
+    const spread = amend.checked && !amendRepository();
+    const ready = !busy && Boolean(snapshot) && Boolean(text.trim()) && (count > 0 || amend.checked) && !spread;
     commitButton.disabled = pushButton.disabled = !ready;
     commitButton.textContent = amend.checked ? 'Amend Commit' : 'Commit';
     pushButton.textContent = amend.checked ? 'Amend and Push' : 'Commit and Push';
@@ -643,8 +801,9 @@ function initializeGitWidget({ pane, tab, record }) {
     stashView.syncTools();
     rebaseEditor.syncTools();
     const subject = text.split('\n')[0].length;
-    hint.hidden = subject <= gitSubjectLimit;
-    hint.textContent = 'Subject is ' + subject + ' characters; ' + gitSubjectLimit + ' or fewer reads best in logs.';
+    hint.hidden = subject <= gitSubjectLimit && !spread;
+    hint.textContent = spread ? 'Amend changes one repository’s last commit. Check files from one repository only.'
+      : 'Subject is ' + subject + ' characters; ' + gitSubjectLimit + ' or fewer reads best in logs.';
     if (snapshot && !busy && config.view === 'commit' && status.element.dataset.keep !== 'true') {
       const files = changeList().length;
       setStatus(files ? count + ' of ' + files + (files === 1 ? ' file' : ' files') + ' included' : 'No local changes', 'quiet');
@@ -729,7 +888,7 @@ function initializeGitWidget({ pane, tab, record }) {
     // A refresh of the file already shown keeps its actions in place until the new reply arrives.
     if (!reload) diffView.clear({ symbol: 'refresh', tone: 'loading', title: kind, detail: change.path });
     try {
-      const versions = await gitApi.gitConflictVersions(root, change.path);
+      const versions = await gitApi.gitConflictVersions(change.root, change.path);
       if (ticket !== diffRequest || !visible || disposed) return;
       const merge = Object.assign(button('Merge…', () => openMerge(change)), { className: 'primary' });
       const yours = button('Accept Yours…', () => resolveWith([change], 'yours'));
@@ -762,7 +921,7 @@ function initializeGitWidget({ pane, tab, record }) {
     if (merging && !await cancelMerge()) return;
     if (!await saveEdits()) return;
     try {
-      const versions = await gitApi.gitConflictVersions(root, change.path);
+      const versions = await gitApi.gitConflictVersions(change.root, change.path);
       if (disposed || !visible) return;
       const why = mergeBlocker(versions);
       if (why) { setStatus(change.name + ': ' + why, 'error'); keepStatus(); return; }
@@ -819,7 +978,7 @@ function initializeGitWidget({ pane, tab, record }) {
     if (!target || busy) return;
     if (left && !await window.jov.confirm('git-resolve-markers', target.name, left)) return;
     const remove = text === '' && target.deletable;
-    const done = await run(() => gitApi.gitMergeResult(root, target.change.path, { text, encoding: target.encoding, revision: target.revision, remove }));
+    const done = await run(() => gitApi.gitMergeResult(target.change.root, target.change.path, { text, encoding: target.encoding, revision: target.revision, remove }));
     if (!done || disposed) return;
     closeMerge(false);
     setStatus((remove ? 'Resolved ' + target.name + ' by deleting it' : 'Resolved ' + target.name) + '.');
@@ -831,7 +990,7 @@ function initializeGitWidget({ pane, tab, record }) {
   async function resolveWith(list, side) {
     const files = list.filter(change => change.group === 'conflicts');
     if (!files.length) return;
-    const done = await run(() => gitApi.gitResolve(root, files.map(change => change.path), side));
+    const done = await run(() => perRepository(files, (repo, items) => gitApi.gitResolve(repo.root, items.map(change => change.path), side)));
     if (!done || disposed) return;
     if (merging && files.some(change => change.key === merging.change.key)) closeMerge(false);
     setStatus('Resolved ' + (files.length === 1 ? files[0].name : files.length + ' files') + ' with ' + (side === 'yours' ? 'your' : 'their') + ' version.');
@@ -849,7 +1008,7 @@ function initializeGitWidget({ pane, tab, record }) {
       if (typeof disk?.text === 'string' && gitConflictMarker.test(disk.text)) marked.push(change);
     }
     if (marked.length && !await window.jov.confirm('git-resolve-markers', marked.length === 1 ? marked[0].name : marked.length + ' files', marked.length === 1 ? 1 : marked.length)) return;
-    const done = await run(() => gitApi.gitAdd(root, files.map(change => change.path)).then(() => true));
+    const done = await run(() => perRepository(files, (repo, items) => gitApi.gitAdd(repo.root, items.map(change => change.path)).then(() => true)));
     if (!done || disposed) return;
     setStatus('Marked ' + (files.length === 1 ? files[0].name : files.length + ' files') + ' as resolved.');
     keepStatus();
@@ -867,7 +1026,7 @@ function initializeGitWidget({ pane, tab, record }) {
     if (collapsed.has('conflicts')) setOpen(rows.find(row => row.id === 'conflicts'), true);
     const index = rows.findIndex(row => row.kind === 'file' && row.change.key === list[0].key);
     if (index >= 0) choose(index, true);
-    const versions = await gitApi.gitConflictVersions(root, list[0].path).catch(() => null);
+    const versions = await gitApi.gitConflictVersions(list[0].root, list[0].path).catch(() => null);
     if (versions && !mergeBlocker(versions)) openMerge(list[0]);
     else viewport.focus();
   }
@@ -891,12 +1050,23 @@ function initializeGitWidget({ pane, tab, record }) {
       diffView.clear({ symbol: 'folderSolid', title: 'Unversioned folder', detail: 'Commit or add it to include everything inside ' + change.name + '.' });
       return;
     }
+    // A submodule commits only the commit it points at; its own files show under its repository.
+    if (change.submodule) {
+      const inner = repos.find(repo => sameFilePath(repo.root, absolute(change)));
+      const what = [change.submodule.commit ? 'It points at a new commit' : '', change.submodule.modified ? 'it has uncommitted changes' : '', change.submodule.untracked ? 'it has unversioned files' : ''].filter(Boolean).join(', ');
+      diffView.clear({
+        symbol: 'project', title: 'Submodule ' + change.name,
+        detail: (what ? what.charAt(0).toUpperCase() + what.slice(1) + '. ' : '') + 'Committing it here records the commit it points at.',
+        actions: inner && inner !== current ? [button('Make Current Repository', () => selectRepository(inner))] : [],
+      });
+      return;
+    }
     if (!keepScroll || diffView.file?.path !== change.path) {
       diffView.clear({ symbol: 'refresh', tone: 'loading', title: 'Comparing…', detail: change.path });
     }
     try {
       const [versions, disk] = await Promise.all([
-        gitApi.gitVersions(root, change.path, change.orig),
+        gitApi.gitVersions(change.root, change.path, change.orig),
         change.state === 'deleted' ? null : window.jov.fsRead(absolute(change)).catch(() => null),
       ]);
       if (ticket !== diffRequest || !visible || disposed) return;
@@ -918,7 +1088,7 @@ function initializeGitWidget({ pane, tab, record }) {
       diffView.show({
         edit: keep ? diffView.file.edit : edit,
         path: change.path, name: change.name, base: versions.head ?? '', work: versions.work ?? '', openable,
-        baseLabel: versions.exists.head ? (snapshot?.oid ? snapshot.oid.slice(0, 7) : 'HEAD') + ' · ' + base : 'New file · ' + change.path,
+        baseLabel: versions.exists.head ? (change.repo.snapshot.oid ? change.repo.snapshot.oid.slice(0, 7) : 'HEAD') + ' · ' + base : 'New file · ' + change.path,
         workLabel: versions.exists.work ? 'Your version' : 'Deleted',
         partial: change.group === 'changes' && versions.exists.head && versions.exists.work && versions.utf8 === true,
       }, { keepScroll });
@@ -1009,13 +1179,28 @@ function initializeGitWidget({ pane, tab, record }) {
         const folder = uiElement('span', 'git-folder', config.groupByFolder ? '' : change.orig ? change.orig + ' →' : change.folder);
         if (change.orig && !config.groupByFolder) folder.textContent = 'from ' + change.orig;
         if (change.group === 'conflicts') folder.textContent = [gitConflictNames[change.conflictKind], folder.textContent].filter(Boolean).join(' · ');
+        if (change.submodule) folder.textContent = ['submodule', folder.textContent].filter(Boolean).join(' · ');
         node.title = change.path + ' · ' + gitStateNames[change.state];
-        node.append(fileIcon({ name: change.name.replace(/\/$/, ''), directory: change.path.endsWith('/') }), name, folder);
+        node.append(fileIcon({ name: change.name.replace(/\/$/, ''), directory: change.path.endsWith('/') || Boolean(change.submodule) }), name, folder);
       } else {
         const count = entry.members.length;
-        node.setAttribute('aria-label', entry.label + ', ' + count + (count === 1 ? ' file' : ' files'));
+        const files = count + (count === 1 ? ' file' : ' files');
         if (entry.kind === 'folder') node.append(icon('folderSolid'));
-        node.append(uiElement('span', 'git-group-name', entry.label), uiElement('span', 'git-count', count + (count === 1 ? ' file' : ' files')));
+        if (entry.kind === 'repo') {
+          // A repository level: its name, branch and how far it is from its upstream.
+          const repoState = entry.repo.snapshot;
+          const branch = repoState.branch || (repoState.oid ? repoState.oid.slice(0, 7) : 'No commits');
+          const drift = [repoState.ahead ? '↑' + repoState.ahead : '', repoState.behind ? '↓' + repoState.behind : ''].filter(Boolean).join(' ');
+          node.append(icon('project'), uiElement('span', 'git-group-name', entry.label), uiElement('span', 'git-repo-branch', branch + (drift ? ' ' + drift : '')), uiElement('span', 'git-count', files));
+          node.title = entry.repo.root + ' · ' + branch;
+          node.setAttribute('aria-label', 'Repository ' + entry.label + ', ' + branch + ', ' + files);
+        } else {
+          node.append(uiElement('span', 'git-group-name', entry.label));
+          if (entry.active) node.append(uiElement('span', 'git-list-active', 'active'));
+          node.append(uiElement('span', 'git-count', files));
+          node.setAttribute('aria-label', entry.label + (entry.active ? ' (active changelist)' : '') + ', ' + files);
+        }
+        if (entry.list !== undefined) node.dataset.list = entry.list || 'default';
       }
       node.onclick = () => { viewport.focus(); choose(index); };
       node.ondblclick = () => activate(entry);
@@ -1032,10 +1217,10 @@ function initializeGitWidget({ pane, tab, record }) {
     paintSelection();
   }
 
-  const absolute = change => root.replace(/[\\/]$/, '') + '\\' + change.path.replace(/\/$/, '').replaceAll('/', '\\');
+  const absolute = change => change.root.replace(/[\\/]$/, '') + '\\' + change.path.replace(/\/$/, '').replaceAll('/', '\\');
 
   function openFile(change) {
-    if (!change || change.state === 'deleted' || change.path.endsWith('/')) return;
+    if (!change || change.state === 'deleted' || change.path.endsWith('/') || change.submodule) return;
     dispatchWidgetCommand('git', tab, 'preview.open', { path: absolute(change), name: change.name });
   }
 
@@ -1071,22 +1256,32 @@ function initializeGitWidget({ pane, tab, record }) {
   async function rollback(entry) {
     const targets = rollbackTargets(entry);
     if (!targets.length) return;
-    const files = targets.flatMap(change => change.orig ? [change.path, change.orig] : [change.path]);
-    const done = await run(() => gitApi.gitRollback(root, files));
+    const done = await run(() => perRepository(targets, (repo, items) => gitApi.gitRollback(repo.root, items.flatMap(change => change.orig ? [change.path, change.orig] : [change.path]))));
     if (done) { setStatus('Rolled back ' + (targets.length === 1 ? targets[0].name : targets.length + ' files') + '.'); keepStatus(); refresh(); }
   }
 
   async function addToVcs(changes) {
-    const done = await run(() => gitApi.gitAdd(root, changes.map(change => change.path)).then(() => true));
+    const done = await run(() => perRepository(changes, (repo, items) => gitApi.gitAdd(repo.root, items.map(change => change.path)).then(() => true)));
     if (done) {
-      for (const change of changes) included.add(change.path);
+      for (const change of changes) included.add(change.key);
       refresh();
     }
   }
 
   async function remove(changes) {
-    const done = await run(() => gitApi.gitDelete(root, changes.map(change => change.path)));
+    const done = await run(() => perRepository(changes, (repo, items) => gitApi.gitDelete(repo.root, items.map(change => change.path))));
     if (done) refresh();
+  }
+
+  // One call per repository for changes from several, nested ones first; stops at the first that is
+  // declined (a confirmation answered No) and returns that answer.
+  async function perRepository(list, call) {
+    let result = true;
+    for (const repo of commitRepositories(list)) {
+      result = await call(repo, list.filter(change => change.repo === repo));
+      if (!result) break;
+    }
+    return result;
   }
 
   function keepStatus() {
@@ -1108,8 +1303,8 @@ function initializeGitWidget({ pane, tab, record }) {
       add('right', 'Accept Theirs…', () => resolveWith(conflicted, 'theirs'));
       add('plus', 'Mark as Resolved', () => markResolved(conflicted));
     }
-    if (entry.kind === 'file' && entry.change.state !== 'deleted' && !entry.change.path.endsWith('/')) add('file', 'Open in File Viewer', () => openFile(entry.change));
-    if (entry.kind === 'file' && entry.change.group === 'changes' && !entry.change.path.endsWith('/')) {
+    if (entry.kind === 'file' && entry.change.state !== 'deleted' && !entry.change.path.endsWith('/') && !entry.change.submodule) add('file', 'Open in File Viewer', () => openFile(entry.change));
+    if (entry.kind === 'file' && entry.change.group === 'changes' && !entry.change.path.endsWith('/') && !entry.change.submodule) {
       add('history', 'Show History', () => fileCommand({ action: 'history', file: absolute(entry.change) }));
       add('compare', 'Show Diff with Branch…', () => chooseRef(absolute(entry.change)));
     }
@@ -1123,6 +1318,15 @@ function initializeGitWidget({ pane, tab, record }) {
       }
       add('close', 'Delete…', () => remove(unversioned));
     }
+    const tracked = members.filter(change => change.group === 'changes');
+    if (tracked.length) add('stack', 'Move to Another Changelist… (F6)', () => openMoveChangelist(tracked));
+    if (entry.kind === 'group' && entry.group === 'changes') {
+      add('plus', 'New Changelist…', () => openChangelistForm());
+      if (entry.list) add('edit', 'Rename Changelist…', () => openChangelistForm(entry.list));
+      if (config.changelists.length && entry.list !== activeList()) add('star', 'Set Active Changelist', () => setActiveChangelist(entry.list));
+      if (entry.list) add('close', 'Delete Changelist', () => deleteChangelist(entry.list));
+    }
+    if (entry.kind === 'repo' && entry.repo !== current) add('project', 'Make Current Repository', () => selectRepository(entry.repo));
     if (!state.disabled && !snapshot?.operation) add('stack', 'Stash Changes…', () => openStash());
     if (entry.kind === 'file') {
       add('stack', 'Copy Path', () => window.jov.writeClipboard(absolute(entry.change)));
@@ -1131,13 +1335,19 @@ function initializeGitWidget({ pane, tab, record }) {
     if (menu.length) showMenu($('widget-menu'), menu, x, y);
   }
 
+  // The repository whose merge, rebase, cherry-pick or revert stopped part way: the current one first.
+  function operationRepository() {
+    return snapshot?.operation ? current : repos.find(repo => repo.snapshot.operation);
+  }
+
   function syncBanner() {
-    const state = snapshot?.operation;
+    const repo = operationRepository();
+    const state = repo?.snapshot.operation;
     banner.hidden = !state;
     if (!state) return;
-    const conflicts = snapshot.files.filter(file => file.kind === 'conflict').length;
+    const conflicts = repo.snapshot.files.filter(file => file.kind === 'conflict').length;
     const name = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-pick', revert: 'Revert', am: 'Patch application' }[state] || 'Operation';
-    bannerText.textContent = name + ' in progress · ' + (conflicts
+    bannerText.textContent = name + ' in progress' + (repos.length > 1 ? ' in ' + repo.name : '') + ' · ' + (conflicts
       ? conflicts + (conflicts === 1 ? ' conflict' : ' conflicts') + '. Resolve and stage them, then Continue.'
       : 'Conflicts are resolved. Continue to finish, or Abort.');
     continueButton.disabled = busy || conflicts > 0;
@@ -1147,22 +1357,35 @@ function initializeGitWidget({ pane, tab, record }) {
     abortButton.disabled = busy;
   }
 
+  // Update, push and fetch reach every repository: update those on a branch with an upstream and no
+  // operation in progress, push those with commits the upstream lacks (and the current one).
+  const updateTargets = () => repos.length > 1 ? repos.filter(repo => repo.snapshot.branch && repo.snapshot.upstream && !repo.snapshot.operation) : [current].filter(Boolean);
+  const pushTargets = () => repos.length > 1
+    ? repos.filter(repo => repo.snapshot.branch && (repo === current || (repo.snapshot.upstream && repo.snapshot.ahead > 0)))
+    : [current].filter(repo => repo?.snapshot.branch);
+
   function syncRemote() {
     const ready = Boolean(snapshot) && Boolean(root) && !busy;
     for (const control of remoteButtons) control.disabled = !ready;
     remotesButton.disabled = !root;
-    updateButton.disabled = !ready || Boolean(snapshot?.operation) || !snapshot?.branch;
-    pushOnlyButton.disabled = !ready || !snapshot?.branch;
+    updateButton.disabled = !ready || (repos.length > 1 ? !updateTargets().length : Boolean(snapshot?.operation) || !snapshot?.branch);
+    pushOnlyButton.disabled = !ready || !pushTargets().length;
     syncBanner();
   }
 
   function openUpdate() {
     if (updateButton.disabled) return;
-    const branch = snapshot.branch;
-    updateTarget.textContent = snapshot.upstream ? 'Brings ' + snapshot.upstream + ' into ' + branch + '.' : branch + ' has no upstream branch yet.';
+    const targets = updateTargets();
+    if (repos.length > 1) {
+      const names = targets.map(repo => repo.name);
+      updateTarget.textContent = 'Brings each upstream into ' + (names.length === 1 ? names[0] : names.length + ' repositories: ' + names.join(', ')) + '.';
+    } else {
+      const branch = snapshot.branch;
+      updateTarget.textContent = snapshot.upstream ? 'Brings ' + snapshot.upstream + ' into ' + branch + '.' : branch + ' has no upstream branch yet.';
+    }
     updateMode.value = config.updateMode;
     updateStash.input.checked = config.updateStash;
-    updateGo.disabled = !snapshot.upstream;
+    updateGo.disabled = repos.length > 1 ? !targets.length : !snapshot.upstream;
     if (updatePanel.hidden) {
       panel.close();
       updatePanel.hidden = false;
@@ -1203,6 +1426,26 @@ function initializeGitWidget({ pane, tab, record }) {
       progress.hidden = true;
       refresh();
     }
+  }
+
+  // One remote operation over several repositories in turn, under one progress row: each gets its own
+  // cancellable Git operation, and Cancel also stops the ones not started. `stop(result)` ends early.
+  // Resolves to [{repo, result}] for the repositories done, or undefined when cancelled.
+  function remoteEach(label, targets, action, stop) {
+    return remote(label, async op => {
+      const results = [];
+      for (const [index, repo] of targets.entries()) {
+        if (operation.cancelled) throw new Error('Cancelled.');
+        const step = index ? crypto.randomUUID() : op;
+        operation.op = step;
+        operation.label = targets.length > 1 ? label + ' ' + repo.name + ' (' + (index + 1) + ' of ' + targets.length + ')' : label;
+        progressText.textContent = operation.label + '…';
+        const result = await action(repo, step);
+        results.push({ repo, result });
+        if (stop?.(result)) break;
+      }
+      return results;
+    });
   }
 
   async function remoteWithStatus(label, action, message) {
@@ -1287,7 +1530,7 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   async function ignore(change, extension) {
-    const result = await run(() => gitApi.gitIgnore(root, { path: change.path, extension }));
+    const result = await run(() => gitApi.gitIgnore(change.root, { path: change.path, extension }));
     if (!result || disposed) return;
     setStatus(result.added ? 'Added ' + result.pattern + ' to .gitignore.' : result.pattern + ' is already in .gitignore.');
     keepStatus();
@@ -1297,9 +1540,11 @@ function initializeGitWidget({ pane, tab, record }) {
   const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
 
   async function fetchRemotes() {
-    const result = await remote('Fetching', op => gitApi.gitFetch(root, op));
-    if (!result || disposed) return;
-    setStatus(result.updated ? 'Fetched · ' + plural(result.updated, 'reference') + ' updated.' : 'Fetched · Everything is up to date.');
+    const results = await remoteEach('Fetching', repos.length > 1 ? repos : [current], (repo, op) => gitApi.gitFetch(repo.root, op));
+    if (!results || disposed) return;
+    const updated = results.reduce((sum, item) => sum + (item.result?.updated || 0), 0);
+    const where = results.length > 1 ? ' ' + results.length + ' repositories' : '';
+    setStatus(updated ? 'Fetched' + where + ' · ' + plural(updated, 'reference') + ' updated.' : 'Fetched' + where + ' · Everything is up to date.');
     keepStatus();
   }
 
@@ -1307,24 +1552,64 @@ function initializeGitWidget({ pane, tab, record }) {
     closeUpdate(false);
     if (!await saveEdits()) return;
     const mode = config.updateMode;
-    const result = await remote('Updating', op => gitApi.gitUpdate(root, op, { mode, stash: config.updateStash, hooks: config.hooks }));
-    if (!result || disposed) return;
+    const targets = updateTargets();
+    const skipped = repos.length > 1 ? repos.filter(repo => !targets.includes(repo)).map(repo => repo.name) : [];
+    const results = await remoteEach('Updating', targets, (repo, op) => gitApi.gitUpdate(repo.root, op, { mode, stash: config.updateStash, hooks: config.hooks }), result => result?.result === 'conflicts');
+    if (!results?.length || disposed) return;
+    if (results.length > 1 || skipped.length) {
+      const stopped = results.find(item => item.result?.result === 'conflicts');
+      const pulled = results.filter(item => item.result?.result === 'updated');
+      const parts = stopped
+        ? [(stopped.result.operation === 'rebase' ? 'Rebase' : 'Merge') + ' in ' + stopped.repo.name + ' stopped on conflicts. Resolve them, then Continue or Abort.']
+        : [pulled.length ? 'Updated ' + pulled.map(item => item.repo.name + ' (' + plural(item.result.behind, 'new commit') + ')').join(', ') + '.' : 'Everything is up to date.'];
+      if (skipped.length) parts.push('Skipped ' + skipped.join(', ') + ' (no upstream or an operation in progress).');
+      setStatus(parts.join(' '), stopped ? 'error' : 'notice');
+      keepStatus();
+      return;
+    }
+    const result = results[0].result;
     if (result.result === 'current') setStatus('Already up to date with ' + result.upstream + '.' + (result.ahead ? ' ' + plural(result.ahead, 'commit') + ' to push.' : ''));
     else if (result.result === 'updated') setStatus((mode === 'rebase' ? 'Rebased onto ' + result.upstream + ' · ' : 'Merged from ' + result.upstream + ' · ') + plural(result.behind, 'new commit') + '.');
     else setStatus((result.operation === 'rebase' ? 'Rebase' : 'Merge') + ' stopped on conflicts. Resolve them, then Continue or Abort.', 'error');
     keepStatus();
   }
 
-  async function pushCommits() {
-    if (pushOnlyButton.disabled) return;
-    const upstream = await remote('Pushing', op => gitApi.gitPush(root, op, config.hooks));
-    if (!upstream || disposed) return;
-    setStatus('Pushed to ' + upstream + '.');
+  // The Push Commits sheet, unless turned off in the settings. `name` is a branch other than the current one.
+  // `name` is a branch of the current repository other than its current one; without it the sheet
+  // covers `targets`, each repository's current branch.
+  async function confirmPush(name, targets = [current]) {
+    if (!config.confirmPush) return true;
+    if (busy || !root) return false;
+    const many = targets.length > 1;
+    return gitPushDialog({
+      api: gitApi,
+      repository: many ? targets.length + ' repositories' : targets[0].root,
+      targets: name ? [{ root, branch: name, repository: current.name }] : targets.map(repo => ({ root: repo.root, repository: repo.name })),
+    });
+  }
+
+  // Pushes repositories in turn; the summary names each upstream.
+  async function pushRepositories(targets, prefix = '') {
+    const results = await remoteEach('Pushing', targets, (repo, op) => gitApi.gitPush(repo.root, op, config.hooks));
+    if (!results?.length || disposed) return;
+    const where = results.map(item => (targets.length > 1 ? item.repo.name + ' → ' : '') + item.result).join(', ');
+    setStatus(prefix + (prefix ? ' · Pushed to ' : 'Pushed to ') + where + (prefix ? '' : '.'));
     keepStatus();
   }
 
+  async function pushCommits() {
+    if (pushOnlyButton.disabled) return;
+    const targets = pushTargets();
+    const chosen = targets.length ? await confirmPush(undefined, targets) : false;
+    if (!chosen || disposed) return;
+    // The sheet leaves out repositories with nothing to push.
+    await pushRepositories(Array.isArray(chosen) ? targets.filter(repo => chosen.includes(repo.root)) : targets);
+  }
+
   async function finishOperation(action) {
-    const done = await run(() => gitApi.gitOperation(root, action));
+    const repo = operationRepository();
+    if (!repo) return;
+    const done = await run(() => gitApi.gitOperation(repo.root, action));
     if (done?.result === 'conflicts' && !disposed) { setStatus('Continued, and the ' + done.operation + ' stopped on conflicts again. Resolve them, then Continue.', 'error'); keepStatus(); }
     else if (done && !disposed) { setStatus(action === 'abort' ? 'Aborted.' : 'Finished.'); keepStatus(); }
     refresh();
@@ -1362,27 +1647,52 @@ function initializeGitWidget({ pane, tab, record }) {
     }
   }
 
+  // Commits the checked changes of each repository with the same message, nested repositories first.
+  // A failure stops the rest and says which repositories were already committed.
   async function commit(push) {
     if (commitButton.disabled) return;
     if (!await saveEdits()) return;
     const changesToCommit = checkedChanges();
-    const result = await run(async () => {
-      const entries = await commitEntries(changesToCommit);
-      if (!entries.length && !amend.checked) throw new Error('No changes are included in the commit.');
-      const request = { message: message.value, amend: amend.checked, push, hooks: config.hooks, signoff: config.signoff, entries };
-      return gitApi.gitCommit(root, request);
+    const targets = amend.checked ? [amendRepository()] : commitRepositories(changesToCommit);
+    const done = [];
+    const results = await run(async () => {
+      for (const repo of targets) {
+        const entries = await commitEntries(changesToCommit.filter(change => change.repo === repo));
+        if (!entries.length && !amend.checked) continue;
+        const request = { message: message.value, amend: amend.checked, push: push && !config.confirmPush, hooks: config.hooks, signoff: config.signoff, entries };
+        try {
+          done.push({ repo, result: await gitApi.gitCommit(repo.root, request) });
+        } catch (error) {
+          if (!done.length) throw error;
+          throw new Error('Committed ' + done.map(item => item.repo.name).join(', ') + ', then ' + repo.name + ' failed: ' + errorText(error));
+        }
+        for (const change of changesToCommit) if (change.repo === repo) excluded.delete(change.key);
+      }
+      if (!done.length) throw new Error('No changes are included in the commit.');
+      return done;
     }, push ? 'Committing and pushing…' : 'Committing…');
-    if (!result || disposed) return;
+    if (done.length && !results && !disposed) refresh();
+    if (!results || disposed) return;
     // Changes left out stay on disk and are included by default next time.
-    for (const change of changesToCommit) excluded.delete(change.key);
     message.value = '';
     amend.checked = false;
     amendMessage = undefined;
-    const summary = 'Committed ' + result.hash + ': ' + result.subject;
-    if (result.pushError) setStatus(summary + ' · Push failed: ' + result.pushError, 'error');
-    else setStatus(result.pushed ? summary + ' · Pushed to ' + result.pushed : summary);
+    const many = results.length > 1;
+    const summary = many
+      ? 'Committed ' + results.map(item => item.repo.name + ' ' + item.result.hash).join(', ') + ': ' + results[0].result.subject
+      : 'Committed ' + results[0].result.hash + ': ' + results[0].result.subject;
+    const failed = results.filter(item => item.result.pushError);
+    const pushed = results.filter(item => item.result.pushed);
+    if (failed.length) setStatus(summary + ' · Push failed: ' + failed.map(item => (many ? item.repo.name + ': ' : '') + item.result.pushError).join('; '), 'error');
+    else setStatus(pushed.length ? summary + ' · Pushed to ' + pushed.map(item => (many ? item.repo.name + ' → ' : '') + item.result.pushed).join(', ') : summary);
     keepStatus();
     refresh();
+    if (push && config.confirmPush) {
+      const committed = results.map(item => item.repo).filter(repo => repo.snapshot.branch);
+      const chosen = committed.length ? await confirmPush(undefined, committed) : false;
+      if (!chosen || disposed) return;
+      await pushRepositories(Array.isArray(chosen) ? committed.filter(repo => chosen.includes(repo.root)) : committed, summary);
+    }
   }
 
   function closeStash(focus) {
@@ -1394,6 +1704,148 @@ function initializeGitWidget({ pane, tab, record }) {
     if (focus) (config.view === 'stash' ? stashView : config.view === 'log' ? logView : { focus: () => viewport.focus() }).focus();
   }
 
+  // Changelists. Names and paths are kept in the layout; the default list ("Changes") is implicit.
+  function changelistProblem(value, except) {
+    if (!value) return '';
+    if (!gitChangelistName(value)) return 'Use up to 64 characters, without line breaks or spaces at either end.';
+    const taken = [gitDefaultChangelist, ...config.changelists.map(list => list.name)].some(name => name.toLowerCase() === value.toLowerCase() && name !== except);
+    return taken ? 'There is already a changelist named ' + value + '.' : '';
+  }
+
+  // The list a typed name means: an existing one (case ignored), the default, or '' for a new name.
+  function changelistNamed(value) {
+    if (value.toLowerCase() === gitDefaultChangelist.toLowerCase()) return { name: '' };
+    return config.changelists.find(list => list.name.toLowerCase() === value.toLowerCase());
+  }
+
+  function addChangelist(name) {
+    if (config.changelists.length >= gitChangelistLimit) throw new Error('A block keeps up to ' + gitChangelistLimit + ' changelists.');
+    const list = { name, paths: [] };
+    config.changelists.push(list);
+    return list;
+  }
+
+  function changelistsChanged() {
+    syncClaims();
+    layoutChanged();
+    projection();
+  }
+
+  // Moves tracked changes to a list ('' is the default). Checkboxes stay as they are.
+  function moveToChangelist(list, name) {
+    const keys = new Set(list.map(change => change.key));
+    for (const item of config.changelists) item.paths = item.paths.filter(file => !keys.has(file));
+    const target = config.changelists.find(item => item.name === name);
+    if (target) {
+      const room = gitChangelistPathLimit - config.changelists.reduce((sum, item) => sum + item.paths.length, 0);
+      if (keys.size > room) throw new Error('Changelists keep up to ' + gitChangelistPathLimit + ' files.');
+      target.paths.push(...keys);
+    }
+    changelistsChanged();
+    setStatus('Moved ' + (list.length === 1 ? list[0].name : list.length + ' files') + ' to ' + listLabel(name) + '.');
+    keepStatus();
+  }
+
+  function setActiveChangelist(name) {
+    if (name && !config.changelists.some(list => list.name === name)) return;
+    config.activeChangelist = name;
+    changelistsChanged();
+    setStatus(listLabel(name) + ' is the active changelist. New changes go there.');
+    keepStatus();
+  }
+
+  // Deleting a list moves its files to the default list; an active list hands over to the default.
+  function deleteChangelist(name) {
+    const index = config.changelists.findIndex(list => list.name === name);
+    if (index < 0) return;
+    const count = config.changelists[index].paths.length;
+    config.changelists.splice(index, 1);
+    if (config.activeChangelist === name) config.activeChangelist = '';
+    collapsed.delete('list:' + name);
+    changelistsChanged();
+    setStatus('Deleted changelist ' + name + (count ? '; its ' + (count === 1 ? 'file moved' : count + ' files moved') + ' to ' + gitDefaultChangelist + '.' : '.'));
+    keepStatus();
+  }
+
+  // New Changelist… and, with `renaming`, Rename Changelist…, in the form slot.
+  function openChangelistForm(renaming) {
+    if (!root) return;
+    const makeActive = uiSwitch('Make it the active changelist', false, () => {}, 'New changes go to the active changelist, and its files are checked for commit.');
+    const form = gitForm({
+      id: pane.dataset.id + '-changelist', title: renaming ? 'Rename Changelist' : 'New Changelist',
+      detail: renaming ? 'Files in ' + renaming + ' stay in it.' : 'Groups changes you want to commit together.',
+      label: 'Name', value: renaming || '', placeholder: 'Feature work', submit: renaming ? 'Rename' : 'Create',
+      check: value => changelistProblem(value, renaming), extra: renaming ? [] : [makeActive],
+      onCancel: () => closeStash(true), onDone: () => closeStash(false),
+      action: async name => {
+        if (renaming) {
+          const list = config.changelists.find(item => item.name === renaming);
+          if (!list) return true;
+          list.name = name;
+          if (config.activeChangelist === renaming) config.activeChangelist = name;
+          if (collapsed.delete('list:' + renaming)) collapsed.add('list:' + name);
+          changelistsChanged();
+          setStatus('Renamed ' + renaming + ' to ' + name + '.');
+        } else {
+          addChangelist(name);
+          if (makeActive.input.checked) config.activeChangelist = name;
+          changelistsChanged();
+          setStatus('Created changelist ' + name + (makeActive.input.checked ? '; new changes go there.' : '.'));
+        }
+        keepStatus();
+        return true;
+      },
+    });
+    openSlot(renaming ? 'Rename Changelist' : 'New Changelist', form.element);
+    form.focus();
+  }
+
+  // Move to Another Changelist (F6): an existing list or a new name, which creates it.
+  function openMoveChangelist(list) {
+    const files = (list || []).filter(change => change.group === 'changes');
+    if (!files.length) { setStatus('Choose changed files to move.', 'error'); keepStatus(); return; }
+    const from = new Set(files.map(changelistOf));
+    const names = [gitDefaultChangelist, ...config.changelists.map(item => item.name)].filter(name => !(from.size === 1 && from.has(name === gitDefaultChangelist ? '' : name)));
+    const form = gitForm({
+      id: pane.dataset.id + '-move-changelist', title: 'Move to Another Changelist',
+      detail: (files.length === 1 ? files[0].name : files.length + ' files') + '. Type a new name to create a changelist.',
+      label: 'Changelist', value: names[0] || '', placeholder: gitDefaultChangelist, submit: 'Move', options: names,
+      check: value => changelistNamed(value || '') ? '' : changelistProblem(value),
+      hint: value => value && !changelistNamed(value) ? 'Creates the changelist ' + value + '.' : '',
+      onCancel: () => closeStash(true), onDone: () => closeStash(false),
+      action: async value => {
+        const existing = changelistNamed(value);
+        const name = existing ? existing.name : addChangelist(value).name;
+        moveToChangelist(files, name);
+        return true;
+      },
+    });
+    openSlot('Move to Another Changelist', form.element);
+    form.focus();
+  }
+
+  // Set Active Changelist… from the palette.
+  function openActiveChangelist() {
+    if (!config.changelists.length) { openChangelistForm(); return; }
+    const names = [gitDefaultChangelist, ...config.changelists.map(item => item.name)];
+    const form = gitForm({
+      id: pane.dataset.id + '-active-changelist', title: 'Set Active Changelist', detail: 'New changes go to the active changelist.',
+      label: 'Changelist', value: listLabel(activeList()), submit: 'Set Active', options: names,
+      check: value => !value || changelistNamed(value) ? '' : 'Choose an existing changelist.',
+      onCancel: () => closeStash(true), onDone: () => closeStash(false),
+      action: async value => { setActiveChangelist(changelistNamed(value).name); return true; },
+    });
+    openSlot('Set Active Changelist', form.element);
+    form.focus();
+  }
+
+  // The changes F6 and the palette move: the selected row's tracked changes.
+  function selectedTracked() {
+    const entry = rows[selected];
+    if (!entry) return [];
+    return (entry.kind === 'file' ? [entry.change] : entry.members).filter(change => change.group === 'changes');
+  }
+
   // Stash Changes. The checked changes are offered when they are not everything: some files are
   // unchecked or have changes left out.
   function openStash() {
@@ -1403,8 +1855,9 @@ function initializeGitWidget({ pane, tab, record }) {
       keepStatus();
       return;
     }
-    const all = changeList().filter(change => change.group === 'changes');
-    const checked = checkedChanges();
+    // Stashing is per repository: the current one.
+    const all = changeList().filter(change => change.group === 'changes' && change.repo === current);
+    const checked = checkedChanges().filter(change => change.repo === current);
     const loose = snapshot.files.filter(file => file.kind === 'untracked').length;
     if (!all.length && !loose) {
       setStatus('No local changes to stash.');
@@ -1433,12 +1886,12 @@ function initializeGitWidget({ pane, tab, record }) {
     const sync = () => { untracked.hidden = scope.value !== 'all'; };
     sync();
     const form = gitForm({
-      id: pane.dataset.id + '-stash-changes', title: 'Stash Changes', detail: 'Sets changes aside and rolls them back on disk. Bring them back from the Stashes view.',
+      id: pane.dataset.id + '-stash-changes', title: repos.length > 1 ? 'Stash Changes in ' + current.name : 'Stash Changes', detail: 'Sets changes aside and rolls them back on disk. Bring them back from the Stashes view.',
       submit: 'Stash', extra: [messageField, scopeRow, untracked],
       onCancel: () => closeStash(true), onDone: () => closeStash(false),
       action: async () => {
         if (!await saveEdits()) return false;
-        const chosen = scope.value === 'checked' ? checkedChanges() : null;
+        const chosen = scope.value === 'checked' ? checkedChanges().filter(change => change.repo === current) : null;
         if (busy) return false;
         busy = true;
         syncCommit();
@@ -1454,7 +1907,7 @@ function initializeGitWidget({ pane, tab, record }) {
         if (disposed) return true;
         if (result.result === 'none') setStatus('Nothing to stash.');
         else {
-          for (const change of chosen || changeList()) excluded.delete(change.key);
+          for (const change of chosen || all) excluded.delete(change.key);
           stashView.reveal();
           setStatus('Stashed ' + (chosen ? files(chosen.length) : 'local changes') + (message.value.trim() ? ' as “' + message.value.trim() + '”' : '') + '. Unstash from the Stashes view.');
         }
@@ -1470,6 +1923,7 @@ function initializeGitWidget({ pane, tab, record }) {
 
   // Show Diff with Branch: a branch, tag or commit to compare one file's working version with.
   async function chooseRef(filename) {
+    if (selectRepository(repoFor(filename)) === false) return;
     const relative = inside(filename);
     if (!root) return;
     if (!relative) { setStatus(fileName(filename || '') + ' is not in ' + fileName(root) + '.', 'error'); keepStatus(); return; }
@@ -1500,7 +1954,7 @@ function initializeGitWidget({ pane, tab, record }) {
     if (amend.checked) {
       if (message.value.trim()) return syncCommit();
       try {
-        const text = await gitApi.gitHeadMessage(root);
+        const text = await gitApi.gitHeadMessage((amendRepository() || current).root);
         if (!amend.checked || message.value.trim()) return;
         message.value = amendMessage = text;
       } catch (error) { setStatus(errorText(error), 'error'); }
@@ -1539,7 +1993,8 @@ function initializeGitWidget({ pane, tab, record }) {
       const listing = await gitApi.fsChooseFolder(root || config.directory || localTerminalDirectory(tab));
       if (!listing || disposed) return;
       config.directory = listing.directory;
-      root = undefined;
+      root = home = undefined;
+      activeRel = '';
       layoutChanged();
       refresh();
     } catch (error) { setStatus(errorText(error), 'error'); }
@@ -1556,8 +2011,9 @@ function initializeGitWidget({ pane, tab, record }) {
     watched = next;
     const id = lease;
     gitApi.gitWatch(id, next).catch(() => { if (lease === id) lease = undefined; });
+    // The watcher covers the block's repository, nested ones included.
     unsubscribe = gitApi.onGitChanged(changed => {
-      if (visible && root && sameFilePath(changed, root)) scheduleRefresh();
+      if (visible && home && sameFilePath(changed, home)) scheduleRefresh();
     });
   }
 
@@ -1595,21 +2051,35 @@ function initializeGitWidget({ pane, tab, record }) {
     }
     try {
       if (!snapshot && !await gitApi.gitAvailable()) throw new Error('Git was not found on PATH.');
-      const next = await gitApi.gitStatus(root || directory);
+      const next = await gitApi.gitStatus(home || directory);
       if (!visible || ticket !== request || disposed) return;
-      if (!root || !sameFilePath(root, next.root)) {
-        root = next.root;
-        if (!sameFilePath(config.directory, root)) { config.directory = root; layoutChanged(); }
-        watch(root);
+      const { list, complete, more } = await readRepositories(next);
+      if (!visible || ticket !== request || disposed) return;
+      if (!home || !sameFilePath(home, next.root)) {
+        home = next.root;
+        if (!sameFilePath(config.directory, home)) { config.directory = home; layoutChanged(); }
+        watch(home);
       }
-      adoptSnapshot(next);
-      if (merging && !next.files.some(file => file.kind === 'conflict' && file.path === merging.change.path)) {
+      const previousRoot = root;
+      adoptRepositories(list, complete);
+      const wanted = wantDirectory && repoFor(wantDirectory);
+      wantDirectory = undefined;
+      current = (wanted && !rebaseEditor.open ? wanted : null) || repos.find(repo => repo.rel === activeRel) || repos[0];
+      activeRel = current.rel;
+      root = current.root;
+      snapshot = current.snapshot;
+      if (more && !warnedRepositories) {
+        setStatus('Showing the first ' + gitRepositoryLimit + ' repositories. Open nested ones in their own Git block to see the rest.');
+        keepStatus();
+      }
+      warnedRepositories = more;
+      if (merging && !repos.some(repo => sameFilePath(repo.root, merging.change.root) && repo.snapshot.files.some(file => file.kind === 'conflict' && file.path === merging.change.path))) {
         const name = merging.name;
         closeMerge(false);
         setStatus(name + ' was resolved outside the merge view.');
         keepStatus();
       }
-      logView.sync(snapshot, reloadLog);
+      logView.sync(snapshot, reloadLog || !sameFilePath(previousRoot || '', root));
       rebaseEditor.sync(snapshot);
       stashView.sync();
       state.hide();
@@ -1618,9 +2088,16 @@ function initializeGitWidget({ pane, tab, record }) {
       projection();
       queueDiff(true);
       if (queuedCommand) { const action = queuedCommand; queuedCommand = undefined; action(); }
+      // Said once when it starts: past 5,000 unversioned files, new folders are listed as one row each.
+      if (next.untrackedFolders && !foldedUntracked) {
+        setStatus('Over 5,000 unversioned files, so each new folder is listed as one row. Add generated folders to .gitignore to see their files.');
+        keepStatus();
+      }
+      foldedUntracked = Boolean(next.untrackedFolders);
     } catch (error) {
       if (visible && ticket === request && !disposed) {
-        root = undefined;
+        root = home = current = undefined;
+        repos = [];
         unwatch();
         showProblem(error, directory);
       }
@@ -1648,6 +2125,8 @@ function initializeGitWidget({ pane, tab, record }) {
     } else if (key === 'Delete') {
       if (rollbackTargets(entry).length) rollback(entry);
       else if (entry?.kind === 'file' && entry.change.group === 'unversioned') remove([entry.change]);
+    } else if (key === 'F6' && !event.shiftKey && !event.ctrlKey && !event.altKey) {
+      openMoveChangelist(selectedTracked());
     } else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {
       const box = (canvas.querySelector('.selected') || viewport).getBoundingClientRect();
       actions(box.left + 24, Math.min(box.bottom, innerHeight), entry);
@@ -1707,6 +2186,10 @@ function initializeGitWidget({ pane, tab, record }) {
 
   // The body shows the chosen view once the repository is read, and nothing while a state shows.
   let bodyShown = false;
+  function syncCommitTools() {
+    for (const tool of commitTools) tool.hidden = config.view !== 'commit' || (tool === repositoryToggle && repos.length < 2);
+  }
+
   function showBody(on) {
     bodyShown = on;
     main.hidden = !on || config.view !== 'commit';
@@ -1717,7 +2200,7 @@ function initializeGitWidget({ pane, tab, record }) {
     else rebaseEditor.hide();
     if (on && config.view === 'stash') stashView.show();
     else stashView.hide();
-    for (const tool of commitTools) tool.hidden = config.view !== 'commit';
+    syncCommitTools();
     pane.classList.toggle('git-log-view', config.view !== 'commit');
   }
 
@@ -1733,7 +2216,7 @@ function initializeGitWidget({ pane, tab, record }) {
       showBody(true);
       if (value === 'commit') { arrange(); draw(); if (merging) mergeView.resume(); else { diffView.resume(); queueDiff(true); } }
       else { clearTimeout(diffTimer); diffView.suspend(); mergeView.suspend(); }
-    } else for (const tool of commitTools) tool.hidden = value !== 'commit';
+    } else syncCommitTools();
     syncCommit();
     layoutChanged();
     (value === 'log' ? (rebaseEditor.open ? rebaseEditor : logView) : value === 'stash' ? stashView : { focus: () => viewport.focus() }).focus();
@@ -1766,6 +2249,86 @@ function initializeGitWidget({ pane, tab, record }) {
     refresh(true);
   }
   pane.addEventListener('git-focus-message', focusMessage);
+  // The block's repository and, with Detect nested repositories on, those nested in it, level by level
+  // and up to gitRepositoryLimit. `complete` is false when a nested read failed or the limit cut the list.
+  async function readRepositories(top) {
+    const list = [{ root: top.root, rel: '', name: fileName(top.root.replace(/[\\/]+$/, '')) || top.root, snapshot: top }];
+    if (!config.nested) return { list, complete: true, more: false };
+    const seen = new Set([pathKey(top.root)]);
+    let complete = true;
+    let more = false;
+    let level = list;
+    while (level.length && !more) {
+      const reads = level.flatMap(repo => (repo.snapshot.nested || []).map(rel => repo.root.replace(/[\\/]+$/, '') + '\\' + rel.replaceAll('/', '\\')));
+      if (list.length + reads.length > gitRepositoryLimit) { more = true; complete = false; reads.length = Math.max(0, gitRepositoryLimit - list.length); }
+      const results = await Promise.all(reads.map(folder => gitApi.gitStatus(folder).catch(() => null)));
+      level = [];
+      for (const status of results) {
+        if (!status) { complete = false; continue; }
+        const key = pathKey(status.root);
+        if (seen.has(key) || !key.startsWith(pathKey(top.root) + '/')) continue;
+        seen.add(key);
+        // The path from the block's repository, as written on disk, names the nested one.
+        const rel = status.root.replace(/[\\/]+$/, '').replaceAll('\\', '/').slice(pathKey(top.root).length + 1);
+        const repo = { root: status.root, rel, name: rel, snapshot: status };
+        list.push(repo);
+        level.push(repo);
+      }
+    }
+    return { list, complete, more };
+  }
+
+  function pathKey(value) {
+    return String(value || '').replace(/[\\/]+$/, '').replaceAll('\\', '/').toLowerCase();
+  }
+
+  // The innermost repository holding a file or folder.
+  function repoFor(filename) {
+    const key = pathKey(filename);
+    if (!key) return undefined;
+    let found;
+    for (const repo of repos) {
+      const base = pathKey(repo.root);
+      if ((key === base || key.startsWith(base + '/')) && (!found || base.length > pathKey(found.root).length)) found = repo;
+    }
+    return found;
+  }
+
+  // Makes a repository current; returns false when it cannot change now (an interactive rebase is open).
+  function selectRepository(repo) {
+    if (!repo || repo === current) return true;
+    if (rebaseEditor.open) {
+      setStatus('Finish or cancel the interactive rebase before switching repositories.', 'error');
+      keepStatus();
+      return false;
+    }
+    current = repo;
+    activeRel = repo.rel;
+    root = repo.root;
+    snapshot = repo.snapshot;
+    branches.close();
+    closeUpdate(false);
+    logView.sync(snapshot, true);
+    rebaseEditor.sync(snapshot);
+    stashView.sync();
+    if (!consoleDrawer.hidden) loadConsole();
+    syncHeader();
+    syncCommit();
+    return true;
+  }
+
+  function repositoryMenu() {
+    if (repos.length < 2) return;
+    const menu = repos.map(repo => {
+      const branch = repo.snapshot.branch || (repo.snapshot.oid ? repo.snapshot.oid.slice(0, 7) : 'No commits');
+      const row = actionRow(repo === current ? 'branch' : 'project', repo.name, () => { selectRepository(repo); repoName.focus(); }, branch);
+      if (repo === current) row.setAttribute('aria-current', 'true');
+      return row;
+    });
+    const box = repoName.getBoundingClientRect();
+    showMenu($('widget-menu'), menu, box.left, box.bottom + 2);
+  }
+
   // A file's path inside this repository, or '' when it lies elsewhere.
   function inside(filename) {
     const base = root?.replace(/[\\/]$/, '');
@@ -1775,6 +2338,7 @@ function initializeGitWidget({ pane, tab, record }) {
 
   // History and diff requests for one file (or the whole tree) open in the Log.
   function fileCommand(detail) {
+    if (detail.file && selectRepository(repoFor(detail.file)) === false) return;
     const relative = detail.file ? inside(detail.file) : '';
     if (detail.file && !relative) {
       setStatus(fileName(detail.file) + ' is not in ' + fileName(root || '') + '.', 'error');
@@ -1799,13 +2363,25 @@ function initializeGitWidget({ pane, tab, record }) {
       : { resolve: () => { setView('commit'); resolveNext(); }, update: openUpdate, fetch: fetchRemotes, push: pushCommits, console: () => toggleConsole(true), branches: () => branches.open(), 'new-branch': () => branches.newBranch(), log: () => setView('log'), commit: () => setView('commit'),
         rebase: () => { const commit = logView.selectedCommit; openRebase(commit && commit.parents.length < 2 ? { from: commit.hash } : { upstream: true }); },
         'undo-commit': () => undoCommit(snapshot?.oid), stash: openStash, stashes: () => setView('stash'),
-        remotes: openRemotes, 'push-tags': () => branches.pushTags(), clone: openClone, init: createRepository }[detail];
+        remotes: openRemotes, 'push-tags': () => branches.pushTags(), clone: openClone, init: createRepository,
+        'new-changelist': () => { setView('commit'); openChangelistForm(); },
+        'move-changelist': () => { setView('commit'); openMoveChangelist(selectedTracked()); },
+        'active-changelist': () => { setView('commit'); openActiveChangelist(); },
+        repositories: () => { if (repos.length > 1) repositoryMenu(); else { setStatus('This block shows one repository. Choose Repository… in the settings opens another.'); keepStatus(); } } }[detail];
     if (!action) return;
     // Clone and Create Repository work without a repository.
     if (snapshot || detail === 'clone' || detail === 'init') action();
     else queuedCommand = action;
   };
   pane.addEventListener('git-command', onCommand);
+  // Opening the block for a folder inside a nested repository makes that repository current.
+  const onRepository = event => {
+    if (typeof event.detail !== 'string') return;
+    const repo = repos.length ? repoFor(event.detail) : undefined;
+    if (repo) selectRepository(repo);
+    else wantDirectory = event.detail;
+  };
+  pane.addEventListener('git-repository', onRepository);
 
   function suspend(save = true) {
     if (!visible) return;
@@ -1841,7 +2417,7 @@ function initializeGitWidget({ pane, tab, record }) {
       logView.resume();
       rebaseEditor.resume();
       stashView.resume();
-      if (root) watch(root);
+      if (home) watch(home);
       refresh();
     },
     suspend: () => suspend(),
@@ -1853,6 +2429,7 @@ function initializeGitWidget({ pane, tab, record }) {
       dirtyFilePanes.delete(pane);
       pane.removeEventListener('git-focus-message', focusMessage);
       pane.removeEventListener('git-command', onCommand);
+      pane.removeEventListener('git-repository', onRepository);
       unsubscribeProgress();
       unsubscribeConsole();
       branches.dispose();
@@ -1865,3 +2442,5 @@ function initializeGitWidget({ pane, tab, record }) {
     settings: () => panel.show(),
   };
 }
+
+if (typeof module !== 'undefined') module.exports = { gitChangelists, gitChangelistName, gitChange };

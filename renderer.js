@@ -62,12 +62,37 @@ function savedFilePath(value) {
   return typeof value === 'string' && value.length <= 4096 && /^[a-z]:[\\/]/i.test(value) ? value : undefined;
 }
 
+// A server path saved by a remote Explorer or Viewer: absolute POSIX, no NUL, no "." or ".." segments.
+function savedRemotePath(value) {
+  return typeof value === 'string' && value.length <= 4096 && value.startsWith('/') && !value.includes('\0') &&
+    !/(^|\/)\.\.?(\/|$)/.test(value) ? value : undefined;
+}
+
+// The SSH profile copy kept in a block's config. Main validates host, user and port again before ssh starts.
+function sshRemote(value) {
+  if (!value || typeof value.host !== 'string' || !value.host) return undefined;
+  const remote = {};
+  for (const key of ['id', 'name', 'host', 'user']) {
+    if (typeof value[key] === 'string') remote[key] = value[key].slice(0, 255);
+  }
+  const port = Number(value.port);
+  remote.user ??= '';
+  remote.name ||= remote.host;
+  remote.port = Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+  return remote;
+}
+
+// Explorer and Viewer: local, or an SSH host named by user, host and port.
+function fileContext(config) {
+  return config.remote ? executionContext('ssh', sshFileKey(config.remote)) : executionContext('local');
+}
+
 function localTerminalDirectory(tab) {
   const session = activeSession(tab);
-  if (session && !session.remote && session.profile !== 'wsl') tab.lastLocalTerminal = tab.current.dataset.id;
+  if (session && !session.remote && !session.container && session.profile !== 'wsl') tab.lastLocalTerminal = tab.current.dataset.id;
   return savedFilePath(terminals.get(tab.lastLocalTerminal)?.directory ||
     [...tab.page.querySelectorAll('.pane')].map(pane => terminals.get(pane.dataset.id))
-      .find(item => item && !item.remote && item.profile !== 'wsl')?.directory);
+      .find(item => item && !item.remote && !item.container && item.profile !== 'wsl')?.directory);
 }
 
 function currentDirectory(tab = active, profile) {
@@ -528,12 +553,17 @@ function terminalConfig(value) {
     const port = Number(remote.port);
     config.remote.user ??= '';
     config.remote.port = Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+  } else if (value?.container && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value.container.id) && containerShells.includes(value.container.shell)) {
+    // A shell inside a local Docker container. Only its id, name and shell are kept.
+    const { id, name, shell } = value.container;
+    config.container = { id, name: typeof name === 'string' && name ? name.slice(0, 255) : id.slice(0, 12), shell };
   }
   return config;
 }
 
 function terminalContext(config) {
-  return config.remote ? executionContext('ssh', config.remote.host) : executionContext('local');
+  if (config.remote) return executionContext('ssh', config.remote.host);
+  return config.container ? executionContext('container', config.container.id) : executionContext('local');
 }
 
 function addWidget(tab, record, orientation, mount, initialData) {
@@ -560,7 +590,7 @@ function launchWidget(type) {
 // Files can request a preview in their own tab. There is no generic IPC or shell command.
 function dispatchWidgetCommand(source, tab, command, payload) {
   if (!['explorer', 'git', 'preview'].includes(source) || !tabs.includes(tab)) return;
-  if (command === 'preview.open' && payload && typeof payload.name === 'string') showPreview(tab, payload);
+  if (command === 'preview.open' && payload && typeof payload.name === 'string') showPreview(tab, payload, payload.remote);
   // Show History, Show Diff with Branch and Annotate's commit link open in the file's Git block.
   if (command === 'git.file' && typeof payload?.path === 'string' && ['history', 'choose-ref'].includes(payload.action)) {
     const hash = typeof payload.hash === 'string' && /^[0-9a-f]{7,64}$/.test(payload.hash) ? payload.hash : undefined;
@@ -570,44 +600,70 @@ function dispatchWidgetCommand(source, tab, command, payload) {
 }
 
 function explorerRecord(config) {
-  return widgetRecord('explorer', widgetRegistry.get('explorer').validate(config), executionContext('local'));
+  const validated = widgetRegistry.get('explorer').validate(config);
+  return widgetRecord('explorer', validated, fileContext(validated));
+}
+
+// Puts a new widget where `pane` is, then disposes the old one. Explorer uses it to switch connection.
+function replaceWidget(tab, pane, record, initialData) {
+  if (!tabs.includes(tab) || !tab.page.contains(pane)) return;
+  if (tab.maximized === pane) setMaximized(tab);
+  const next = addWidget(tab, record, undefined, created => {
+    created.style.cssText = pane.style.cssText;
+    pane.replaceWith(created);
+  }, initialData);
+  workspaceWidgets.get(pane)?.dispose();
+  focusPane(tab, next, tab === active);
+  layoutChanged();
+  return next;
 }
 
 function registerBuiltInWidgets() {
   registerMonitoringWidgets();
   registerCommandWidget();
   registerGitWidget();
+  registerDockerWidget();
   registerWidget('terminal', {
-    label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh'],
+    label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: terminalContext,
     validate: terminalConfig, create: initializeTerminal,
-    heading: ({ profile, remote }) => [remote?.name || profileNames[profile], remote ? 'remote' : profile],
+    heading: ({ profile, remote, container }) => remote ? [remote.name, 'remote'] : container ? [container.name, 'docker'] : [profileNames[profile], profile],
     launch: () => splitActive(),
   });
   registerWidget('preview', {
-    label: 'File Viewer', short: 'viewer', icon: 'file', contexts: ['local'], settings: true,
-    validate: config => ({
-      name: typeof config?.name === 'string' ? config.name.slice(0, 255) : 'File Viewer',
-      wrap: config?.wrap === true,
-      path: savedFilePath(config?.path),
-    }),
+    label: 'File Viewer', short: 'viewer', icon: 'file', contexts: ['local', 'ssh'], settings: true,
+    contextFor: fileContext,
+    validate: config => {
+      const remote = sshRemote(config?.remote);
+      return {
+        name: typeof config?.name === 'string' ? config.name.slice(0, 255) : 'File Viewer',
+        wrap: config?.wrap === true,
+        path: remote ? savedRemotePath(config?.path) : savedFilePath(config?.path),
+        ...(remote ? { remote } : {}),
+      };
+    },
     create: initializeFileViewer,
     heading: ({ name }) => [name, 'file'],
     launch: () => pickPreview(),
   });
   registerWidget('explorer', {
-    label: 'File Explorer', short: 'files', icon: 'folder', contexts: ['local'], settings: true,
-    validate: config => ({
-      showHidden: config?.showHidden === true,
-      followCwd: config?.followCwd === true,
-      directory: savedFilePath(config?.directory),
-      view: config?.view === 'tree' ? 'tree' : 'list',
-      sort: ['perm', 'modified', 'size', 'type'].includes(config?.sort) ? config.sort : 'name',
-      descending: config?.descending === true,
-      foldersFirst: config?.foldersFirst === true,
-    }),
+    label: 'File Explorer', short: 'files', icon: 'folder', contexts: ['local', 'ssh'], settings: true,
+    contextFor: fileContext,
+    validate: config => {
+      const remote = sshRemote(config?.remote);
+      return {
+        showHidden: config?.showHidden === true,
+        followCwd: !remote && config?.followCwd === true,
+        directory: remote ? savedRemotePath(config?.directory) : savedFilePath(config?.directory),
+        view: config?.view === 'tree' ? 'tree' : 'list',
+        sort: ['perm', 'modified', 'size', 'type'].includes(config?.sort) ? config.sort : 'name',
+        descending: config?.descending === true,
+        foldersFirst: config?.foldersFirst === true,
+        ...(remote ? { remote } : {}),
+      };
+    },
     create: initializeFileExplorer,
-    heading: () => ['File Explorer', 'folder'],
+    heading: ({ remote }) => [remote ? remote.name : 'File Explorer', 'folder'],
     launch: () => addWidget(active, explorerRecord({ showHidden: true })),
   });
 }
@@ -620,7 +676,9 @@ function addTerminal(tab, orientation, options = {}, mount) {
 // `waiting` holds a restored command block until the user runs it.
 function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const options = record.config;
-  const { profile, remote, command } = options;
+  const { profile, remote, container, command } = options;
+  // SSH and container shells have no local directory to follow.
+  const away = Boolean(remote || container);
   const id = pane.dataset.id;
   const host = document.createElement('div');
   host.className = 'terminal';
@@ -636,7 +694,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const observer = new ResizeObserver(() => {
     if (host.clientWidth && host.clientHeight) fit.fit();
   });
-  const session = { term, observer, fit, profile, remote, directory: options.directory, state: 'Starting' };
+  const session = { term, observer, fit, profile, remote, container, directory: options.directory, state: 'Starting' };
   if (command) Object.assign(session, { name: options.name, icon: options.icon });
   terminals.set(id, session);
   const describe = () => {
@@ -648,7 +706,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const updateDirectory = value => {
     const windows = /^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)[^\x00-\x1f]*$/i.test(value);
     const linux = profile === 'wsl' && /^\/[^\x00-\x1f]*$/.test(value);
-    if (!remote && (windows || linux)) {
+    if (!away && (windows || linux)) {
       const changed = session.directory !== value;
       if (changed) {
         session.directory = value;
@@ -787,7 +845,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   pane.querySelector('.pane-actions').prepend(restart);
   function offerStart(text = command ? 'Run' : 'Restart') {
     restart.textContent = text;
-    restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || 'shell') + ' (Ctrl+Shift+R)';
+    restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || container?.name || 'shell') + ' (Ctrl+Shift+R)';
     restart.setAttribute('aria-label', restart.dataset.tooltip);
     restart.hidden = false;
   }
@@ -796,10 +854,11 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     restart.hidden = true;
     session.state = 'Starting';
     describe();
-    started = window.jov.start(id, { profile, command, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote }).then(directory => {
+    started = window.jov.start(id, { profile, command, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
+      container: container && { id: container.id, shell: container.shell } }).then(directory => {
       if (signal.aborted) return;
       updateDirectory(session.directory || directory || '');
-      if (!remote && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
+      if (!away && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
       if (session.state === 'Starting') session.state = 'running';
       describe();
     }).catch(error => {
@@ -842,7 +901,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     if (!deferredRemotes.delete(record)) return start();
     session.state = 'Disconnected';
     offerStart('Connect');
-    term.writeln('Reopened from your last session. Choose Connect to start SSH.');
+    term.writeln(container ? 'Reopened from your last session. Choose Connect to open ' + container.shell + ' in ' + container.name + '.'
+      : 'Reopened from your last session. Choose Connect to start SSH.');
     describe();
   }
   return {
@@ -1357,9 +1417,10 @@ async function pickPreview(tab = active) {
     if (file && tabs.includes(tab)) showPreview(tab, file);
   } catch (error) { report(error); }
 }
-function showPreview(tab, file) {
-  const name = file.name;
-  addWidget(tab, widgetRecord('preview', { name, path: file.path, wrap: false }, executionContext('local')), undefined, undefined, file);
+function showPreview(tab, file, remote) {
+  const config = widgetRegistry.get('preview').validate({ name: file.name, path: file.path, wrap: false, remote });
+  if (remote && !config.remote) return;
+  addWidget(tab, widgetRecord('preview', config, fileContext(config)), undefined, undefined, remote ? { connect: true } : file);
 }
 
 window.addEventListener('keydown', event => {

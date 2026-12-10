@@ -11,6 +11,9 @@ const registerUpdates = require('./src/main/updates');
 const registerConfirm = require('./src/main/confirm');
 const registerNotifications = require('./src/main/notify');
 const registerGit = require('./src/main/git');
+const registerDocker = require('./src/main/docker');
+const registerSftp = require('./src/main/sftp');
+const { createAskpass } = require('./src/main/askpass');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -124,6 +127,10 @@ const updates = registerUpdates({ app, handle, send });
 const confirm = registerConfirm({ handle, dialog, getWindow: () => win });
 const notifications = registerNotifications({ handle, send, getWindow: () => win, Notification });
 handle('app:version', () => app.getVersion());
+// SSH file connections. OpenSSH asks for passwords, passphrases and new host keys through SSH_ASKPASS;
+// the prompt is shown in the window and the answer goes straight back to ssh.
+const askpass = createAskpass({ onPrompt: (connection, text) => sftp.prompt(connection, text) });
+const sftp = registerSftp({ handle, send, confirm, askpass });
 const filesystem = registerFiles({ handle, send, grants: filesystemGrants, getWindow: () => win });
 const git = registerGit({
   handle, send, grants: filesystemGrants, confirm, trash: filename => shell.trashItem(filename),
@@ -133,6 +140,8 @@ const git = registerGit({
     return result.canceled ? null : result.filePaths[0];
   },
 });
+
+const docker = registerDocker({ handle, send, confirm });
 
 // A second window would share storage and overwrite the saved session, so focus the first one.
 const primaryInstance = app.requestSingleInstanceLock();
@@ -161,11 +170,13 @@ app.whenReady().then(async () => {
     if (details.isMainFrame && !details.isSameDocument) {
       filesystem.stopAll();
       git.stopAll();
+      docker.stopAll();
+      sftp.stopAll();
       monitoring.stopAll();
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); docker.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -182,6 +193,9 @@ app.whenReady().then(async () => {
     updates.stop();
     filesystem.stopAll();
     git.stopAll();
+    docker.stopAll();
+    sftp.stopAll();
+    askpass.stop();
     monitoring.stopAll();
     terminals.stopAll();
   });

@@ -9,6 +9,8 @@ const { system, isId, isLocalPath, run, which, errorText } = require('./util');
 const versionLimit = 2 * 1024 * 1024;
 const commitContentLimit = 32 * 1024 * 1024;
 const pathLimit = 5000;
+const untrackedLimit = 5000;
+const nestedLimit = 32;
 const blameLimit = 1024 * 1024;
 const commandBudget = 24000;
 const remoteTimeout = 120000;
@@ -25,6 +27,19 @@ const noHooks = path.join(os.tmpdir(), 'jovterm-no-hooks-' + randomUUID());
 const conflictKinds = {
   UU: 'both-modified', AA: 'both-added', DU: 'deleted-by-us', UD: 'deleted-by-them', AU: 'added-by-us', UA: 'added-by-them', DD: 'both-deleted',
 };
+
+// Porcelain v2 `<sub>` field: "N..." for a file, "S<c><m><u>" for a submodule (commit changed,
+// tracked changes inside, untracked files inside).
+function submoduleState(field) {
+  if (!field || field[0] !== 'S') return undefined;
+  return { commit: field[1] === 'C', modified: field[2] === 'M', untracked: field[3] === 'U' };
+}
+
+function withSubmodule(file, field) {
+  const submodule = submoduleState(field);
+  if (submodule) file.submodule = submodule;
+  return file;
+}
 
 function parseStatus(text) {
   const result = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0, files: [] };
@@ -47,13 +62,13 @@ function parseStatus(text) {
     const type = line[0];
     if (type === '1') {
       const fields = line.split(' ');
-      result.files.push({ path: fields.slice(8).join(' '), index: fields[1][0], worktree: fields[1][1], kind: 'changed' });
+      result.files.push(withSubmodule({ path: fields.slice(8).join(' '), index: fields[1][0], worktree: fields[1][1], kind: 'changed' }, fields[2]));
     } else if (type === '2') {
       const fields = line.split(' ');
-      result.files.push({ path: fields.slice(9).join(' '), orig: parts[++index], index: fields[1][0], worktree: fields[1][1], kind: 'renamed' });
+      result.files.push(withSubmodule({ path: fields.slice(9).join(' '), orig: parts[++index], index: fields[1][0], worktree: fields[1][1], kind: 'renamed' }, fields[2]));
     } else if (type === 'u') {
       const fields = line.split(' ');
-      result.files.push({ path: fields.slice(10).join(' '), index: 'U', worktree: 'U', kind: 'conflict', conflict: fields[1], conflictKind: conflictKinds[fields[1]] || 'both-modified' });
+      result.files.push(withSubmodule({ path: fields.slice(10).join(' '), index: 'U', worktree: 'U', kind: 'conflict', conflict: fields[1], conflictKind: conflictKinds[fields[1]] || 'both-modified' }, fields[2]));
     } else if (type === '?') {
       result.files.push({ path: line.slice(2), index: '.', worktree: '?', kind: 'untracked' });
     }
@@ -332,6 +347,12 @@ function updateRequest(value) {
   if (mode !== 'merge' && mode !== 'rebase') throw new Error('Choose merge or rebase.');
   if (typeof stash !== 'boolean' || typeof hooks !== 'boolean') throw new Error('Choose valid update options.');
   return { mode, stash, hooks };
+}
+
+// Watcher events that never change what the Git block shows: object stores, logs and LFS of the
+// repository and of nested repositories or submodules (`.git/modules/<name>/…`), locks and dependencies.
+function ignoredChange(file) {
+  return /(^|\/)\.git\/(modules\/.+\/)?(objects|logs|lfs)\//.test(file) || file.endsWith('.lock') || /(^|\/)node_modules\//.test(file);
 }
 
 function validRelative(file) {
@@ -1033,16 +1054,58 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     return { hash, subject };
   }
 
+  // Lists every untracked file, so a new folder shows its files in the tree. A folder holding thousands of
+  // unignored files (build output, dependencies) would flood the list, so past `untrackedLimit` files or the
+  // output cap the status falls back to Git's one entry per new folder and says so.
+  async function untrackedStatus(root) {
+    try {
+      const { stdout } = await read(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
+      const status = parseStatus(stdout);
+      if (status.files.filter(file => file.kind === 'untracked').length <= untrackedLimit) return status;
+    } catch (error) {
+      if (!/maxBuffer/i.test(String(error?.code) + ' ' + error?.message)) throw error;
+    }
+    const { stdout } = await read(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']);
+    return { ...parseStatus(stdout), untrackedFolders: true };
+  }
+
   handle('git:available', async () => Boolean(await which('git')));
 
   handle('git:status', async directory => {
     const root = await repository(directory);
-    const [{ stdout }, branches] = await Promise.all([
-      read(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']),
+    const [status, branches] = await Promise.all([
+      untrackedStatus(root),
       git(root, ['branch', '--format=%(refname:short)%1f%(HEAD)%1f%(upstream:short)']).then(({ stdout: text }) => parseBranches(text)),
     ]);
-    return { root, ...parseStatus(stdout), branches, operation: await inProgress(root).catch(() => null) };
+    const nested = await nestedRepositories(root, status).catch(() => []);
+    return { root, ...status, branches, nested, operation: await inProgress(root).catch(() => null) };
   });
+
+  // Repositories inside this one: untracked folders holding a `.git` (Git lists them as one `dir/` entry
+  // and never looks inside) and initialized submodules from `.gitmodules`. Such folders leave `files`.
+  // Repositories in ignored folders are not found.
+  async function nestedRepositories(root, status) {
+    const found = new Map();
+    const add = folder => {
+      const relative = folder.replace(/\/+$/, '');
+      if (found.size < nestedLimit && validRelative(relative) && !found.has(relative.toLowerCase())) found.set(relative.toLowerCase(), relative);
+    };
+    const folders = status.files.filter(file => file.kind === 'untracked' && file.path.endsWith('/')).slice(0, 200);
+    const repositories = new Set();
+    await Promise.all(folders.map(async file => {
+      if (await exists(root, path.join(file.path, '.git'))) repositories.add(file.path);
+    }));
+    if (repositories.size) status.files = status.files.filter(file => !repositories.has(file.path));
+    for (const folder of [...repositories].sort()) add(folder);
+    if (await exists(root, '.gitmodules')) {
+      const { stdout } = await read(root, ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']).catch(() => ({ stdout: '' }));
+      for (const line of stdout.split('\n')) {
+        const folder = line.slice(line.indexOf(' ') + 1).trim();
+        if (line.includes(' ') && validRelative(folder) && await exists(root, path.join(folder, '.git'))) add(folder.replaceAll('\\', '/'));
+      }
+    }
+    return [...found.values()];
+  }
 
   // One page of history for the Log view, newest first, with parents for the graph and refs.
   // A search that looks like a hash also finds that commit, listed first.
@@ -1983,6 +2046,35 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     }
   });
 
+  // What a push would send, for the Push dialog: the branch, where it goes (its upstream, or origin/<branch>
+  // when it has none) and the commits the remote does not have yet, newest first. A branch whose remote
+  // branch does not exist yet lists the commits that are on no remote-tracking branch.
+  handle('git:push-preview', async (directory, name) => {
+    const root = await repository(directory);
+    const branch = name == null ? await currentBranch(root) : name;
+    if (!branch) throw new Error('Check out a branch before pushing.');
+    await validBranch(root, branch);
+    if (!await refExists(root, 'refs/heads/' + branch)) throw new Error('Choose a local branch.');
+    const setting = key => git(root, ['config', '--get', 'branch.' + branch + '.' + key]).then(({ stdout }) => stdout.trim()).catch(() => '');
+    const [remote, merge] = await Promise.all([setting('remote'), setting('merge')]);
+    let target;
+    if (remote && remote !== '.' && merge.startsWith('refs/heads/')) target = remote + '/' + merge.slice('refs/heads/'.length);
+    else {
+      const remotes = (await git(root, ['remote'])).stdout.split(/\r?\n/).map(line => line.trim());
+      if (!remotes.includes('origin')) throw new Error(branch + ' has no upstream and the repository has no origin remote.');
+      target = 'origin/' + branch;
+    }
+    const tracking = 'refs/remotes/' + target;
+    const created = !await refExists(root, tracking);
+    const range = created ? ['refs/heads/' + branch, '--not', '--remotes'] : [tracking + '..refs/heads/' + branch];
+    const { stdout } = await git(root, ['log', '--max-count=201', '--no-color', '--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s', ...range, '--']);
+    const commits = stdout.split('\n').filter(Boolean).map(line => {
+      const [hash, short, author, date, subject] = line.split('\x1f');
+      return { hash, short, author, date: Number(date) * 1000, subject };
+    });
+    return { branch, target, created, commits: commits.slice(0, 200), more: commits.length > 200 };
+  });
+
   // A new worktree in an empty folder chosen in a native picker, on an existing or a new branch.
   handle('git:worktree-add', async (directory, request) => {
     const { branch, create = false } = request || {};
@@ -2292,7 +2384,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
         // One recursive watcher per repository. Object-store and lock churn is ignored.
         const watcher = fsSync.watch(root, { persistent: false, recursive: true }, (_, name) => {
           const file = String(name || '').replaceAll('\\', '/');
-          if (/^\.git\/(objects|logs|lfs)\//.test(file) || file.endsWith('.lock') || /(^|\/)node_modules\//.test(file)) return;
+          if (ignoredChange(file)) return;
           notify();
         });
         // A failed watcher releases its leases; the widgets refresh and watch again when they resume.
@@ -2346,6 +2438,7 @@ module.exports.encodeText = encodeText;
 module.exports.parseLog = parseLog;
 module.exports.parseBranches = parseBranches;
 module.exports.validRelative = validRelative;
+module.exports.ignoredChange = ignoredChange;
 module.exports.baseArgs = baseArgs;
 module.exports.chunkPaths = chunkPaths;
 module.exports.commitRequest = commitRequest;

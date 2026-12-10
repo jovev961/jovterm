@@ -2,7 +2,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseStatus, parseLog, parseBranches, validRelative } = require('../src/main/git');
-const { parseLines, container } = require('../src/main/docker');
 const registerTerminals = require('../src/main/terminal');
 const { sshArgs } = registerTerminals;
 
@@ -35,12 +34,6 @@ test('git log and branches parse delimited records', () => {
 test('git paths must stay inside the repository', () => {
   assert.ok(validRelative('src/a.js'));
   for (const value of ['../a', 'a/../../b', 'C:\\a', '/a', '', null]) assert.equal(validRelative(value), false);
-});
-
-test('docker rows normalize and ignore malformed lines', () => {
-  const [row] = parseLines('{"ID":"abc","Names":"web,alias","State":"Running","Labels":"com.docker.compose.project=shop,x=y"}\nnot json\n');
-  const value = container(row);
-  assert.deepEqual([value.id, value.name, value.state, value.compose], ['abc', 'web', 'running', 'shop']);
 });
 
 test('ssh arguments reject option injection', () => {

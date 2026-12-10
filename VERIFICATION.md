@@ -1,5 +1,86 @@
 # JovTerm verification
 
+## Git Phase 15: several repositories and changelists (2026-12-10)
+
+`npm run check`, `npm test` (127 tests), `npm run verify:git` and `npm run verify:widgets` passed. Benchmarks were not run.
+
+- `tests/git.test.cjs`: submodule flags from porcelain v2, the watcher ignore rule for nested object stores, and against temporary repositories `git:status` listing a nested repository and a real submodule in `nested` (the nested folder no longer an unversioned entry), the nested folder resolving to its own repository, and committing a moved submodule pointer.
+- `tests/git-widget.test.cjs`: saved changelists keep valid, unique names and paths (each path once, never the default's name, 32 lists at most), and change keys of nested repositories are paths from the block's repository.
+- `verify:git`: a workspace with a nested repository (own bare remote) and a detached submodule. It checks repository rows, the `+2` header, the submodule label, and the repository menu (tools made current, its Log shows its own history). It then checks one commit across both repositories (tools first, the submodule pointer recorded), the Push sheet with two repository headings pushing both remotes, Fetch over three repositories, and Update over two with the submodule skipped. For changelists it checks a refused duplicate name, a new list, F6 move, Set Active, a new change joining the active list checked, rename, the layout config holding only names and paths, and delete returning files to Changes. It also checks that one watcher and one lease serve the block with nested repositories present.
+
+Captures: several repositories ([Graphite](screenshots/git/git-multi-repo-dark.png), [Porcelain](screenshots/git/git-multi-repo-light.png), [Midnight](screenshots/git/git-multi-repo-midnight.png)), the [repository menu](screenshots/git/git-repo-menu.png), Push across repositories ([Graphite](screenshots/git/git-push-multi-dark.png), [Porcelain](screenshots/git/git-push-multi-light.png), [Midnight](screenshots/git/git-push-multi-midnight.png)) and changelists ([Graphite](screenshots/git/git-changelists-dark.png), [Porcelain](screenshots/git/git-changelists-light.png), [Midnight](screenshots/git/git-changelists-midnight.png)).
+
+## Push Commits sheet and untracked folder listing (2026-12-10)
+
+`npm run check`, `npm test` (123 tests) and `npm run verify:git` passed. The new `tests/git.test.cjs` cases check `git:push-preview` against a local bare remote: an up-to-date branch with nothing to push, two commits ahead in newest-first order, a branch whose remote branch does not exist yet (marked created, listing every commit on no remote), a named other branch, a refused option-like name and a repository without origin. Another case checks that a new folder's files are listed one by one instead of as a single folder row. `verify:git` now checks that Commit and Push commits first and opens the sheet with `develop→origin/develop`, the new commit on top and its file listed, and that nothing reaches the remote until Push is clicked.
+
+Captures: [Graphite](screenshots/git/git-push-dark.png), [Porcelain](screenshots/git/git-push-light.png) and [Midnight](screenshots/git/git-push-midnight.png).
+
+## Remote files over SFTP and Explorer OS actions (2026-12-10)
+
+`npm run check`, `npm test` (121 tests, including the new `tests/sftp.test.cjs` and `tests/files.test.cjs`), `npm run verify:sftp`, `npm run verify:widgets` and `npm run verify:shell` passed. Benchmarks were not run.
+
+`tests/sftp.test.cjs` runs the real SFTP client and connection pool against an in-process SFTP server over a temporary folder (`scripts/fake-sftp-server.cjs`). It covers remote path and name validation, Windows command-line splitting for the askpass helper, the ssh argument array (`-s`, forwarding off, `-p`/`-l` and `--` before the host), listing, bounded and tail reads, revision-checked saves with a stale refusal and no leftover temporary file, the in-place fallback without `posix-rename@openssh.com`, create, rename, copy, move and delete with confirmations, a refused connection reporting ssh's stderr and freeing its lease, and text printed before SFTP. `tests/files.test.cjs` checks that `fs:reveal` and `fs:open-with` refuse paths outside a grant, non-local paths and folders.
+
+`scripts/sftp-verification.cjs` (`npm run verify:sftp`) starts the real main process with a temporary profile and replaces only the ssh executable with the fake server script, which asks its questions through the real `SSH_ASKPASS` helper, named pipe and renderer dialog. It checks:
+- nothing connects before the connection button is used; choosing a profile replaces the block in place
+- the host-key prompt (Trust Host) and the password prompt, with the block showing "Waiting for your answer"
+- listing `/home/user`, the header chip, one connection and one lease, in all three themes
+- no local-only actions in the remote menu; New Folder; Delete with a native confirmation
+- pasting an item copied on this PC is refused
+- File Viewer opens on the same connection (two leases, one ssh process), saves, and refuses to overwrite a file changed on the server
+- the captured layout holds the profile copy and paths, never contents or the password
+- closing releases every lease; a restored block waits for Connect and reuses the idle connection
+- Connection refused shows ssh's message with Retry; Cancel at the host key and a wrong password fail with OpenSSH's words
+
+Not verified: a real OpenSSH server. This machine has no `sshd`, so Windows OpenSSH's own SSH_ASKPASS launch was exercised only through the same command line the fake ssh uses. Show in File Explorer and Open With… were checked only by unit tests, not by clicking in the app.
+
+Captures in `screenshots/sftp/`: [connection menu](screenshots/sftp/connection-menu.png), [host-key prompt](screenshots/sftp/prompt-host-key-dark.png), [password prompt](screenshots/sftp/prompt-password.png), remote Explorer in [Graphite](screenshots/sftp/explorer-dark.png), [Porcelain](screenshots/sftp/explorer-light.png) and [Midnight](screenshots/sftp/explorer-midnight.png), [Viewer](screenshots/sftp/viewer-dark.png), [stale save](screenshots/sftp/viewer-stale.png), [restored block](screenshots/sftp/restored-connect.png) and [refused connection](screenshots/sftp/failed.png).
+
+## Docker block (2026-12-09)
+
+`npm run check`, `npm test` (112 tests, including `tests/docker.test.cjs`), `npm run verify:docker`, `npm run verify:widgets` and `npm run verify:shell` passed.
+
+`tests/docker.test.cjs` covers:
+- row parsing and image references
+- option-like ids
+- NODAEMON mapping
+- confirmation kinds
+- the action allow-list and the rule that actions and logs need an item from the latest listing
+- removals asking first
+- one shared events reader, stopped by the last lease and started again at once after a deliberate stop
+- a lease released while the CLI is located starting nothing
+- debounced events, and a reader exit reported once without a respawn loop
+
+`scripts/docker-verification.cjs` (`npm run verify:docker`) swaps the service's `which`, `run` and `spawn` for a scripted Docker CLI with a Compose project, paused, exited and untagged items, and an events emitter. It checks:
+- nothing runs before a block is shown
+- listing, Compose folding, search and the no-match state
+- the header summary and details
+- logs, including an empty log
+- Pause, Resume and Start
+- Remove (Cancel, then confirm with Delete); the dialog stub asserts that Cancel is the default
+- refresh on an engine event
+- the Images view with Alt+2, and image removal by tag
+- Show stopped and serialized settings
+- Open Shell: a `container` terminal context with `{id, name, shell}`; invalid ids and shells are dropped
+- a hidden tab and a minimized window release the lease and stop the reader, and showing the block restarts both
+- engine stop → "Docker engine is not running" → Retry → listing and a new reader
+- six open/close rounds leave no leases or reader
+- the missing-CLI state
+
+Captures in `screenshots/docker/`:
+- [Graphite](screenshots/docker/docker-dark-wide.png), [Porcelain](screenshots/docker/docker-light-wide.png) and [Midnight](screenshots/docker/docker-midnight-wide.png) at 1280 × 800
+- [Graphite](screenshots/docker/docker-dark-compact.png), [Porcelain](screenshots/docker/docker-light-compact.png) and [Midnight](screenshots/docker/docker-midnight-compact.png) at 700 × 560
+- [images](screenshots/docker/docker-images.png), [settings](screenshots/docker/docker-settings.png), [container shell beside the block](screenshots/docker/docker-shell.png), [engine off](screenshots/docker/docker-engine-off.png) and [missing CLI](screenshots/docker/docker-missing.png)
+
+`verify:shell` widget-bar expectations now include Docker. Its background-video step failed three runs in a row with media error 4. In those runs the recorded fixture video comes out at different sizes, so the recording in the renderer is timing-sensitive. The same step then passed in three later runs; on the previous commit it passed once.
+
+Not checked:
+- A real Docker engine: Docker Desktop is installed on this PC, but its engine was not running, so the real CLI output, actions and `docker exec` were not exercised.
+- The `design-taste-frontend` and `playwright-cli` skills are not installed. The Electron harness drove input and took the captures.
+
+No benchmarks were run (on request only). No Docker process exists until a Docker block is visible.
+
 ## Flat tab strip, workspace reorder and middle-click close (2026-12-09)
 
 `npm run check` and `npm run verify:shell` passed. The shell suite now checks:

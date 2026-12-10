@@ -76,6 +76,19 @@ const kinds = {
   'git-rebase-discard': name => ({
     title: 'Discard rebase plan', message: 'Discard the changes to the rebase plan for ' + name + '?', detail: 'No commits have been changed.', action: 'Discard',
   }),
+  'docker-remove': name => ({
+    title: 'Remove container', message: 'Remove the container ' + name + '?',
+    detail: 'A running container is stopped first. Its file system changes are lost; named volumes stay.', action: 'Remove',
+  }),
+  'docker-remove-image': name => ({
+    title: 'Remove image', message: 'Remove the image ' + name + '?',
+    detail: 'An image with several tags loses only this tag. Docker refuses images that containers still use.', action: 'Remove',
+  }),
+  'remote-move': name => ({ title: 'Move item', message: 'Move ' + name + ' on the server?', action: 'Move Item' }),
+  'remote-delete': name => ({
+    title: 'Delete on server', message: 'Permanently delete ' + name + '?',
+    detail: 'SFTP has no Recycle Bin. The item and everything inside it are removed from the server.', action: 'Delete',
+  }),
   'git-merge-discard': name => ({
     title: 'Discard merge', message: 'Discard the merge result for ' + name + '?', detail: 'The file stays in conflict and unchanged on disk.', action: 'Discard',
   }),

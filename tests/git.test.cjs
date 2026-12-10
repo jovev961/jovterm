@@ -97,6 +97,58 @@ async function repository() {
   return { root, git };
 }
 
+test('push preview lists the commits the remote lacks and where they go', { skip: !gitInstalled }, async () => {
+  const { root, git } = await repository();
+  const remote = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-git-remote-')));
+  try {
+    const { call, api } = service(root);
+    await assert.rejects(call('git:push-preview'), /no origin remote/);
+    execFileSync('git', ['init', '-q', '--bare', remote], { windowsHide: true });
+    git('remote', 'add', 'origin', remote);
+    git('push', '-q', '-u', 'origin', 'main');
+    assert.deepEqual(await call('git:push-preview'), { branch: 'main', target: 'origin/main', created: false, commits: [], more: false });
+    await fs.writeFile(path.join(root, 'a.txt'), 'changed\n');
+    git('commit', '-q', '-am', 'Second');
+    await fs.writeFile(path.join(root, 'b.txt'), 'changed\n');
+    git('commit', '-q', '-am', 'Third');
+    const ahead = await call('git:push-preview');
+    assert.equal(ahead.created, false);
+    assert.deepEqual(ahead.commits.map(commit => commit.subject), ['Third', 'Second']);
+    assert.match(ahead.commits[0].hash, /^[0-9a-f]{40}$/);
+    git('switch', '-q', '-c', 'feature');
+    await fs.writeFile(path.join(root, 'c.txt'), 'new\n');
+    git('add', 'c.txt');
+    git('commit', '-q', '-m', 'Feature work');
+    const fresh = await call('git:push-preview');
+    assert.equal(fresh.target, 'origin/feature');
+    assert.equal(fresh.created, true);
+    assert.deepEqual(fresh.commits.map(commit => commit.subject), ['Feature work', 'Third', 'Second']);
+    assert.deepEqual((await call('git:push-preview', 'main')).commits.map(commit => commit.subject), ['Third', 'Second']);
+    await assert.rejects(call('git:push-preview', '--force'), /valid branch/);
+    api.stopAll();
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(remote, { recursive: true, force: true });
+  }
+});
+
+test('status lists the files inside a new folder, not just the folder', { skip: !gitInstalled }, async () => {
+  const { root } = await repository();
+  try {
+    await fs.mkdir(path.join(root, 'medicinski-pomagala', 'validation'), { recursive: true });
+    await fs.writeFile(path.join(root, 'medicinski-pomagala', 'Command.java'), 'class A {}\n');
+    await fs.writeFile(path.join(root, 'medicinski-pomagala', 'validation', 'Check.java'), 'class B {}\n');
+    const { call, api } = service(root);
+    const status = await call('git:status');
+    const untracked = status.files.filter(file => file.kind === 'untracked').map(file => file.path).sort();
+    assert.deepEqual(untracked, ['medicinski-pomagala/Command.java', 'medicinski-pomagala/validation/Check.java']);
+    assert.equal(status.untrackedFolders, undefined);
+    api.stopAll();
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('commits only the chosen files and chunks and keeps other staged work', { skip: !gitInstalled }, async () => {
   const { root, git } = await repository();
   try {
@@ -1402,5 +1454,50 @@ test('ignore appends one escaped pattern, keeps line endings and refuses a non-f
     await assert.rejects(call('git:ignore', { path: 'a.log' }), /not a regular file/);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('status entries carry submodule flags and the watcher ignores nested object stores', () => {
+  const text = ['# branch.head main', '1 .M SCM. 160000 160000 160000 aaa bbb lib', '1 .M N... 100644 100644 100644 aaa bbb a.txt', ''].join('\0');
+  const { files } = registerGit.parseStatus(text);
+  assert.deepEqual(files[0].submodule, { commit: true, modified: true, untracked: false });
+  assert.equal(files[1].submodule, undefined);
+  const { ignoredChange } = registerGit;
+  for (const file of ['.git/objects/ab/cd', 'inner/.git/objects/x', '.git/modules/lib/objects/x', '.git/modules/lib/logs/HEAD', 'a/node_modules/x', 'x.lock']) assert.ok(ignoredChange(file), file);
+  for (const file of ['a.txt', 'inner/.git/index', '.git/modules/lib/HEAD', 'objects/x']) assert.equal(ignoredChange(file), false, file);
+});
+
+test('status lists nested repositories and submodules and commits a submodule pointer', { skip: !gitInstalled }, async () => {
+  const { root, git } = await repository();
+  const library = await repository();
+  try {
+    const inner = path.join(root, 'inner');
+    await fs.mkdir(inner);
+    execFileSync('git', ['-C', inner, 'init', '-q', '-b', 'main'], { windowsHide: true });
+    await fs.writeFile(path.join(inner, 'x.txt'), 'x\n');
+    git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library.root, 'lib');
+    git('commit', '-q', '-m', 'Add lib');
+    const { call } = service(root);
+    let status = await call('git:status');
+    assert.deepEqual(status.nested.sort(), ['inner', 'lib']);
+    assert.ok(!status.files.some(file => file.path.startsWith('inner')));
+    const nestedStatus = await service(path.join(root, 'inner')).call('git:status');
+    assert.equal(nestedStatus.root.toLowerCase(), inner.toLowerCase());
+    assert.ok(nestedStatus.files.some(file => file.path === 'x.txt'));
+
+    const sub = (...args) => execFileSync('git', ['-C', path.join(root, 'lib'), ...args], { windowsHide: true, encoding: 'utf8' });
+    sub('config', 'user.name', 'Test');
+    sub('config', 'user.email', 'test@example.invalid');
+    await fs.writeFile(path.join(root, 'lib', 'a.txt'), 'changed\n');
+    sub('commit', '-q', '-am', 'Change');
+    status = await call('git:status');
+    const pointer = status.files.find(file => file.path === 'lib');
+    assert.equal(pointer.submodule.commit, true);
+    await call('git:commit', { message: 'Move lib', entries: [{ path: 'lib', mode: 'whole' }] });
+    assert.equal(git('ls-tree', 'HEAD', 'lib').split(/\s/)[2], sub('rev-parse', 'HEAD').trim());
+    assert.ok(!(await call('git:status')).files.some(file => file.path === 'lib'));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(library.root, { recursive: true, force: true });
   }
 });

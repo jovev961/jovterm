@@ -59,8 +59,11 @@ const glyphs = {
   compare: '<path d="M4 7h11m-3-3 3 3-3 3M16 13H5m3-3-3 3 3 3"/>',
   history: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/>',
   annotate: '<path d="M3 5.5h3M3 10h3M3 14.5h3M9 5.5h8M9 10h6M9 14.5h7"/>',
+  docker: '<path d="M2.5 10.5h15c0 3.3-2.9 5.5-7 5.5s-8-2.2-8-5.5Z"/><path d="M5 10.5V8h3v2.5M8 8h3v2.5M8 8V5.5h3V8m0 0h3v2.5"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
+// Shells a container terminal may start; src/main/terminal.js accepts the same list.
+const containerShells = ['sh', 'bash', 'ash', 'zsh'];
 const tabBackgrounds = { '': 'None', slate: 'Slate', tide: 'Tide', moss: 'Moss', ember: 'Ember', plum: 'Plum' };
 let commandIndex = 0;
 let paletteMode = 'all';
@@ -493,12 +496,18 @@ const commands = [
   ['Git: Resolve Conflicts…', 'merge', '', () => gitCommand('resolve')],
   ['Git: Stash Changes…', 'stack', '', () => gitCommand('stash')],
   ['Git: Show Stashes', 'stack', 'Alt+8 in Git', () => gitCommand('stashes')],
+  ['Git: New Changelist…', 'plus', '', () => gitCommand('new-changelist')],
+  ['Git: Move to Another Changelist…', 'stack', 'F6 in Git', () => gitCommand('move-changelist')],
+  ['Git: Set Active Changelist…', 'stack', '', () => gitCommand('active-changelist')],
+  ['Git: Choose Repository…', 'project', '', () => gitCommand('repositories')],
   ['Git: Interactive Rebase…', 'edit', '', () => gitCommand('rebase')],
   ['Git: Undo Last Commit', 'undo', '', () => gitCommand('undo-commit')],
   ['Git: Manage Remotes…', 'remote', '', () => gitCommand('remotes')],
   ['Git: Push All Tags', 'push', '', () => gitCommand('push-tags')],
   ['Git: Clone…', 'fetch', '', () => gitCommand('clone')],
   ['Git: Create Repository', 'plus', '', () => gitCommand('init')],
+  ['Docker: Show Containers', 'docker', 'Alt+1 in Docker', () => dockerCommand('containers')],
+  ['Docker: Show Images', 'docker', 'Alt+2 in Docker', () => dockerCommand('images')],
   ['Open block launcher', 'grid', 'Ctrl+Shift+N', () => openPalette('blocks')],
   ['Switch workspace', 'stack', 'Ctrl+Shift+O', () => openSpaceMenu()],
   ['New workspace', 'plus', '', () => newSpace()],
@@ -1098,6 +1107,7 @@ function paneMetadata(pane, session) {
     meta.firstElementChild.dataset.state = session.state;
   }
   if (session.remote) part((session.remote.user ? session.remote.user + '@' : '') + session.remote.host, 'pane-path');
+  else if (session.container) part(session.container.shell + ' · ' + session.container.id.slice(0, 12), 'pane-path');
   else if (session.directory) {
     const parts = session.directory.split(/[\\/]/).filter(Boolean);
     part(parts.length > 3 ? '…\\' + parts.slice(-2).join('\\') : session.directory, 'pane-path');
@@ -1112,18 +1122,18 @@ function statusMetadata() {
   const pane = active?.current;
   const widget = workspaceWidgets.get(pane);
   const definition = widgetRegistry.get(widget?.record.type);
-  const title = session ? session.name || session.remote?.name || profileNames[session.profile] : definition?.label || widget?.record.type || '';
+  const title = session ? session.name || session.remote?.name || session.container?.name || profileNames[session.profile] : definition?.label || widget?.record.type || '';
   const label = $('session-status');
   label.replaceChildren();
   if (title) {
     const name = document.createElement('span');
     name.className = 'status-name';
     name.title = name.textContent = title;
-    label.append(icon(session ? session.icon || (session.remote ? 'remote' : session.profile) : definition?.icon || 'stack'), name);
+    label.append(icon(session ? session.icon || (session.remote ? 'remote' : session.container ? 'docker' : session.profile) : definition?.icon || 'stack'), name);
     if (session) {
       const scope = document.createElement('span');
       scope.className = 'status-scope';
-      scope.textContent = session.remote ? 'SSH' : 'Local';
+      scope.textContent = session.remote ? 'SSH' : session.container ? 'Container' : 'Local';
       label.append(scope);
       if (session.state !== 'running') {
         const state = document.createElement('span');

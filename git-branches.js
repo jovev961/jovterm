@@ -369,7 +369,10 @@ function gitBranchPopup(host) {
     if (row.kind === 'local') {
       if (row.current) add('update', 'Update', () => host.update(), !host.canUpdate());
       else add('update', 'Update', () => host.remote('Updating ' + name, op => api.gitBranchUpdate(host.root(), op, name), () => 'Updated ' + name + ' from ' + row.branch.upstream + '.'), !row.branch?.upstream || row.branch?.gone);
-      add('push', 'Push', () => host.remote('Pushing ' + name, op => api.gitBranchPush(host.root(), op, name, config.hooks), upstream => 'Pushed ' + name + ' to ' + upstream + '.'));
+      add('push', 'Push…', async () => {
+        if (!await host.confirmPush(name)) return;
+        host.remote('Pushing ' + name, op => api.gitBranchPush(host.root(), op, name, config.hooks), upstream => 'Pushed ' + name + ' to ' + upstream + '.');
+      });
       add('edit', 'Rename…', () => rename(name));
     }
     add('star', row.favorite ? 'Remove from Favourites' : 'Add to Favourites', () => toggleFavorite(name));

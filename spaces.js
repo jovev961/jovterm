@@ -72,7 +72,7 @@ function deferRemoteTerminals(node) {
   if (node.first) {
     deferRemoteTerminals(node.first);
     deferRemoteTerminals(node.second);
-  } else if (node.config?.remote) deferredRemotes.add(node);
+  } else if (node.config?.remote || node.config?.container) deferredRemotes.add(node);
 }
 
 // Appends a validated layout to the current workspace. Invalid layouts open nothing.

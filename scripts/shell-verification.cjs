@@ -237,7 +237,7 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         assert.equal(await js('document.querySelectorAll("#sidebar, .activity").length'), 0);
         assert.equal(await js('$("status-bar").hidden'), true);
         assert.deepEqual(await js('[...document.querySelectorAll("[data-widget-type]")].map(node => node.dataset.widgetType)'),
-          ['terminal', 'explorer', 'preview', 'monitor', 'processes', 'command', 'git', 'projects']);
+          ['terminal', 'explorer', 'preview', 'monitor', 'processes', 'command', 'git', 'docker', 'projects']);
         await until('active.page.querySelector(".pane-path")?.textContent');
 
         // Automatic placement splits the roomiest block along its longer side.
@@ -349,7 +349,7 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
 
         // Widget bar order and visibility persist, and a hidden widget can come back.
         await js('moveWidgetType("monitor", "terminal"); hideWidgetType("preview", true)');
-        assert.deepEqual(await js('widgetBarTypes()'), ['monitor', 'terminal', 'explorer', 'processes', 'command', 'git', 'projects']);
+        assert.deepEqual(await js('widgetBarTypes()'), ['monitor', 'terminal', 'explorer', 'processes', 'command', 'git', 'docker', 'projects']);
         await js('hideWidgetType("preview", false)');
 
         // Switching workspaces keeps shells alive and parks their tabs.
