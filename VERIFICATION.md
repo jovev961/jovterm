@@ -1,5 +1,19 @@
 # JovTerm verification
 
+## SSH Hosts block (2026-12-11)
+
+`npm run check`, `npm test` (142 tests, including the new `tests/ssh-profiles.test.cjs`), `npm run verify:ssh-hosts`, and, as regression checks for the shared profile helpers, `npm run verify:sftp` and `npm run verify:git-ssh` passed. Benchmarks were not run (on request only). The block starts no process and reads nothing until it is shown; the SSH config is read only when Import is chosen.
+
+- `tests/ssh-profiles.test.cjs`: `sshProfileProblem` (shared by the dialog and the block) accepts host names, IPv4 and IPv6 addresses, aliases, `DOMAIN\user` and ports 1–65535, and refuses option-like hosts (`-oProxyCommand=…`), spaces, names over 48 characters, `user@x` and invalid ports. The OpenSSH config parser keeps the first HostName, User and Port per Host block, splits several aliases on one line, reads `Key=value`, quotes, any keyword case and CRLF, and skips wildcards, negations, Match blocks and option-like aliases. The reader reports a missing file or a folder, strips a BOM and stops at 256 KiB on a whole line.
+- `scripts/ssh-hosts-verification.cjs` (`npm run verify:ssh-hosts`, temporary profile and home folder, hosts under `.invalid`) checks: the empty state from the palette; Import from SSH Config listing four aliases with their config details, importing three, and a second import marking them Added; New Profile refusing an option-like host inline without saving; Ctrl+S saving; the SSH dialog listing the same profiles and an edit there reaching the block; unsaved edits holding the selection until a second choice, and Revert; Terminal, Files and Git opening blocks on the host beside the block with an `ssh` context, the row count and the Open on this host list following them, and choosing an entry focusing that block; Home, ArrowDown and Shift+F10 on the list; Duplicate; filtering and the no-match state; Delete… with a native confirmation (Cancel keeps the profile, Delete selects the neighbour); the counts switch and serialization; closing the opened blocks clearing the count; repeated open and close.
+
+Captures in `screenshots/ssh-hosts/`:
+- [Graphite](screenshots/ssh-hosts/ssh-hosts-dark-wide.png), [Porcelain](screenshots/ssh-hosts/ssh-hosts-light-wide.png) and [Midnight](screenshots/ssh-hosts/ssh-hosts-midnight-wide.png) at 1280 × 800
+- [Graphite](screenshots/ssh-hosts/ssh-hosts-dark-compact.png), [Porcelain](screenshots/ssh-hosts/ssh-hosts-light-compact.png) and [Midnight](screenshots/ssh-hosts/ssh-hosts-midnight-compact.png) at 620 × 560
+- [empty](screenshots/ssh-hosts/ssh-hosts-empty.png), [import](screenshots/ssh-hosts/ssh-hosts-import.png), [invalid host](screenshots/ssh-hosts/ssh-hosts-invalid.png), [blocks open on a host](screenshots/ssh-hosts/ssh-hosts-open.png) and [row menu](screenshots/ssh-hosts/ssh-hosts-menu.png)
+
+Limits: Include and Match in the SSH config are not followed. Open blocks keep the profile copy they started with, so renaming or editing a profile does not move them. Blocks in a restored workspace that has not been entered yet are not counted.
+
 ## Connection pickers, commands over SSH, copying between this PC and a server (2026-12-11)
 
 `npm run check`, `node --test tests/commands.test.cjs tests/sftp.test.cjs` (18 tests) and `npm run verify:sftp` passed. The full `npm test`, `verify:git`, `verify:widgets` and benchmarks were not run; Explorer and Git now share `showConnectionMenu`, and `verify:sftp` exercises it through Explorer and the Terminal, not through Git.

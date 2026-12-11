@@ -125,6 +125,7 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('git:console', listener);
     return () => ipcRenderer.removeListener('git:console', listener);
   },
+  sshConfigHosts: () => ipcRenderer.invoke('ssh:config-hosts'),
   dockerInfo: () => ipcRenderer.invoke('docker:info'),
   dockerContainers: () => ipcRenderer.invoke('docker:containers'),
   dockerImages: () => ipcRenderer.invoke('docker:images'),

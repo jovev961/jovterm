@@ -63,6 +63,8 @@ function saveSession() {
 
 // Structural changes settle into one write. Closing the window writes immediately.
 function layoutChanged() {
+  // SSH Hosts blocks recount the blocks open on each host.
+  document.dispatchEvent(new Event('layout-changed'));
   if (!sessionReady) return;
   clearTimeout(sessionTimer);
   sessionTimer = setTimeout(saveSession, 800);

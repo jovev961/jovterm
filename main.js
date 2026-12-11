@@ -16,6 +16,7 @@ const registerSftp = require('./src/main/sftp');
 const { createAskpass } = require('./src/main/askpass');
 const { createSshPrompts } = require('./src/main/ssh-prompt');
 const { createSshExec } = require('./src/main/ssh-exec');
+const registerSshConfig = require('./src/main/ssh-config');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -147,6 +148,7 @@ const git = registerGit({
 });
 
 const docker = registerDocker({ handle, send, confirm });
+registerSshConfig({ handle });
 
 // A second window would share storage and overwrite the saved session, so focus the first one.
 const primaryInstance = app.requestSingleInstanceLock();

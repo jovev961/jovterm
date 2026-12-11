@@ -623,6 +623,7 @@ function registerBuiltInWidgets() {
   registerCommandWidget();
   registerGitWidget();
   registerDockerWidget();
+  registerSshWidget();
   registerWidget('terminal', {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: terminalContext,
@@ -1109,20 +1110,46 @@ function deleteNamed(values, key, select) {
   select.dispatchEvent(new Event('change'));
 }
 
+// The first problem with a profile as [field, message], or undefined. The dialog and the SSH Hosts block
+// share it; `port` is a number, null for OpenSSH's default, or NaN when the field holds no number.
+function sshProfileProblem({ name, host, user, port }) {
+  const validHost = /^[a-z0-9_][a-z0-9_.-]{0,252}$/i.test(host) || /^[a-f0-9:%._-]+$/i.test(host) && host.includes(':');
+  if (!name) return ['name', 'Enter a name.'];
+  if (name.length > 48) return ['name', 'Use at most 48 characters.'];
+  if (!validHost) return ['host', 'Enter a host name, IP address or SSH config alias.'];
+  if (user && !/^[a-z0-9_.\\-]{1,128}$/i.test(user)) return ['user', 'Use letters, digits, dot, dash, underscore or backslash.'];
+  if (port !== null && !(Number.isInteger(port) && port >= 1 && port <= 65535)) return ['port', 'Enter a port from 1 to 65535.'];
+}
+
+// Every change to the profiles goes through these, so the dialog, the SSH Hosts blocks and the
+// connection menus read the same list.
+function saveSshProfile(entry) {
+  saveNamed(sshProfiles, 'sshProfiles', entry);
+  document.dispatchEvent(new Event('ssh-profiles-changed'));
+}
+
+async function deleteSshProfile(id) {
+  const entry = sshProfiles.find(item => item.id === id);
+  if (!entry || !await window.jov.confirm('delete-ssh', entry.name).catch(report)) return false;
+  const index = sshProfiles.indexOf(entry);
+  if (index === -1) return false;
+  sshProfiles.splice(index, 1);
+  localStorage.setItem('sshProfiles', JSON.stringify(sshProfiles));
+  document.dispatchEvent(new Event('ssh-profiles-changed'));
+  return true;
+}
+
 // Each field reports its own problem, like the other library dialogs.
 function readSsh() {
-  const name = $('ssh-name').value.trim();
-  const host = $('ssh-host').value.trim();
-  const user = $('ssh-user').value.trim();
-  const port = $('ssh-port').value ? Number($('ssh-port').value) : null;
-  const validHost = /^[a-z0-9_][a-z0-9_.-]{0,252}$/i.test(host) || /^[a-f0-9:%._-]+$/i.test(host) && host.includes(':');
+  const entry = {
+    name: $('ssh-name').value.trim(), host: $('ssh-host').value.trim(), user: $('ssh-user').value.trim(),
+    port: $('ssh-port').value ? Number($('ssh-port').value) : $('ssh-port').validity.badInput ? NaN : null,
+  };
   for (const control of $('ssh-form').elements) control.setCustomValidity?.('');
   $('ssh-status').textContent = '';
-  if (!name) return invalidField($('ssh-name'), 'Enter a name.'), null;
-  if (!validHost) return invalidField($('ssh-host'), 'Enter a host name, IP address or SSH config alias.'), null;
-  if (user && !/^[a-z0-9_.\\-]{1,128}$/i.test(user)) return invalidField($('ssh-user'), 'Use letters, digits, dot, dash, underscore or backslash.'), null;
-  if (!$('ssh-port').validity.valid || (port !== null && !Number.isInteger(port))) return invalidField($('ssh-port'), 'Enter a port from 1 to 65535.'), null;
-  return { id: $('ssh-list').value || crypto.randomUUID(), name, host, user, port };
+  const problem = sshProfileProblem(entry);
+  if (problem) return invalidField($('ssh-' + problem[0]), problem[1]), null;
+  return { id: $('ssh-list').value || crypto.randomUUID(), ...entry };
 }
 
 $('find').onclick = showFind;
@@ -1214,12 +1241,23 @@ $('ssh-form').onsubmit = event => {
   event.preventDefault();
   const profile = readSsh();
   if (!profile) return;
-  try { saveNamed(sshProfiles, 'sshProfiles', profile); }
+  try { saveSshProfile(profile); }
   catch (error) { return invalidField($('ssh-name'), 'Could not save. ' + error.message); }
-  fillList($('ssh-list'), sshProfiles, '', sshDetail);
   $('ssh-list').value = profile.id;
   $('ssh-delete').disabled = false;
   $('ssh-status').textContent = 'Saved.';
+};
+// A change made in an SSH Hosts block while the dialog is open shows here too.
+document.addEventListener('ssh-profiles-changed', () => {
+  if (!$('ssh-dialog').open) return;
+  const selected = $('ssh-list').value;
+  fillList($('ssh-list'), sshProfiles, '', sshDetail);
+  $('ssh-list').value = sshProfiles.some(item => item.id === selected) ? selected : '';
+  if ($('ssh-list').value !== selected) $('ssh-list').onchange();
+});
+$('ssh-hosts').onclick = () => {
+  $('ssh-dialog').close();
+  sshHostsCommand();
 };
 $('ssh-connect').onclick = () => {
   const remote = readSsh();
@@ -1228,10 +1266,7 @@ $('ssh-connect').onclick = () => {
   addTab({ remote, profile: 'powershell' });
 };
 $('ssh-delete').onclick = async () => {
-  const entry = sshProfiles.find(item => item.id === $('ssh-list').value);
-  if (!entry || !await window.jov.confirm('delete-ssh', entry.name).catch(report) || !sshProfiles.includes(entry)) return;
-  $('ssh-list').value = entry.id;
-  deleteNamed(sshProfiles, 'sshProfiles', $('ssh-list'));
+  await deleteSshProfile($('ssh-list').value);
 };
 for (const control of document.querySelectorAll('[data-dismiss]')) {
   control.onclick = () => $(control.dataset.dismiss).close();
