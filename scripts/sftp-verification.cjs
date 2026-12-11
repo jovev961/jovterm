@@ -1,7 +1,7 @@
 // Verifies remote files over SFTP against a scripted `ssh` (scripts/fake-sftp-server.cjs) that asks its questions
 // through the real SSH_ASKPASS helper: the connection picker, host-key and password prompts, Cancel, listing,
-// viewing, editing with a stale check, create and delete with native confirmation, refused cross-filesystem
-// paste, connection failures, leases, layout capture without contents, and captures in all three themes into
+// viewing, editing with a stale check, create and delete with native confirmation, copying to and from this
+// PC, refused server-to-server paste, connection failures, leases, layout capture without contents, and captures in all three themes into
 // screenshots/sftp.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -18,6 +18,7 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const fakeSsh = path.join(__dirname, 'fake-sftp-server.cjs');
 let mode = { hostKey: true, password: 'opensesame' };
 let root;
+let localDir;
 const launched = [];
 
 const modulePath = require.resolve('../src/main/sftp');
@@ -147,12 +148,56 @@ require.cache[modulePath].exports = Object.assign(options => {
         await until(async () => !(await rows()).includes('releases'));
         assert.match(confirms.at(-1), /Permanently delete releases/);
 
-        // Copy from a local filesystem cannot be pasted here.
-        await js(`fileTransfer = { path: 'C:\\\\temp\\\\a.txt', move: false, context: 'local' }; 0`);
+        // Copy from this PC: Paste Here in the server block uploads from a granted local folder.
+        localDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-sftp-local-')));
+        await fs.writeFile(path.join(localDir, 'local.txt'), 'from this pc\n');
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [localDir] });
+        await js(`window.jov.fsChooseFolder(null)`);
+        await js(`fileTransfer = { path: ${JSON.stringify(path.join(localDir, 'local.txt'))}, move: false, context: 'local' }; 0`);
         await js(`window.ex.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 400, clientY: 300 }))`);
         await menuClick('Paste Here');
-        await until(() => js(`window.ex.querySelector('.widget-status').textContent.includes('not available yet')`));
-        await js(`fileTransfer = undefined; 0`);
+        await until(async () => (await rows()).includes('local.txt'));
+        assert.equal(await fs.readFile(path.join(home, 'local.txt'), 'utf8'), 'from this pc\n');
+
+        // Copy on the server, Paste Here in a local Explorer downloads through a borrowed lease.
+        await js(`(() => { const row = Array.from(window.ex.querySelectorAll('.file-row')).find(node => node.textContent.includes('deploy.sh')); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 200 })); })()`);
+        await menuClick('Copy');
+        await js(`window.lx = addWidget(active, explorerRecord({ directory: ${JSON.stringify(localDir)} })); 0`);
+        await until(() => js(`Array.from(window.lx.querySelectorAll('.file-row .file-label')).some(node => node.textContent === 'local.txt')`));
+        await js(`window.lx.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 300 }))`);
+        await menuClick('Paste Here');
+        await until(() => fs.access(path.join(localDir, 'deploy.sh')).then(() => true, () => false));
+        assert.equal(await fs.readFile(path.join(localDir, 'deploy.sh'), 'utf8'), '#!/bin/sh\nset -e\necho deploying\n');
+        await until(() => js(`Array.from(window.lx.querySelectorAll('.file-row .file-label')).some(node => node.textContent === 'deploy.sh')`));
+        await shot('copy-to-pc');
+        assert.equal(launched.length, 1, 'the download reuses the open connection');
+        await until(() => sftp.stats().leases === 1);
+
+        // Between two servers stays refused.
+        await js(`fileTransfer = { path: '/srv/a.txt', move: false, context: 'ssh:x@other.example:22', remote: { name: 'other', host: 'other.example', user: 'x', port: null } }; 0`);
+        await js(`window.ex.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 400, clientY: 300 }))`);
+        await menuClick('Paste Here');
+        await until(() => js(`window.ex.querySelector('.widget-status').textContent.includes('between two servers')`));
+        await js(`fileTransfer = undefined; closePane(active, window.lx); 0`);
+
+        // A terminal names its host in a chip that opens the same connection menu, and switches by replacement.
+        await js(`(() => { const config = terminalConfig({ profile: 'powershell', remote: sshProfiles[0] }); const record = widgetRecord('terminal', config, terminalContext(config)); deferredRemotes.add(record); window.tx = addWidget(active, record); })(); 0`);
+        await until(() => js(`Boolean(window.tx.querySelector('.connection-chip')) && !window.tx.querySelector('.pane-restart').hidden`));
+        assert.equal(await js(`window.tx.querySelector('.connection-chip').textContent`), 'build-box');
+        for (const name of ['dark', 'light', 'midnight']) {
+          await theme(name);
+          await shot('terminal-chip-' + name);
+        }
+        await theme('dark');
+        await js(`window.tx.querySelector('.connection-chip').click()`);
+        await until(() => js(`document.querySelector('#widget-menu').matches(':popover-open')`));
+        assert.equal(await js(`document.querySelector('#widget-menu [aria-current]').textContent`).then(text => text.startsWith('build-box')), true);
+        await shot('terminal-connection-menu');
+        await js(`window.before = new Set(Array.from(active.page.querySelectorAll('.pane'), pane => pane.dataset.id)); 0`);
+        await menuClick('This PC');
+        await until(() => js(`!window.tx.isConnected && Boolean(window.tx2 = Array.from(active.page.querySelectorAll('.pane')).find(pane => !window.before.has(pane.dataset.id))) && terminals.get(window.tx2.dataset.id)?.state === 'running'`));
+        assert.equal(await js(`Boolean(window.tx2.querySelector('.pane-tools [aria-label="Connection: This PC"]'))`), true);
+        await js(`closePane(active, window.tx2); 0`);
 
         // The Viewer opens on the same connection and saves with a revision check.
         await js(`(() => { const row = Array.from(window.ex.querySelectorAll('.file-row')).find(node => node.textContent.includes('notes.md')); row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`);
@@ -214,7 +259,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         await until(async () => /Permission denied/.test(await gateText('window.ex')));
         await js(`closePane(active, window.ex)`);
         await until(() => sftp.stats().leases === 0 && sftp.stats().prompts === 0);
-        console.log('PASS sftp picker, askpass prompts, listing, viewer, save and stale check, create, delete, paste guard, layout, leases, failures, themes');
+        console.log('PASS sftp picker, askpass prompts, listing, viewer, save and stale check, create, delete, copy to and from this PC, server-to-server guard, layout, leases, failures, themes');
         win.close();
       } catch (error) {
         console.error(error);
@@ -227,4 +272,6 @@ require.cache[modulePath].exports = Object.assign(options => {
   require('../main.js');
 })().catch(error => { console.error(error); app.exit(1); });
 
-app.on('quit', () => { if (root) require('node:fs').rmSync(root, { recursive: true, force: true }); });
+app.on('quit', () => {
+  for (const folder of [root, localDir]) if (folder) require('node:fs').rmSync(folder, { recursive: true, force: true });
+});

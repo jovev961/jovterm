@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { system, isId, isLocalPath, run, which, errorText } = require('./util');
+const { isRemoteRoot, parseRemoteRoot, remoteRoot, isRemotePath } = require('./ssh-exec');
 
 const versionLimit = 2 * 1024 * 1024;
 const commitContentLimit = 32 * 1024 * 1024;
@@ -22,6 +23,11 @@ const consoleLimit = 100;
 const inProgressFiles = [['rebase-merge', 'rebase'], ['rebase-apply/applying', 'am'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];
 // A hooks folder that never exists, used when the user turns Git hooks off.
 const noHooks = path.join(os.tmpdir(), 'jovterm-no-hooks-' + randomUUID());
+// The same on an SSH host: a path below a device file can never be a folder.
+const remoteNoHooks = '/dev/null/jovterm-no-hooks';
+// Git over SSH gets only these variables; the local environment is never forwarded.
+const remoteEnv = { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_LITERAL_PATHSPECS: '1', LC_ALL: 'C' };
+const remoteRootLife = 30000;
 
 // Porcelain v2 unmerged codes, named from the user's side of a merge.
 const conflictKinds = {
@@ -362,12 +368,12 @@ function validRelative(file) {
 
 // Global options for every Git call. Repository configuration must not start programs on reads:
 // fsmonitor, external diff and the pager are switched off here, textconv and filters per command.
-function baseArgs(root, { hooks = true, filters = [] } = {}) {
+function baseArgs(root, { hooks = true, filters = [], hooksPath = noHooks } = {}) {
   const args = ['-C', root, '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off', '-c', 'color.ui=false',
     '-c', 'diff.external=', '-c', 'core.pager=cat', '-c', 'core.editor=false', '-c', 'sequence.editor=false',
     // A remote URL configured as `ext::<command>` would start that command on fetch, push or clone.
     '-c', 'protocol.ext.allow=never'];
-  if (!hooks) args.push('-c', 'core.hooksPath=' + noHooks);
+  if (!hooks) args.push('-c', 'core.hooksPath=' + hooksPath);
   for (const name of filters) args.push('-c', 'filter.' + name + '.clean=', '-c', 'filter.' + name + '.smudge=', '-c', 'filter.' + name + '.process=', '-c', 'filter.' + name + '.required=false');
   return args;
 }
@@ -642,7 +648,8 @@ const compareModes = ['parent', 'local', 'untracked'];
 // Log reads never start signature checks or follow renames behind the graph's back.
 const logConfig = ['-c', 'log.showSignature=false', '-c', 'log.follow=false'];
 
-module.exports = function registerGit({ handle, send, grants, confirm, trash, chooseFolder }) {
+// Calls on a repository named `ssh://<user@host:port><path>` run through `sshExec` (ssh-exec.js).
+module.exports = function registerGit({ handle, send, grants, confirm, trash, chooseFolder, sshExec }) {
   const watchers = new Map();
   const leases = new Map();
   const pendingLeases = new Set();
@@ -652,23 +659,45 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   const operations = new Map();
   const consoles = new Map();
   const gitDirectories = new Map();
+  const remoteRoots = new Map();
+
+  function remoteOf(root) {
+    return isRemoteRoot(root) ? parseRemoteRoot(root) : null;
+  }
+
+  // Local paths compare without case, as Windows does; paths on an SSH host keep their case.
+  function rootKey(root) {
+    return isRemoteRoot(root) ? root : root.toLowerCase();
+  }
+
+  function localOnly(root) {
+    if (isRemoteRoot(root)) throw new Error('This is not available over SSH yet.');
+  }
+
+  function remoteFile(remote, file) {
+    return path.posix.join(remote.path, String(file).replaceAll('\\', '/'));
+  }
 
   // `op` tracks a cancellable, progress-reporting operation; `log` records the command in the console.
   async function git(root, args, options = {}) {
-    const executable = await which('git');
-    if (!executable) throw new Error('Git was not found on PATH. Install Git for Windows to use the Git manager.');
+    const remote = remoteOf(root);
+    const executable = remote ? null : await which('git');
+    if (!remote && !executable) throw new Error('Git was not found on PATH. Install Git for Windows to use the Git manager.');
+    if (remote && !sshExec?.hasHost(remote.key)) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
     const entry = options.op;
     if (entry?.cancelled) throw new Error('Cancelled.');
     try {
-      const result = await run(executable, [...baseArgs(root, options), ...args], {
+      const settings = {
         timeout: options.timeout ?? 20000,
         maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
         encoding: options.encoding,
         input: options.input,
-        env: gitEnv(options.env),
         onSpawn: entry ? child => entry.spawned(child) : undefined,
         onStderr: entry ? text => entry.progress(text) : undefined,
-      });
+      };
+      const result = remote
+        ? await sshExec.git(remote.key, [...baseArgs(remote.path, { ...options, hooksPath: remoteNoHooks }), ...args], { ...settings, env: { ...remoteEnv, ...options.env } })
+        : await run(executable, [...baseArgs(root, options), ...args], { ...settings, env: gitEnv(options.env) });
       if (options.log) record(root, args, String(result.stderr || '') + String(result.stdout || ''), true);
       return result;
     } catch (error) {
@@ -683,7 +712,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   }
 
   function record(root, args, output, ok) {
-    const key = root.toLowerCase();
+    const key = rootKey(root);
     const list = consoles.get(key) || [];
     const command = 'git ' + args.map(arg => (/[\s"]/.test(arg) ? JSON.stringify(arg) : arg)).join(' ');
     list.push({ time: Date.now(), command: redact(command).slice(0, 600), output: consoleText(output), ok });
@@ -734,9 +763,12 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   }
 
   function gitDirectory(root) {
-    const key = root.toLowerCase();
+    const key = rootKey(root);
     if (!gitDirectories.has(key)) {
-      gitDirectories.set(key, git(root, ['rev-parse', '--absolute-git-dir']).then(({ stdout }) => path.resolve(stdout.trim())).catch(error => { gitDirectories.delete(key); throw error; }));
+      const resolve = remoteOf(root)
+        ? text => { if (!isRemotePath(text)) throw new Error('The SSH host returned an unexpected Git folder.'); return text; }
+        : text => path.resolve(text);
+      gitDirectories.set(key, git(root, ['rev-parse', '--absolute-git-dir']).then(({ stdout }) => resolve(stdout.trim())).catch(error => { gitDirectories.delete(key); throw error; }));
     }
     return gitDirectories.get(key);
   }
@@ -744,6 +776,12 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   // A merge, rebase, cherry-pick, revert or am that stopped part way, from the repository's state files.
   async function inProgress(root) {
     const directory = await gitDirectory(root);
+    const remote = remoteOf(root);
+    if (remote) {
+      const found = await sshExec.exists(remote.key, inProgressFiles.map(([name]) => path.posix.join(directory, name)));
+      const index = found.indexOf(true);
+      return index < 0 ? null : inProgressFiles[index][1];
+    }
     for (const [name, state] of inProgressFiles) {
       try { await fs.lstat(path.join(directory, ...name.split('/'))); return state; } catch {}
     }
@@ -770,7 +808,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
 
   // Operations that change a repository run one at a time per repository.
   function exclusive(root, action) {
-    const key = root.toLowerCase();
+    const key = rootKey(root);
     const previous = jobs.get(key) || Promise.resolve();
     const result = previous.catch(() => {}).then(action);
     const tail = result.catch(() => {});
@@ -780,6 +818,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   }
 
   async function repository(directory) {
+    if (isRemoteRoot(directory)) return remoteRepository(directory);
     if (!isLocalPath(directory)) throw new Error('Choose a local folder.');
     const real = await grants.check(directory);
     const key = real.toLowerCase();
@@ -789,6 +828,29 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     }
     try {
       return await inflight.get(key);
+    } catch (error) {
+      if (/not a git repository/i.test(error.message)) throw new Error('NOTREPO: This folder is not inside a Git repository.');
+      throw error;
+    }
+  }
+
+  // A folder on an SSH host, resolved to its repository's top level. Answers are kept for 30 seconds,
+  // since each Git call over SSH is a new connection.
+  async function remoteRepository(directory) {
+    const remote = parseRemoteRoot(directory);
+    if (!remote) throw new Error('Choose an absolute folder on the server.');
+    if (!sshExec?.hasHost(remote.key)) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
+    const id = remoteRoot(remote.key, remote.path);
+    const cached = remoteRoots.get(id);
+    if (cached && Date.now() - cached.time < remoteRootLife) return cached.root;
+    try {
+      const { stdout } = await git(id, ['rev-parse', '--show-toplevel']);
+      const top = stdout.trim();
+      if (!isRemotePath(top)) throw new Error('The SSH host returned an unexpected repository folder.');
+      const root = remoteRoot(remote.key, top);
+      if (remoteRoots.size >= 200) remoteRoots.clear();
+      remoteRoots.set(id, { root, time: Date.now() });
+      return root;
     } catch (error) {
       if (/not a git repository/i.test(error.message)) throw new Error('NOTREPO: This folder is not inside a Git repository.');
       throw error;
@@ -864,7 +926,12 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   }
 
   // The start of a small state file in the Git directory, or '' when it is missing.
-  async function stateText(directory, name, limit = 4096) {
+  async function stateText(root, directory, name, limit = 4096) {
+    const remote = remoteOf(root);
+    if (remote) {
+      const side = await sshExec.read(remote.key, path.posix.join(directory, name), 65536).catch(() => null);
+      return side?.buffer ? side.buffer.subarray(0, limit).toString('utf8') : '';
+    }
     let file;
     try {
       file = await fs.open(path.join(directory, ...name.split('/')), 'r');
@@ -886,8 +953,8 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const clean = text => text.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80);
     const head = short((await git(root, ['rev-parse', '--verify', '-q', 'HEAD']).catch(() => ({ stdout: '' }))).stdout);
     if (operation === 'rebase') {
-      const name = ((await stateText(directory, 'rebase-merge/head-name')) || (await stateText(directory, 'rebase-apply/head-name'))).trim().replace(/^refs\/heads\//, '');
-      const commit = short(await stateText(directory, 'REBASE_HEAD'));
+      const name = ((await stateText(root, directory, 'rebase-merge/head-name')) || (await stateText(root, directory, 'rebase-apply/head-name'))).trim().replace(/^refs\/heads\//, '');
+      const commit = short(await stateText(root, directory, 'REBASE_HEAD'));
       const yours = (name && name !== 'detached HEAD' ? name : 'Your commit') + (commit ? ' (' + commit + ')' : '');
       return { operation, swap: true, yours: clean(yours), theirs: clean('Upstream' + (head ? ' (' + head + ')' : '')) };
     }
@@ -896,13 +963,13 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     // Conflicts with no operation in progress come from applying a stash.
     let theirs = 'Stashed changes';
     if (operation === 'merge') {
-      const from = /^Merge (?:remote-tracking )?branch(?:es)? '([^']+)'/.exec(await stateText(directory, 'MERGE_MSG'))?.[1];
-      const commit = short(await stateText(directory, 'MERGE_HEAD'));
+      const from = /^Merge (?:remote-tracking )?branch(?:es)? '([^']+)'/.exec(await stateText(root, directory, 'MERGE_MSG'))?.[1];
+      const commit = short(await stateText(root, directory, 'MERGE_HEAD'));
       theirs = (from || 'Merged commit') + (commit ? ' (' + commit + ')' : '');
     } else if (operation === 'cherry-pick') {
-      theirs = 'Cherry-pick ' + short(await stateText(directory, 'CHERRY_PICK_HEAD'));
+      theirs = 'Cherry-pick ' + short(await stateText(root, directory, 'CHERRY_PICK_HEAD'));
     } else if (operation === 'revert') {
-      theirs = 'Revert of ' + short(await stateText(directory, 'REVERT_HEAD'));
+      theirs = 'Revert of ' + short(await stateText(root, directory, 'REVERT_HEAD'));
     } else if (operation === 'am') {
       theirs = 'Patch';
     }
@@ -953,15 +1020,19 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   }
 
   async function exists(root, file) {
-    try {
-      await fs.lstat(path.join(root, file));
-      return true;
-    } catch {
-      return false;
-    }
+    return (await existsMany(root, [file]))[0];
+  }
+
+  // Whether each path (relative to the working tree) exists; one call for a whole list over SSH.
+  async function existsMany(root, files) {
+    const remote = remoteOf(root);
+    if (remote) return sshExec.exists(remote.key, files.map(file => remoteFile(remote, file)));
+    return Promise.all(files.map(file => fs.lstat(path.join(root, file)).then(() => true, () => false)));
   }
 
   async function readWorktree(root, file) {
+    const remote = remoteOf(root);
+    if (remote) return sshExec.read(remote.key, remoteFile(remote, file), versionLimit);
     const target = path.join(root, file);
     let info;
     try {
@@ -978,6 +1049,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
 
   // The working file's identity for a checked write: 'missing' when it does not exist.
   async function worktreeRevision(root, file) {
+    if (isRemoteRoot(root)) return null;
     try { return fileRevision(await fs.lstat(path.join(root, file))); } catch { return 'missing'; }
   }
 
@@ -1021,18 +1093,22 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   }
 
   async function commit(root, request) {
-    const index = path.join(os.tmpdir(), 'jovterm-index-' + randomUUID());
+    const remote = remoteOf(root);
+    // Over SSH the temporary index lives in the repository's Git folder on the host.
+    const index = remote ? path.posix.join(await gitDirectory(root), 'jovterm-index-' + randomUUID()) : path.join(os.tmpdir(), 'jovterm-index-' + randomUUID());
     const env = { GIT_INDEX_FILE: index };
     const committed = [];
     try {
       await git(root, (await hasHead(root)) ? ['read-tree', 'HEAD'] : ['read-tree', '--empty'], { env });
       const additions = [];
       const removals = [];
+      const whole = request.entries.filter(entry => entry.mode === 'whole');
+      const present = await existsMany(root, whole.map(entry => entry.path));
       for (const entry of request.entries) {
         committed.push(entry.path);
         if (entry.orig) { committed.push(entry.orig); removals.push(entry.orig); }
-        if (entry.mode === 'whole') (await exists(root, entry.path) ? additions : removals).push(entry.path);
       }
+      whole.forEach((entry, position) => (present[position] ? additions : removals).push(entry.path));
       if (removals.length) await inChunks(root, ['rm', '--cached', '-q', '-r', '--ignore-unmatch'], removals, { env });
       if (additions.length) await inChunks(root, ['add'], additions, { env });
       for (const entry of request.entries.filter(item => item.mode === 'content')) {
@@ -1044,8 +1120,11 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
       await git(root, ['commit', '-q', '-F', '-', ...(request.amend ? ['--amend'] : []), ...(request.signoff ? ['--signoff'] : []), ...(request.hooks ? [] : ['--no-verify'])],
         { env, input: request.message, hooks: request.hooks, timeout: remoteTimeout, log: true });
     } finally {
-      await fs.rm(index, { force: true }).catch(() => {});
-      await fs.rm(index + '.lock', { force: true }).catch(() => {});
+      if (remote) await sshExec.remove(remote.key, index).catch(() => {});
+      else {
+        await fs.rm(index, { force: true }).catch(() => {});
+        await fs.rm(index + '.lock', { force: true }).catch(() => {});
+      }
     }
     // The real index follows the new commit for the committed paths only; other staged work stays.
     if (committed.length) await inChunks(root, ['reset', '-q', 'HEAD'], [...new Set(committed)]).catch(() => {});
@@ -1092,17 +1171,15 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     };
     const folders = status.files.filter(file => file.kind === 'untracked' && file.path.endsWith('/')).slice(0, 200);
     const repositories = new Set();
-    await Promise.all(folders.map(async file => {
-      if (await exists(root, path.join(file.path, '.git'))) repositories.add(file.path);
-    }));
+    const marked = await existsMany(root, folders.map(file => file.path.replace(/\/+$/, '') + '/.git'));
+    folders.forEach((file, index) => { if (marked[index]) repositories.add(file.path); });
     if (repositories.size) status.files = status.files.filter(file => !repositories.has(file.path));
     for (const folder of [...repositories].sort()) add(folder);
     if (await exists(root, '.gitmodules')) {
       const { stdout } = await read(root, ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']).catch(() => ({ stdout: '' }));
-      for (const line of stdout.split('\n')) {
-        const folder = line.slice(line.indexOf(' ') + 1).trim();
-        if (line.includes(' ') && validRelative(folder) && await exists(root, path.join(folder, '.git'))) add(folder.replaceAll('\\', '/'));
-      }
+      const submodules = stdout.split('\n').filter(line => line.includes(' ')).map(line => line.slice(line.indexOf(' ') + 1).trim()).filter(validRelative).slice(0, 200);
+      const initialized = await existsMany(root, submodules.map(folder => folder.replaceAll('\\', '/') + '/.git'));
+      submodules.forEach((folder, index) => { if (initialized[index]) add(folder.replaceAll('\\', '/')); });
     }
     return [...found.values()];
   }
@@ -1197,6 +1274,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const { path: file } = request || {};
     if (!validRelative(file)) throw new Error('Choose a file inside the repository.');
     const root = await repository(directory);
+    localOnly(root);
     if (!await hasHead(root)) throw new Error('This repository has no commits yet.');
     const folder = await grants.check(directory);
     const name = file.replaceAll('\\', '/');
@@ -1295,12 +1373,13 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
 
   // The todo and message files live in the Git directory until the rebase they belong to ends.
   async function clearRebaseFiles(root) {
-    if ((await inProgress(root).catch(() => null)) === 'rebase') return;
+    if (isRemoteRoot(root) || (await inProgress(root).catch(() => null)) === 'rebase') return;
     await fs.rm(await rebaseFolder(root), { recursive: true, force: true }).catch(() => {});
   }
 
   handle('git:rebase-plan', async (directory, request) => {
     const root = await repository(directory);
+    localOnly(root);
     await settled(root);
     return rebasePlan(root, request);
   });
@@ -1311,6 +1390,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const { head, ...start } = request || {};
     if (typeof head !== 'string' || !hashPattern.test(head)) throw new Error('Reload the rebase plan.');
     const root = await repository(directory);
+    localOnly(root);
     return exclusive(root, async () => {
       await settled(root);
       const plan = await rebasePlan(root, { from: start.from, base: start.base, upstream: start.upstream });
@@ -1530,6 +1610,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   handle('git:stash-push', async (directory, value) => {
     const request = stashRequest(value);
     const root = await repository(directory);
+    if (request.entries?.some(entry => entry.mode === 'content')) localOnly(root);
     return exclusive(root, async () => {
       await settled(root);
       if (await unmerged(root)) throw new Error('Resolve the conflicts before stashing.');
@@ -1664,6 +1745,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   // file changed since `revision` was read; an empty result removes the file when `remove` is set.
   handle('git:merge-result', async (directory, file, request) => {
     const root = await repository(directory);
+    localOnly(root);
     if (!validRelative(file)) throw new Error('Choose a file in conflict.');
     const { text, encoding, revision, remove = false } = request || {};
     if (typeof text !== 'string' || text.length > versionLimit || !textEncodings.includes(encoding)
@@ -2080,6 +2162,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const { branch, create = false } = request || {};
     if (typeof create !== 'boolean') throw new Error('Choose valid worktree options.');
     const root = await repository(directory);
+    localOnly(root);
     await validBranch(root, branch);
     if (create && await refExists(root, 'refs/heads/' + branch)) throw new Error('A branch named ' + branch + ' already exists.');
     if (!create && !await refExists(root, 'refs/heads/' + branch)) throw new Error('Choose a local branch.');
@@ -2265,6 +2348,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const pattern = extension ? extensionPattern(file) : ignorePattern(file);
     if (!pattern) throw new Error('This file has no extension to ignore.');
     const root = await repository(directory);
+    localOnly(root);
     return exclusive(root, async () => {
       const target = path.join(root, '.gitignore');
       let text = '';
@@ -2306,7 +2390,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
 
   handle('git:console', async directory => {
     const root = await repository(directory);
-    return (consoles.get(root.toLowerCase()) || []).map(entry => ({ ...entry }));
+    return (consoles.get(rootKey(root)) || []).map(entry => ({ ...entry }));
   });
 
   handle('git:add', async (directory, files) => {
@@ -2339,6 +2423,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   // Moves unversioned files to the Recycle Bin.
   handle('git:delete', async (directory, files) => {
     const root = await repository(directory);
+    localOnly(root);
     const paths = validPaths(files, 'Choose files to delete.');
     if (!await confirm('git-delete', path.basename(paths[0].replace(/[\\/]+$/, '')), paths.length)) return false;
     await exclusive(root, async () => {
@@ -2371,6 +2456,8 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     }
     if (!root) return null;
     release(lease);
+    // Nothing on an SSH host is watched; the block refreshes when it is shown and after its own actions.
+    if (isRemoteRoot(root)) return root;
     const key = root.toLowerCase();
     let entry = watchers.get(key);
     if (!entry) {
@@ -2403,6 +2490,12 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     return root;
   });
 
+  handle('git:ssh-connect', async (lease, profile) => {
+    if (!sshExec) throw new Error('Git over SSH is unavailable.');
+    return sshExec.connect(lease, profile);
+  });
+  handle('git:ssh-release', lease => sshExec?.release(lease));
+
   handle('git:unwatch', lease => {
     if (!isId(lease)) return;
     pendingLeases.delete(lease);
@@ -2428,6 +2521,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
       for (const entry of operations.values()) cancel(Object.assign(entry, { cancellable: true }));
       filterCache.clear();
       gitDirectories.clear();
+      remoteRoots.clear();
     },
     stats: () => ({ watchers: watchers.size, leases: leases.size, jobs: jobs.size, operations: operations.size }),
   };

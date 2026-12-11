@@ -594,7 +594,7 @@ function dispatchWidgetCommand(source, tab, command, payload) {
   // Show History, Show Diff with Branch and Annotate's commit link open in the file's Git block.
   if (command === 'git.file' && typeof payload?.path === 'string' && ['history', 'choose-ref'].includes(payload.action)) {
     const hash = typeof payload.hash === 'string' && /^[0-9a-f]{7,64}$/.test(payload.hash) ? payload.hash : undefined;
-    openGitForFile(tab, payload.path, { action: payload.action, ...(hash ? { hash } : {}) });
+    openGitForFile(tab, payload.path, { action: payload.action, ...(hash ? { hash } : {}) }, payload.remote);
   }
   if (source === 'explorer' && command === 'terminal.openFolder' && typeof payload === 'string') addTab({ directory: payload });
 }
@@ -843,6 +843,19 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   restart.className = 'pane-restart';
   restart.hidden = true;
   pane.querySelector('.pane-actions').prepend(restart);
+  // A shell can move between This PC and an SSH profile; a new terminal takes this pane's place.
+  if (!command && !container) {
+    session.changeConnection = anchor => showConnectionMenu(anchor || chip, remote, async choice => {
+      if (['running', 'Starting'].includes(session.state) && !await window.jov.confirm('terminal-switch', remote?.name || profileNames[profile] || 'shell').catch(report)) return;
+      if (signal.aborted) return;
+      const config = terminalConfig(choice ? { profile: 'powershell', remote: choice } : { profile: $('profile').value });
+      replaceWidget(tab, pane, widgetRecord('terminal', config, terminalContext(config)));
+    });
+    // On This PC it is a plain header tool; over SSH a chip names the host.
+    const chip = remote ? connectionChip(remote, anchor => session.changeConnection(anchor))
+      : toolButton('laptop', 'Connection: This PC', () => session.changeConnection());
+    paneTools(pane).append(chip);
+  }
   function offerStart(text = command ? 'Run' : 'Restart') {
     restart.textContent = text;
     restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || container?.name || 'shell') + ' (Ctrl+Shift+R)';
@@ -971,6 +984,13 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
     addTerminal(tab, undefined, { ...options, directory });
   }
   return tab;
+}
+
+// Opens the This PC / SSH menu of the focused shell, under its connection chip.
+function changeTerminalConnection() {
+  const session = terminals.get(active.current?.dataset.id);
+  if (!session?.changeConnection) report('Focus a terminal first.');
+  else session.changeConnection();
 }
 
 // Runs a waiting or finished command, restarts an exited shell, or connects a waiting SSH block.

@@ -32,6 +32,10 @@ function remoteFileService(remote, signal) {
     fsRename: (filename, name) => window.jov.sftpRename(lease, filename, name),
     fsTransfer: (filename, directory, move) => window.jov.sftpTransfer(lease, filename, directory, move),
     fsTrash: filename => window.jov.sftpDelete(lease, filename),
+    // Copies between this PC and this host, which cancelCopy stops.
+    fsUpload: (localPath, directory, move) => window.jov.sftpUpload(lease, localPath, directory, move),
+    fsDownload: (filename, localDirectory, move) => window.jov.sftpDownload(lease, filename, localDirectory, move),
+    cancelCopy: () => window.jov.sftpCancel(lease),
     fsConfirmDiscard: () => window.jov.fsConfirmDiscard(),
     writeClipboard: text => window.jov.writeClipboard(text),
   };
@@ -178,14 +182,17 @@ if (window.jov?.onSshPrompt) {
 const fileJoin = (directory, name) => directory.replace(/[\\/]$/, '') + '\\' + name;
 const fileParent = filename => filename.replace(/[^\\/]+$/, '').replace(/(.)[\\/]$/, (all, last) => last === ':' ? all : last);
 const fileName = filename => filename.split(/[\\/]/).pop();
-const sameFilePath = (a, b) => a?.toLowerCase() === b?.toLowerCase();
+// Windows paths compare without case; paths on an SSH host (`/…` or a Git block's `ssh://…`) keep it.
+const sameFilePath = (a, b) => (/^(\/|ssh:\/\/)/.test(a || '') ? a === b : a?.toLowerCase() === b?.toLowerCase());
 const fileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const fileNumber = new Intl.NumberFormat();
 const fileDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
-// Copy/Cut and drag remember which filesystem the item is on; pasting across them is refused.
+// Copy/Cut and drag remember which filesystem the item is on, and the SSH profile for a server. Pasting
+// between this PC and a server copies over SFTP; between two servers it is refused.
 let fileTransfer;
 let draggedFilePath;
 let draggedFileContext;
+let draggedFileRemote;
 
 const fileElement = (tag, className) => uiElement(tag, className);
 
@@ -662,22 +669,26 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       row.ondragstart = event => {
         draggedFilePath = entry.path;
         draggedFileContext = contextKey;
+        draggedFileRemote = remote;
         event.dataTransfer.setData('application/x-jovterm-file', entry.path);
         event.dataTransfer.effectAllowed = 'copyMove';
       };
-      row.ondragend = () => { draggedFilePath = draggedFileContext = undefined; };
+      row.ondragend = () => { draggedFilePath = draggedFileContext = draggedFileRemote = undefined; };
       if (entry.directory) {
+        // Within one filesystem a drop moves (Ctrl copies); between this PC and a server it copies.
         row.ondragover = event => {
-          if (!draggedFilePath || draggedFilePath === entry.path || draggedFileContext !== contextKey) return;
+          if (!draggedFilePath || draggedFilePath === entry.path) return;
           event.preventDefault();
           event.stopPropagation();
-          event.dataTransfer.dropEffect = event.ctrlKey ? 'copy' : 'move';
+          event.dataTransfer.dropEffect = draggedFileContext !== contextKey ? 'copy' : event.ctrlKey ? 'copy' : 'move';
         };
         row.ondrop = event => {
-          if (!draggedFilePath || draggedFileContext !== contextKey) return;
+          if (!draggedFilePath) return;
           event.preventDefault();
           event.stopPropagation();
-          operation(() => fileApi.fsTransfer(draggedFilePath, entry.path, !event.ctrlKey));
+          const source = { path: draggedFilePath, context: draggedFileContext, remote: draggedFileRemote };
+          if (source.context !== contextKey) operation(() => crossTransfer(source, entry.path, false));
+          else operation(() => fileApi.fsTransfer(source.path, entry.path, !event.ctrlKey));
         };
       }
       fragment.append(row);
@@ -772,27 +783,43 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     } catch (error) { if (visible) setStatus(errorText(error)); }
   }
 
+  // Copies between this PC and a server through the server side's SFTP lease. A local block borrows a lease
+  // for the copy; connections are shared per host, so an open block's connection on that host is reused.
+  let copying;
+  async function crossTransfer(source, directory, move) {
+    if (copying) throw new Error('A copy is already running in this block.');
+    if (source.context !== 'local' && contextKey !== 'local') throw new Error('Copying between two servers is not available yet.');
+    const upload = source.context === 'local';
+    const name = upload ? source.path.split(/[\\/]/).pop() : source.path.split('/').pop();
+    const host = upload ? remote : source.remote;
+    if (!host) throw new Error('The server for this item is no longer known. Copy it again.');
+    const borrowed = new AbortController();
+    const stop = () => borrowed.abort();
+    const service = upload ? fileApi : remoteFileService(host, borrowed.signal);
+    copying = service;
+    signal.addEventListener('abort', stop, { once: true });
+    status.set((move ? 'Moving ' : 'Copying ') + name + (upload ? ' to ' + host.name + '…' : ' to this PC…'), 'notice',
+      ['Cancel', () => service.cancelCopy().catch(() => {})]);
+    try {
+      if (!upload) await service.connect();
+      const result = upload ? await service.fsUpload(source.path, directory, move) : await service.fsDownload(source.path, directory, move);
+      // The refreshed listing shows the new item; a declined move just clears the progress line.
+      if (!result && visible) setStatus('');
+      return result;
+    } finally {
+      copying = undefined;
+      signal.removeEventListener('abort', stop);
+      if (!upload) borrowed.abort();
+    }
+  }
+
   function openViewer(entry) {
     dispatchWidgetCommand('explorer', tab, 'preview.open', { path: entry.path, name: entry.name, ...(remote ? { remote } : {}) });
   }
 
   // Switches this block between This PC and the SSH profiles by putting a new Explorer in its place.
   function connectionMenu() {
-    const current = remote ? sshFileKey(remote) : '';
-    const rows = [];
-    const add = (symbol, label, key, action, detail) => {
-      const row = actionRow(symbol, label, action, detail);
-      if (key === current) row.setAttribute('aria-current', 'true');
-      rows.push(row);
-    };
-    add('laptop', 'This PC', '', () => switchConnection(undefined));
-    for (const profile of sshProfiles) {
-      const choice = sshRemote(profile);
-      if (choice) add('remote', choice.name, sshFileKey(choice), () => switchConnection(choice), (choice.user ? choice.user + '@' : '') + choice.host);
-    }
-    rows.push(actionRow('settings', 'Manage SSH Profiles…', () => openSsh()));
-    const box = connection.getBoundingClientRect();
-    showMenu($('widget-menu'), rows, box.left, box.bottom + 2);
+    showConnectionMenu(connection, remote, switchConnection);
   }
 
   function switchConnection(choice) {
@@ -832,8 +859,8 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const add = (symbol, label, action) => menu.push(actionRow(symbol, label, action));
     if (entry?.directory) add('folder', 'Go to Folder', () => navigate(entry.path));
     if (entry && !entry.directory) add('file', 'Open in File Viewer', () => openViewer(entry));
+    if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history', ...(remote ? { remote } : {}) }));
     if (!remote) {
-      if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history' }));
       if (entry && !entry.directory) add('open', 'Open With…', () => fileApi.fsOpenWith(entry.path).catch(error => setStatus(errorText(error))));
       add('folder', 'Show in File Explorer', () => fileApi.fsReveal(entry ? entry.path : directory).catch(error => setStatus(errorText(error))));
       add('terminal', 'Open in Terminal', () => dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', directory));
@@ -851,17 +878,14 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         const name = await fileDialog({ title: 'Rename', description: 'Renames ' + entry.name + '.', label: 'New name', action: 'Rename', value: entry.name });
         return name && name !== entry.name && !signal.aborted && fileApi.fsRename(entry.path, name);
       }));
-      add('stack', 'Copy', () => { fileTransfer = { path: entry.path, move: false, context: contextKey }; setStatus('Ready to paste ' + entry.name); });
-      add('right', 'Cut', () => { fileTransfer = { path: entry.path, move: true, context: contextKey }; setStatus('Ready to move ' + entry.name); });
+      add('stack', 'Copy', () => { fileTransfer = { path: entry.path, move: false, context: contextKey, remote }; setStatus('Ready to paste ' + entry.name); });
+      add('right', 'Cut', () => { fileTransfer = { path: entry.path, move: true, context: contextKey, remote }; setStatus('Ready to move ' + entry.name); });
     }
     if (fileTransfer) add('down', 'Paste Here', () => operation(async () => {
       const transfer = fileTransfer;
       if (!transfer) return;
-      if (transfer.context !== contextKey) {
-        setStatus('Copying between this PC and a server, or between servers, is not available yet.');
-        return;
-      }
-      const result = await fileApi.fsTransfer(transfer.path, directory, transfer.move);
+      const result = transfer.context !== contextKey ? await crossTransfer(transfer, directory, transfer.move)
+        : await fileApi.fsTransfer(transfer.path, directory, transfer.move);
       if (result && transfer.move && fileTransfer === transfer) fileTransfer = undefined;
       return result;
     }));
@@ -1338,7 +1362,8 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     replaceButton.hidden = replacement.hidden = !file?.editable;
     reloadButton.hidden = openWithButton.hidden = revealButton.hidden = !config.path;
     // Local-only tools: the native picker, Git, Windows shell actions and change following.
-    if (remote) openButton.hidden = annotateButton.hidden = historyButton.hidden = openWithButton.hidden = revealButton.hidden = followSwitch.hidden = true;
+    // Git history works over SSH through the Git block; annotate does not yet.
+    if (remote) openButton.hidden = annotateButton.hidden = openWithButton.hidden = revealButton.hidden = followSwitch.hidden = true;
     panel.button.hidden = !file;
     if (!file) panel.close();
     region.hidden = !file;
@@ -1510,7 +1535,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const annotateButton = toolButton('annotate', 'Annotate with Git blame', toggleAnnotate, false);
   const revealButton = button('Show in File Explorer', () => { if (config.path) fileApi.fsReveal(config.path).catch(report); });
   const openWithButton = button('Open With…', () => { if (config.path) fileApi.fsOpenWith(config.path).catch(report); });
-  const historyButton = button('Show Git History', () => { if (config.path) dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history' }); });
+  const historyButton = button('Show Git History', () => { if (config.path) dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history', ...(remote ? { remote } : {}) }); });
   const formatButton = button('Format', () => {
     try {
       const next = /\.json$/i.test(file.name) ? formatFileJson(draft) : formatFileXml(draft);

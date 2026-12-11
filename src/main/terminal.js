@@ -48,6 +48,16 @@ function commandLaunch(profile, command) {
   return [exe, ['-NoLogo', '-EncodedCommand', encodeScript(command + powershellExit)]];
 }
 
+// Runs one saved command on an SSH host through Windows OpenSSH. ssh joins the words after the host into one
+// command line for the user's login shell there, so the command goes as one argument, as typed. -t gives it a
+// terminal, so prompts and colors work, and ssh exits with the command's exit code.
+function remoteCommandLaunch(profile, command) {
+  if (typeof command !== 'string' || !command.trim() || command.length > 2000 || /[\x00-\x1f\x7f]/.test(command)) {
+    throw new Error('Enter a valid one-line command.');
+  }
+  return [path.join(system, 'System32/OpenSSH/ssh.exe'), ['-t', ...sshArgs(profile), command]];
+}
+
 function validContainer(value) {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value);
 }
@@ -137,7 +147,8 @@ module.exports = function registerTerminals({ handle, send }) {
 
   async function definition(options) {
     if (options.command !== undefined) {
-      if (options.ssh || options.container) throw new Error('Saved commands run in a local shell.');
+      if (options.container) throw new Error('Saved commands run in a local shell or over SSH.');
+      if (options.ssh) return remoteCommandLaunch(options.ssh, options.command);
       return commandLaunch(options.profile, options.command);
     }
     if (options.ssh) return [path.join(system, 'System32/OpenSSH/ssh.exe'), sshArgs(options.ssh)];
@@ -227,3 +238,4 @@ module.exports = function registerTerminals({ handle, send }) {
 };
 module.exports.sshArgs = sshArgs;
 module.exports.commandLaunch = commandLaunch;
+module.exports.remoteCommandLaunch = remoteCommandLaunch;

@@ -24,12 +24,20 @@ function commandConfig(value) {
   };
   const directory = plainLine(value?.directory, 32767);
   if (directory) config.directory = directory;
+  // A command on an SSH profile runs in the host's login shell; profile and folder then do not apply.
+  const remote = sshRemote(value?.remote);
+  if (remote) config.remote = remote;
   return config;
+}
+
+function commandContext(config) {
+  return config.remote ? executionContext('ssh', config.remote.host) : executionContext('local');
 }
 
 // Entries keep fields this version does not know, so a later version can read them back.
 function commandEntry(value) {
   const entry = { ...value, ...commandConfig(value), autorun: value?.autorun === true, project: savedId(value?.project) };
+  if (!entry.remote || !sshRemote(value?.remote)) delete entry.remote;
   return entry.id && entry.command ? entry : null;
 }
 
@@ -55,16 +63,19 @@ function linkedEntries(values, project = currentProject()) {
 }
 
 function launchCommand(entry) {
-  const directory = entry.directory || projects.find(item => item.id === entry.project)?.directory || currentDirectory(active, entry.profile);
-  const record = widgetRecord('command', commandConfig({ ...entry, directory }), executionContext('local'));
+  const directory = entry.remote ? undefined : entry.directory || projects.find(item => item.id === entry.project)?.directory || currentDirectory(active, entry.profile);
+  const config = commandConfig({ ...entry, directory });
+  const record = widgetRecord('command', config, commandContext(config));
   addWidget(active, record, undefined, undefined, { run: true });
 }
 
 function registerCommandWidget() {
   registerWidget('command', {
-    label: 'Command Block', short: 'command', icon: 'run', terminal: true, contexts: ['local'],
-    // Restoring picks up later edits to the saved command. Deleted commands keep the stored copy.
-    validate: value => commandConfig({ ...value, ...savedCommands.find(entry => entry.id === value?.id) }),
+    label: 'Command Block', short: 'command', icon: 'run', terminal: true, contexts: ['local', 'ssh'],
+    contextFor: commandContext,
+    // Restoring picks up later edits to the saved command. Deleted commands keep the stored copy. The host
+    // stays the one the block was opened on, which its saved context names; new blocks take the library's.
+    validate: value => commandConfig({ ...value, ...savedCommands.find(entry => entry.id === value?.id), remote: value?.remote }),
     create(environment) {
       const { id, command } = environment.record.config;
       if (!command) throw new Error('This block has no command to run.');
@@ -151,6 +162,28 @@ function fillProjects(select, value) {
 
 let openCommands;
 let openSnippets;
+// The entry's own host copy, kept when its SSH profile has since been deleted.
+let commandHostKept;
+
+function fillCommandHosts(remote) {
+  const select = $('saved-command-host');
+  select.replaceChildren(new Option('This PC', ''));
+  for (const profile of sshProfiles) {
+    const choice = sshRemote(profile);
+    if (choice) select.add(new Option(choice.name + ' (' + (choice.user ? choice.user + '@' : '') + choice.host + ')', choice.id));
+  }
+  commandHostKept = remote;
+  if (remote && ![...select.options].some(option => option.value === remote.id)) select.add(new Option(remote.name + ' (saved copy)', remote.id));
+  select.value = remote?.id || '';
+  showCommandHost();
+}
+
+// Shell and folder apply only on This PC; a host runs the command in the user's login shell there.
+function showCommandHost() {
+  const away = Boolean($('saved-command-host').value);
+  $('saved-command-shell-row').hidden = away;
+  $('saved-command-folder-row').hidden = away;
+}
 function initCommands() {
   for (const [value, label] of Object.entries(commandIcons)) $('saved-command-icon').add(new Option(label, value));
   for (const [value, label] of Object.entries(profileNames)) $('saved-command-profile').add(new Option(label, value));
@@ -158,6 +191,7 @@ function initCommands() {
     prefix: 'saved-command', key: 'commandBlocks', values: savedCommands, placeholder: 'New command', detail: entry => entry.command,
     show(entry) {
       $('saved-command-text').value = entry?.command || '';
+      fillCommandHosts(entry?.remote);
       $('saved-command-profile').value = entry?.profile || settings.profile;
       $('saved-command-folder').value = entry?.directory || '';
       $('saved-command-icon').value = entry?.icon || 'run';
@@ -172,9 +206,12 @@ function initCommands() {
         invalidField(folder, 'Enter a full path, or leave this empty.');
         return null;
       }
+      const host = $('saved-command-host');
+      const remote = sshRemote(sshProfiles.find(profile => profile.id === host.value)) ||
+        (host.value && commandHostKept?.id === host.value ? commandHostKept : undefined);
       const entry = commandEntry({
         ...base, directory, command: $('saved-command-text').value, profile: $('saved-command-profile').value, icon: $('saved-command-icon').value,
-        autorun: $('saved-command-autorun').checked, project: $('saved-command-project').value,
+        autorun: $('saved-command-autorun').checked, project: $('saved-command-project').value, remote,
       });
       if (!entry) invalidField($('saved-command-text'), 'Enter a one-line command.');
       else if (!directory) delete entry.directory;
@@ -186,6 +223,7 @@ function initCommands() {
       hideWidgetType(key, !deleted && !$('saved-command-bar').checked);
     },
   });
+  $('saved-command-host').onchange = () => showCommandHost();
   $('saved-command-browse').onclick = async () => {
     try {
       const directory = await window.jov.pickFolder(unquotedPath($('saved-command-folder').value) || currentDirectory());

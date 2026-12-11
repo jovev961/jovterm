@@ -13,6 +13,9 @@ const kinds = {
     title: 'Close workspace', message: 'Close ' + name + '?',
     detail: count === 1 ? 'Its running terminal will stop.' : 'Its ' + count + ' running terminals will stop.', action: 'Close Workspace',
   }),
+  'terminal-switch': name => ({
+    title: 'Change connection', message: 'Close ' + name + ' and open a shell on the new connection?', detail: 'The running shell and anything it is doing stop.', action: 'Change Connection',
+  }),
   'git-abort': name => ({
     title: 'Abort ' + name, message: 'Abort the ' + name + ' in progress?',
     detail: 'The branch returns to where it was before the ' + name + ' started. Conflict resolutions made so far are discarded.', action: 'Abort',
@@ -85,6 +88,12 @@ const kinds = {
     detail: 'An image with several tags loses only this tag. Docker refuses images that containers still use.', action: 'Remove',
   }),
   'remote-move': name => ({ title: 'Move item', message: 'Move ' + name + ' on the server?', action: 'Move Item' }),
+  'upload-move': name => ({
+    title: 'Move to server', message: 'Move ' + name + ' to the server?', detail: 'It is copied to the server, then moved to the Recycle Bin on this PC.', action: 'Move Item',
+  }),
+  'download-move': name => ({
+    title: 'Move to this PC', message: 'Move ' + name + ' to this PC?', detail: 'It is copied to this PC, then permanently deleted from the server. SFTP has no Recycle Bin.', action: 'Move Item',
+  }),
   'remote-delete': name => ({
     title: 'Delete on server', message: 'Permanently delete ' + name + '?',
     detail: 'SFTP has no Recycle Bin. The item and everything inside it are removed from the server.', action: 'Delete',

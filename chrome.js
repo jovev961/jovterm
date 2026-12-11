@@ -146,6 +146,38 @@ function actionRow(name, label, action, detail) {
   return node;
 }
 
+// This PC and the SSH profiles, shared by every block that can switch connection (Explorer, Git,
+// Terminal). `remote` is the block's current profile copy; `choose` gets a validated copy or undefined.
+function showConnectionMenu(anchor, remote, choose) {
+  const current = remote ? sshFileKey(remote) : '';
+  const rows = [];
+  const add = (symbol, label, key, action, detail) => {
+    const row = actionRow(symbol, label, action, detail);
+    if (key === current) row.setAttribute('aria-current', 'true');
+    rows.push(row);
+  };
+  add('laptop', 'This PC', '', () => { if (current) choose(undefined); });
+  for (const profile of sshProfiles) {
+    const choice = sshRemote(profile);
+    if (choice) add('remote', choice.name, sshFileKey(choice), () => { if (sshFileKey(choice) !== current) choose(choice); }, (choice.user ? choice.user + '@' : '') + choice.host);
+  }
+  rows.push(actionRow('settings', 'Manage SSH Profiles…', () => openSsh()));
+  const box = anchor.getBoundingClientRect();
+  showMenu($('widget-menu'), rows, box.left, box.bottom + 2);
+}
+
+// The header chip naming where a block runs. Without a remote it shows only the This PC icon.
+function connectionChip(remote, action) {
+  const chip = uiElement('button', 'connection-chip');
+  chip.type = 'button';
+  chip.title = (remote ? 'On ' + (remote.user ? remote.user + '@' : '') + remote.host + (remote.port ? ':' + remote.port : '') : 'On This PC') + '. Choose another connection.';
+  chip.setAttribute('aria-label', 'Connection: ' + (remote ? remote.name : 'This PC'));
+  chip.append(icon(remote ? 'remote' : 'laptop'));
+  if (remote) chip.append(uiElement('span', '', remote.name));
+  chip.onclick = () => action(chip);
+  return chip;
+}
+
 // Widget kit. Every widget builds its header tools, settings panel, empty/loading/error state and status
 // line from these, so widgets look and behave alike. See DESIGN.md, Workspace widgets.
 function uiElement(tag, className, text) {
@@ -321,10 +353,15 @@ function widgetStatus() {
   element.hidden = true;
   return {
     element,
-    set(text, tone = 'notice') {
+    // `action` is an optional [label, handler] button after the text, such as Cancel for a running copy.
+    set(text, tone = 'notice', action) {
       element.hidden = !text;
       element.dataset.tone = tone;
-      if (element.textContent !== text) element.textContent = text;
+      if (action) {
+        const control = button(action[0], action[1]);
+        control.className = 'widget-status-action';
+        element.replaceChildren(uiElement('span', '', text), control);
+      } else if (element.textContent !== text || element.childElementCount) element.textContent = text;
       element.title = text;
     },
   };
@@ -519,6 +556,7 @@ const commands = [
   ['Insert snippet', 'snippet', 'Ctrl+Shift+S', () => openPalette('snippets')],
   ['Manage snippets', 'snippet', '', () => openSnippets()],
   ['Run or restart block', 'run', 'Ctrl+Shift+R', () => runBlock()],
+  ['Terminal: Change Connection…', 'remote', '', () => changeTerminalConnection()],
   ['Manage saved commands', 'run', '', () => openCommands()],
   ['Toggle widget bar', 'collapse', 'Ctrl+Shift+B', () => toggleWidgetBar()],
   ['Show all widgets in the widget bar', 'grid', '', () => { settings.widgetHidden = []; saveSettings(); renderWidgetBar(); }],
@@ -560,10 +598,11 @@ function commandResults() {
   const viewer = workspaceWidgets.get(active.current)?.record;
   const viewed = viewer?.type === 'preview' && viewer.config.path;
   const pane = active.current;
+  const viewedRemote = viewer?.config.remote ? { remote: viewer.config.remote } : {};
   const fileRows = viewed ? [
-    ['Git: Show History for File', 'history', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'history' }), viewer.config.name],
-    ['Git: Annotate', 'annotate', '', () => pane.dispatchEvent(new CustomEvent('file-annotate')), viewer.config.name],
-    ['Git: Show Diff with Branch…', 'compare', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'choose-ref' }), viewer.config.name],
+    ['Git: Show History for File', 'history', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'history', ...viewedRemote }), viewer.config.name],
+    ...(viewer.config.remote ? [] : [['Git: Annotate', 'annotate', '', () => pane.dispatchEvent(new CustomEvent('file-annotate')), viewer.config.name]]),
+    ['Git: Show Diff with Branch…', 'compare', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'choose-ref', ...viewedRemote }), viewer.config.name],
   ] : [];
   return matching([...commands, ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
 }

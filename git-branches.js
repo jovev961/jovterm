@@ -203,7 +203,7 @@ function gitBranchPopup(host) {
     { key: 'stash', icon: 'stack', label: 'Stash Changes…', run: () => host.stash() },
     { key: 'unstash', icon: 'stack', label: 'Unstash…', shortcut: 'Alt+8', run: () => host.unstash() },
     { key: 'new', icon: 'plus', label: 'New Branch…', shortcut: 'Ctrl+Alt+N', run: () => newBranch() },
-    { key: 'worktree', icon: 'folder', label: 'New Worktree…', run: () => newWorktree() },
+    { key: 'worktree', icon: 'folder', label: 'New Worktree…', run: () => newWorktree(), disabled: Boolean(host.sshHost) },
     { key: 'revision', icon: 'tag', label: 'Checkout Tag or Revision…', run: () => checkoutRevision() },
     { key: 'push-tags', icon: 'push', label: 'Push All Tags', run: () => pushTags(), disabled: !refs?.tags?.length || !refs?.remotes?.length },
     { key: 'remotes', icon: 'remote', label: 'Manage Remotes…', run: () => host.manageRemotes() },

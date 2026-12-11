@@ -51,9 +51,39 @@ function gitChangelists(value) {
   return lists;
 }
 
-function gitServiceFor(context) {
-  if (context?.kind === 'local') return window.jov;
+function gitServiceFor(record, signal) {
+  if (record.context?.kind === 'local') return window.jov;
+  if (record.context?.kind === 'ssh' && record.config.remote) return remoteGitService(record.config.remote, signal);
   throw new Error('This Git context is unavailable.');
+}
+
+// The repository id main reads for a folder on an SSH host: `ssh://<user@host:port><path>`.
+const gitRemotePrefix = remote => 'ssh://' + sshFileKey(remote);
+
+// Git over SSH: the same calls as the local service, each after this block's lease on the host is open.
+// Every Git command is its own ssh process in main; nothing is watched, and the lease ends with the block.
+function remoteGitService(remote, signal) {
+  const lease = crypto.randomUUID();
+  let pending;
+  const service = {
+    ...window.jov, remote, info: null,
+    connect() {
+      pending ||= window.jov.gitSshConnect(lease, remote).then(info => { service.info = info; return info; }, error => { pending = undefined; throw error; });
+      return pending;
+    },
+    gitAvailable: async () => { await service.connect(); return true; },
+    gitWatch: async () => null,
+    gitUnwatch: async () => {},
+    // Working files are read through Git's own versions; nothing is written outside Git over SSH.
+    fsRead: async () => null,
+    fsWrite: async () => { throw new Error('Editing is not available over SSH yet.'); },
+  };
+  for (const [name, action] of Object.entries(window.jov)) {
+    if (!/^git[A-Z]/.test(name) || /^gitSsh|^gitBranch$|^gitCancel$|^gitAvailable$|^gitWatch$|^gitUnwatch$/.test(name) || typeof action !== 'function') continue;
+    service[name] = async (...args) => { await service.connect(); return action(...args); };
+  }
+  signal?.addEventListener('abort', () => { window.jov.gitSshRelease(lease).catch(() => {}); }, { once: true });
+  return service;
 }
 
 // Reads one status entry into what the tree shows. `key` is the path from the block's repository, so
@@ -72,37 +102,53 @@ function gitChange(file, repo) {
 }
 
 function gitRecord(config) {
-  return widgetRecord('git', widgetRegistry.get('git').validate(config), executionContext('local'));
+  const validated = widgetRegistry.get('git').validate(config);
+  return widgetRecord('git', validated, fileContext(validated));
+}
+
+// Whether `directory` lies in `root` (or is it): without case on this PC, with case on an SSH host.
+function gitPathInside(directory, root, remote) {
+  if (remote) return directory === root || directory.startsWith(root.replace(/\/+$/, '') + '/');
+  return sameFilePath(directory, root) || directory.toLowerCase().startsWith(root.toLowerCase().replace(/[\\/]$/, '') + '\\');
 }
 
 // Opens the Git block for a folder in a tab, reusing one that already shows that repository.
 // `quiet` leaves the view as it is (a command follows) instead of focusing the commit message.
-function openGitWidget(tab = active, directory, quiet = false) {
+// With `remote` (an SSH profile copy) the folder is a path on that host.
+function openGitWidget(tab = active, directory, quiet = false, remote) {
+  remote = sshRemote(remote);
+  const key = remote ? sshFileKey(remote) : '';
   const existing = [...tab.page.querySelectorAll('.pane')].find(pane => {
     const record = workspaceWidgets.get(pane)?.record;
-    if (record?.type !== 'git') return false;
+    if (record?.type !== 'git' || (record.config.remote ? sshFileKey(record.config.remote) : '') !== key) return false;
     const root = record.config.directory;
-    return !directory || !root || sameFilePath(directory, root) || directory.toLowerCase().startsWith(root.toLowerCase().replace(/[\\/]$/, '') + '\\');
+    return !directory || !root || gitPathInside(directory, root, remote);
   });
+  // Blocks over SSH name folders by their repository id.
+  const located = directory && remote ? gitRemotePrefix(remote) + directory : directory;
   if (existing) {
     focusPane(tab, existing);
     // A folder inside a nested repository makes that repository the block's current one.
-    if (directory) existing.dispatchEvent(new CustomEvent('git-repository', { detail: directory }));
+    if (directory) existing.dispatchEvent(new CustomEvent('git-repository', { detail: located }));
     if (!quiet) existing.dispatchEvent(new CustomEvent('git-focus-message'));
     return existing;
   }
-  const pane = addWidget(tab, gitRecord({ directory }));
+  const pane = addWidget(tab, gitRecord({ directory, ...(remote ? { remote } : {}) }));
   if (!quiet) requestAnimationFrame(() => pane.dispatchEvent(new CustomEvent('git-focus-message')));
   return pane;
 }
 
 // Show History, Show Diff with Branch and Annotate's commit link for a file anywhere on disk: the
 // Git block for its folder shows it in the Log. `detail` is {action: 'history', hash?} or
-// {action: 'diff-ref', ref}.
-function openGitForFile(tab, filename, detail) {
+// {action: 'diff-ref', ref}. A file on an SSH host comes with its `remote`.
+function openGitForFile(tab, filename, detail, remote) {
   if (typeof filename !== 'string' || !filename) return;
-  const pane = openGitWidget(tab, fileParent(filename), true);
-  requestAnimationFrame(() => pane.dispatchEvent(new CustomEvent('git-command', { detail: { ...detail, file: filename } })));
+  remote = sshRemote(remote);
+  if (remote && !savedRemotePath(filename)) return;
+  const parent = remote ? filename.replace(/\/[^/]*$/, '') || '/' : fileParent(filename);
+  const pane = openGitWidget(tab, parent, true, remote);
+  const file = remote ? gitRemotePrefix(remote) + filename : filename;
+  requestAnimationFrame(() => pane.dispatchEvent(new CustomEvent('git-command', { detail: { ...detail, file } })));
 }
 
 // Runs a Git block action from the palette: in the active tab's Git block, opening one when needed.
@@ -115,9 +161,11 @@ function gitCommand(action) {
 
 function registerGitWidget() {
   registerWidget('git', {
-    label: 'Git', short: 'git', icon: 'branch', contexts: ['local'], settings: true,
+    label: 'Git', short: 'git', icon: 'branch', contexts: ['local', 'ssh'], settings: true,
+    contextFor: fileContext,
     validate: config => ({
-      directory: savedFilePath(config?.directory),
+      ...(sshRemote(config?.remote) ? { remote: sshRemote(config.remote) } : {}),
+      directory: sshRemote(config?.remote) ? savedRemotePath(config?.directory) : savedFilePath(config?.directory),
       groupByFolder: config?.groupByFolder === true,
       showUnversioned: config?.showUnversioned !== false,
       hooks: config?.hooks !== false,
@@ -156,14 +204,29 @@ function registerGitWidget() {
       favorites: Array.isArray(config?.favorites) ? [...new Set(config.favorites.filter(name => typeof name === 'string' && name.length > 0 && name.length <= 255 && !/[\x00-\x1f]/.test(name)))].slice(0, 200) : [],
     }),
     create: initializeGitWidget,
-    heading: () => ['Git', 'branch'],
+    heading: ({ remote }) => [remote ? 'Git · ' + remote.name : 'Git', 'branch'],
     launch: () => openGitWidget(active, localTerminalDirectory(active) || currentProject()?.directory),
   });
 }
 
-function initializeGitWidget({ pane, tab, record }) {
-  const gitApi = gitServiceFor(record.context);
+function initializeGitWidget({ pane, tab, record, signal }) {
+  const gitApi = gitServiceFor(record, signal);
   const config = record.config;
+  // An SSH profile copy when the repository is on a host. Folder ids there are `ssh://<key><path>`.
+  const host = config.remote;
+  const remotePrefix = host ? gitRemotePrefix(host) : '';
+  const locate = directory => (host && directory ? remotePrefix + directory : directory);
+  const serverPath = id => (host && id?.startsWith(remotePrefix) ? id.slice(remotePrefix.length) || '/' : id);
+  const joinPath = (base, relative) => host
+    ? base.replace(/\/+$/, '') + '/' + relative.replace(/\/$/, '')
+    : base.replace(/[\\/]+$/, '') + '\\' + relative.replace(/\/$/, '').replaceAll('/', '\\');
+  // Says why an action is unavailable over SSH; returns true when it is.
+  const localOnly = label => {
+    if (!host) return false;
+    setStatus(label + ' is not available over SSH yet.', 'error');
+    keepStatus();
+    return true;
+  };
   const rowHeight = 24;
   pane.classList.add('git-block');
 
@@ -181,7 +244,11 @@ function initializeGitWidget({ pane, tab, record }) {
   // Commit | Log | Stashes switches the block's view; Branches stays in the popup under the branch label.
   const views = uiSegmented('Git view', [['commit', 'Commit', 'Commit (Alt+0)'], ['log', 'Log', 'Log (Alt+9)'], ['stash', 'Stashes', 'Stashes (Alt+8)']], config.view, value => setView(value));
   views.classList.add('git-views');
-  location.append(views, repoName, branchName, sync);
+  // Over SSH the header names the host the repository is on; it opens the connection choice.
+  if (host) {
+    const hostChip = connectionChip(host, chip => connectionMenu(chip));
+    location.append(views, hostChip, repoName, branchName, sync);
+  } else location.append(views, repoName, branchName, sync);
   bar.querySelector('.pane-title').after(location);
   const panel = widgetPanel(pane, 'Git settings');
   const folderToggle = toolButton('folder', 'Group by folder', () => {
@@ -222,7 +289,8 @@ function initializeGitWidget({ pane, tab, record }) {
     setting('Confirm before pushing', 'confirmPush', undefined, 'Shows the commits and where they go before each push.'),
     uiActions(
       button('Choose Repository…', () => { panel.close(); chooseFolder(); }),
-      button('Clone…', () => { panel.close(); openClone(); }),
+      button('Connection…', () => connectionMenu(panel.button), 'This PC or an SSH profile'),
+      ...(host ? [] : [button('Clone…', () => { panel.close(); openClone(); })]),
       remotesButton,
     ),
   );
@@ -265,7 +333,7 @@ function initializeGitWidget({ pane, tab, record }) {
 
   // The branch popup, opened from the branch label, Ctrl+Alt+N (new branch) and the palette.
   const branches = gitBranchPopup({
-    pane, anchor: branchName, config, layoutChanged, api: gitApi,
+    pane, anchor: branchName, config, layoutChanged, api: gitApi, sshHost: host,
     root: () => root,
     canUpdate: () => !updateButton.disabled,
     update: () => openUpdate(),
@@ -383,7 +451,7 @@ function initializeGitWidget({ pane, tab, record }) {
   main.append(changes, divider, diffView.element, mergeView.element);
 
   const logView = gitLogView({
-    pane, tab, config, api: gitApi, layoutChanged,
+    pane, tab, config, api: gitApi, layoutChanged, sshHost: host,
     root: () => root,
     snapshot: () => snapshot,
     busy: () => busy,
@@ -472,6 +540,7 @@ function initializeGitWidget({ pane, tab, record }) {
   // A folder asked for before the repositories were read; its repository becomes current.
   let wantDirectory;
   let warnedRepositories = false;
+  let warnedPassword = false;
   let snapshot;
   let root;
   let rows = [];
@@ -852,7 +921,7 @@ function initializeGitWidget({ pane, tab, record }) {
     const target = editing;
     saving = (async () => {
       try {
-        const result = await window.jov.fsWrite(target.path, pendingText.text, target.revision, target.encoding);
+        const result = await gitApi.fsWrite(target.path, pendingText.text, target.revision, target.encoding);
         target.revision = result.revision;
         if (editing === target) diffView.markSaved(pendingText.draft);
         if (announce && visible) setStatus('Saved ' + target.name + '.');
@@ -891,6 +960,7 @@ function initializeGitWidget({ pane, tab, record }) {
       const versions = await gitApi.gitConflictVersions(change.root, change.path);
       if (ticket !== diffRequest || !visible || disposed) return;
       const merge = Object.assign(button('Merge…', () => openMerge(change)), { className: 'primary' });
+      if (host) Object.assign(merge, { disabled: true, title: 'The merge view is not available over SSH yet. Accept a side, or edit the file and Mark as Resolved.' });
       const yours = button('Accept Yours…', () => resolveWith([change], 'yours'));
       const theirs = button('Accept Theirs…', () => resolveWith([change], 'theirs'));
       const why = mergeBlocker(versions);
@@ -917,6 +987,7 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   async function openMerge(change) {
+    if (localOnly('The merge view')) return;
     if (!change || change.group !== 'conflicts' || busy) return;
     if (merging && !await cancelMerge()) return;
     if (!await saveEdits()) return;
@@ -1004,7 +1075,10 @@ function initializeGitWidget({ pane, tab, record }) {
     if (!files.length || busy) return;
     const marked = [];
     for (const change of files) {
-      const disk = await window.jov.fsRead(absolute(change)).catch(() => null);
+      // Over SSH the working text comes through Git's own file reader.
+      const disk = host
+        ? await gitApi.gitVersions(change.root, change.path).then(versions => ({ text: versions.work }), () => null)
+        : await window.jov.fsRead(absolute(change)).catch(() => null);
       if (typeof disk?.text === 'string' && gitConflictMarker.test(disk.text)) marked.push(change);
     }
     if (marked.length && !await window.jov.confirm('git-resolve-markers', marked.length === 1 ? marked[0].name : marked.length + ' files', marked.length === 1 ? 1 : marked.length)) return;
@@ -1067,7 +1141,7 @@ function initializeGitWidget({ pane, tab, record }) {
     try {
       const [versions, disk] = await Promise.all([
         gitApi.gitVersions(change.root, change.path, change.orig),
-        change.state === 'deleted' ? null : window.jov.fsRead(absolute(change)).catch(() => null),
+        change.state === 'deleted' ? null : gitApi.fsRead(absolute(change)).catch(() => null),
       ]);
       if (ticket !== diffRequest || !visible || disposed) return;
       const open = button('Open in File Viewer', () => openFile(change));
@@ -1217,11 +1291,12 @@ function initializeGitWidget({ pane, tab, record }) {
     paintSelection();
   }
 
-  const absolute = change => change.root.replace(/[\\/]$/, '') + '\\' + change.path.replace(/\/$/, '').replaceAll('/', '\\');
+  // A change's full path: on this PC a Windows path, over SSH its repository id form (`ssh://…/file`).
+  const absolute = change => joinPath(change.root, change.path);
 
   function openFile(change) {
     if (!change || change.state === 'deleted' || change.path.endsWith('/') || change.submodule) return;
-    dispatchWidgetCommand('git', tab, 'preview.open', { path: absolute(change), name: change.name });
+    dispatchWidgetCommand('git', tab, 'preview.open', { path: serverPath(absolute(change)), name: change.name, ...(host ? { remote: host } : {}) });
   }
 
   function activate(entry) {
@@ -1269,6 +1344,7 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   async function remove(changes) {
+    if (localOnly('Deleting files')) return;
     const done = await run(() => perRepository(changes, (repo, items) => gitApi.gitDelete(repo.root, items.map(change => change.path))));
     if (done) refresh();
   }
@@ -1298,7 +1374,7 @@ function initializeGitWidget({ pane, tab, record }) {
     const state = inclusion(members);
     if (!state.disabled) add(state.checked ? 'close' : 'plus', state.checked ? 'Exclude from Commit' : 'Include in Commit', () => toggle(entry));
     if (conflicted.length) {
-      if (entry.kind === 'file') add('merge', 'Merge…', () => openMerge(entry.change));
+      if (entry.kind === 'file' && !host) add('merge', 'Merge…', () => openMerge(entry.change));
       add('left', 'Accept Yours…', () => resolveWith(conflicted, 'yours'));
       add('right', 'Accept Theirs…', () => resolveWith(conflicted, 'theirs'));
       add('plus', 'Mark as Resolved', () => markResolved(conflicted));
@@ -1312,11 +1388,11 @@ function initializeGitWidget({ pane, tab, record }) {
     if (unversioned.length) {
       add('plus', 'Add to VCS', () => addToVcs(unversioned));
       if (entry.kind === 'file') {
-        add('eyeOff', 'Add to .gitignore', () => ignore(entry.change, false));
+        if (!host) add('eyeOff', 'Add to .gitignore', () => ignore(entry.change, false));
         const extension = /\.([A-Za-z0-9_+-]{1,32})$/.exec(entry.change.path)?.[1];
-        if (extension) add('eyeOff', 'Ignore All .' + extension + ' Files', () => ignore(entry.change, true));
+        if (extension && !host) add('eyeOff', 'Ignore All .' + extension + ' Files', () => ignore(entry.change, true));
       }
-      add('close', 'Delete…', () => remove(unversioned));
+      if (!host) add('close', 'Delete…', () => remove(unversioned));
     }
     const tracked = members.filter(change => change.group === 'changes');
     if (tracked.length) add('stack', 'Move to Another Changelist… (F6)', () => openMoveChangelist(tracked));
@@ -1329,7 +1405,7 @@ function initializeGitWidget({ pane, tab, record }) {
     if (entry.kind === 'repo' && entry.repo !== current) add('project', 'Make Current Repository', () => selectRepository(entry.repo));
     if (!state.disabled && !snapshot?.operation) add('stack', 'Stash Changes…', () => openStash());
     if (entry.kind === 'file') {
-      add('stack', 'Copy Path', () => window.jov.writeClipboard(absolute(entry.change)));
+      add('stack', 'Copy Path', () => window.jov.writeClipboard(serverPath(absolute(entry.change))));
       add('stack', 'Copy Relative Path', () => window.jov.writeClipboard(entry.change.path));
     }
     if (menu.length) showMenu($('widget-menu'), menu, x, y);
@@ -1489,6 +1565,7 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   function openClone() {
+    if (localOnly('Clone')) return;
     const form = gitCloneForm({
       id: pane.dataset.id + '-clone', api: gitApi,
       onCancel: () => closeStash(true), onDone: () => closeStash(false),
@@ -1517,6 +1594,7 @@ function initializeGitWidget({ pane, tab, record }) {
 
   // Create Repository: `git init` in the folder this block was asked to open.
   async function createRepository() {
+    if (localOnly('Create Repository')) return;
     if (root) { setStatus(fileName(root) + ' is already a Git repository.'); keepStatus(); return; }
     const directory = directoryToOpen();
     if (!directory) { chooseFolder(); return; }
@@ -1530,6 +1608,7 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   async function ignore(change, extension) {
+    if (localOnly('Add to .gitignore')) return;
     const result = await run(() => gitApi.gitIgnore(change.root, { path: change.path, extension }));
     if (!result || disposed) return;
     setStatus(result.added ? 'Added ' + result.pattern + ' to .gitignore.' : result.pattern + ' is already in .gitignore.');
@@ -1978,17 +2057,21 @@ function initializeGitWidget({ pane, tab, record }) {
     if (text.startsWith('NOTREPO')) {
       browse.className = '';
       const create = Object.assign(button('Create Repository', () => createRepository(), 'Run git init in this folder'), { className: 'primary' });
-      state.show({ symbol: 'branch', title: 'Not a Git repository', detail: (directory ? directory + ' is' : 'This folder is') + ' not inside a Git repository.', actions: [create, button('Clone…', () => openClone()), browse] });
+      const shown = serverPath(directory);
+      state.show({ symbol: 'branch', title: 'Not a Git repository', detail: (shown ? shown + ' is' : 'This folder is') + ' not inside a Git repository.', actions: host ? [Object.assign(browse, { className: 'primary' })] : [create, button('Clone…', () => openClone()), browse] });
     } else if (/does not have access|Choose the folder with Browse/.test(text)) {
       state.show({ symbol: 'folderSolid', title: 'Choose the repository folder', detail: directory ? 'Allow JovTerm to open ' + directory + '.' : 'Choose a folder inside a Git repository.', actions: [browse] });
     } else if (/Git was not found/.test(text)) {
-      state.show({ symbol: 'warning', tone: 'error', title: 'Git not found', detail: 'Install Git for Windows and make sure git.exe is on PATH.', actions: [retry] });
+      state.show({ symbol: 'warning', tone: 'error', title: 'Git not found', detail: host ? text : 'Install Git for Windows and make sure git.exe is on PATH.', actions: [retry] });
+    } else if (host && !snapshot && !gitApi.info) {
+      state.show({ symbol: 'remote', tone: 'error', title: 'Could not connect to ' + host.name, detail: text, actions: [Object.assign(retry, { className: 'primary' }), button('Connection…', () => connectionMenu(retry))] });
     } else {
       state.show({ symbol: 'warning', tone: 'error', title: 'Git could not read this repository', detail: text, actions: [retry, browse] });
     }
   }
 
   async function chooseFolder() {
+    if (host) { openRemoteFolder(); return; }
     try {
       const listing = await gitApi.fsChooseFolder(root || config.directory || localTerminalDirectory(tab));
       if (!listing || disposed) return;
@@ -2001,10 +2084,47 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   function directoryToOpen() {
+    if (host) return locate(config.directory);
     return config.directory || localTerminalDirectory(tab) || currentProject()?.directory;
   }
 
+  // Choose Repository over SSH: a folder path on the host, starting from the current one or home.
+  async function openRemoteFolder() {
+    const start = config.directory || (await gitApi.connect().then(info => info.home, () => '')) || '/';
+    if (disposed) return;
+    const form = gitForm({
+      id: pane.dataset.id + '-remote-folder', title: 'Choose Repository on ' + host.name,
+      detail: 'A folder inside a Git repository on this host.', label: 'Folder', value: start, placeholder: '/home/user/project', submit: 'Open',
+      check: value => (savedRemotePath(value.replace(/(.)\/+$/, '$1')) ? '' : 'Enter an absolute path, such as /home/user/project.'),
+      onCancel: () => closeStash(true), onDone: () => closeStash(false),
+      action: async value => {
+        config.directory = value.replace(/(.)\/+$/, '$1');
+        root = home = snapshot = undefined;
+        activeRel = '';
+        layoutChanged();
+        refresh();
+        return true;
+      },
+    });
+    openSlot('Choose Repository', form.element);
+    form.focus();
+  }
+
+  // This PC or an SSH profile: switching puts a new Git block in this one's place.
+  function connectionMenu(anchor) {
+    showConnectionMenu(anchor?.isConnected ? anchor : panel.button, host, switchConnection);
+  }
+
+  async function switchConnection(choice) {
+    if ((choice ? sshFileKey(choice) : '') === (host ? sshFileKey(host) : '')) return;
+    if (!await saveEdits()) return;
+    // Paths are kept per repository, so changelists and favourites stay with this block's repository.
+    const { remote: _, directory, changelists, activeChangelist, favorites, ...settings } = config;
+    replaceWidget(tab, pane, gitRecord({ ...settings, ...(choice ? { remote: choice } : {}) }));
+  }
+
   function watch(next) {
+    if (host) return;
     if (lease && sameFilePath(watched, next)) return;
     unwatch();
     lease = crypto.randomUUID();
@@ -2038,7 +2158,10 @@ function initializeGitWidget({ pane, tab, record }) {
     const directory = directoryToOpen();
     if (!directory) {
       showBody(false);
-      state.show({ symbol: 'branch', title: 'No repository open', detail: 'Choose a folder inside a Git repository, or clone one.', actions: [Object.assign(button('Choose Folder…', () => chooseFolder()), { className: 'primary' }), button('Clone…', () => openClone())] });
+      const choose = Object.assign(button('Choose Folder…', () => chooseFolder()), { className: 'primary' });
+      state.show(host
+        ? { symbol: 'remote', title: 'No repository open on ' + host.name, detail: 'Enter the path of a folder inside a Git repository on this host.', actions: [choose] }
+        : { symbol: 'branch', title: 'No repository open', detail: 'Choose a folder inside a Git repository, or clone one.', actions: [choose, button('Clone…', () => openClone())] });
       return;
     }
     refreshing = true;
@@ -2057,7 +2180,7 @@ function initializeGitWidget({ pane, tab, record }) {
       if (!visible || ticket !== request || disposed) return;
       if (!home || !sameFilePath(home, next.root)) {
         home = next.root;
-        if (!sameFilePath(config.directory, home)) { config.directory = home; layoutChanged(); }
+        if (config.directory !== serverPath(home)) { config.directory = serverPath(home); layoutChanged(); }
         watch(home);
       }
       const previousRoot = root;
@@ -2094,6 +2217,12 @@ function initializeGitWidget({ pane, tab, record }) {
         keepStatus();
       }
       foldedUntracked = Boolean(next.untrackedFolders);
+      // Each Git command over SSH is its own connection, so a host without a key or agent asks every time.
+      if (host && gitApi.info?.askedSecret && !warnedPassword) {
+        warnedPassword = true;
+        setStatus(host.name + ' asks for a password on every Git command. Use an SSH key or ssh-agent to avoid the prompts.');
+        keepStatus();
+      }
     } catch (error) {
       if (visible && ticket === request && !disposed) {
         root = home = current = undefined;
@@ -2224,6 +2353,7 @@ function initializeGitWidget({ pane, tab, record }) {
 
   // Interactive rebase from a commit (included), or of the commits not yet on the upstream.
   async function openRebase(start) {
+    if (localOnly('Interactive rebase')) return;
     if (!root || !snapshot) return;
     if (config.view !== 'log') setView('log');
     if (!await rebaseEditor.begin(start) || disposed) return;
@@ -2259,7 +2389,7 @@ function initializeGitWidget({ pane, tab, record }) {
     let more = false;
     let level = list;
     while (level.length && !more) {
-      const reads = level.flatMap(repo => (repo.snapshot.nested || []).map(rel => repo.root.replace(/[\\/]+$/, '') + '\\' + rel.replaceAll('/', '\\')));
+      const reads = level.flatMap(repo => (repo.snapshot.nested || []).map(rel => joinPath(repo.root, rel)));
       if (list.length + reads.length > gitRepositoryLimit) { more = true; complete = false; reads.length = Math.max(0, gitRepositoryLimit - list.length); }
       const results = await Promise.all(reads.map(folder => gitApi.gitStatus(folder).catch(() => null)));
       level = [];
@@ -2279,6 +2409,7 @@ function initializeGitWidget({ pane, tab, record }) {
   }
 
   function pathKey(value) {
+    if (host) return String(value || '').replace(/\/+$/, '');
     return String(value || '').replace(/[\\/]+$/, '').replaceAll('\\', '/').toLowerCase();
   }
 
@@ -2331,6 +2462,10 @@ function initializeGitWidget({ pane, tab, record }) {
 
   // A file's path inside this repository, or '' when it lies elsewhere.
   function inside(filename) {
+    if (host) {
+      const top = root?.replace(/\/+$/, '');
+      return top && typeof filename === 'string' && filename.startsWith(top + '/') ? filename.slice(top.length + 1) : '';
+    }
     const base = root?.replace(/[\\/]$/, '');
     if (!base || typeof filename !== 'string' || !filename.toLowerCase().startsWith(base.toLowerCase() + '\\')) return '';
     return filename.slice(base.length + 1).replaceAll('\\', '/');
@@ -2383,10 +2518,14 @@ function initializeGitWidget({ pane, tab, record }) {
   };
   pane.addEventListener('git-repository', onRepository);
 
+  // Nothing on an SSH host is watched, so coming back to the window reads the repository again.
+  const onWindowFocus = () => { if (visible && host) scheduleRefresh(); };
+
   function suspend(save = true) {
     if (!visible) return;
     if (save) saveEdits();
     visible = false;
+    window.removeEventListener('focus', onWindowFocus);
     request++;
     refreshing = false;
     pending = false;
@@ -2418,6 +2557,7 @@ function initializeGitWidget({ pane, tab, record }) {
       rebaseEditor.resume();
       stashView.resume();
       if (home) watch(home);
+      if (host) window.addEventListener('focus', onWindowFocus);
       refresh();
     },
     suspend: () => suspend(),

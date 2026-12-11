@@ -608,7 +608,10 @@ function gitLogView(host) {
   function openFile(file = changed.file) {
     if (!file || file.against !== 'local' || file.status === 'D') return;
     const root = host.root();
-    dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.replace(/[\\/]$/, '') + '\\' + file.path.replaceAll('/', '\\'), name: file.path.slice(file.path.lastIndexOf('/') + 1) });
+    const name = file.path.slice(file.path.lastIndexOf('/') + 1);
+    // Over SSH the root is `ssh://<key><path>`; File Viewer opens the path on that host.
+    if (host.sshHost) dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.slice(gitRemotePrefix(host.sshHost).length).replace(/\/+$/, '') + '/' + file.path, name, remote: host.sshHost });
+    else dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.replace(/[\\/]$/, '') + '\\' + file.path.replaceAll('/', '\\'), name });
   }
 
   function selectHash(hash) {
@@ -673,6 +676,7 @@ function gitLogView(host) {
       if (merge && /^Cherry|^Revert|^Interactively|^Undo/.test(label)) { row.disabled = true; row.title = 'Merge commits cannot be cherry-picked, reverted, rebased or undone here.'; }
       if (/^Undo/.test(label) && !commit.parents.length) { row.disabled = true; row.title = 'The first commit in a repository cannot be undone.'; }
       if (/^Interactively/.test(label) && !host.snapshot()?.branch) { row.disabled = true; row.title = 'Check out a branch first.'; }
+      if (/^Interactively/.test(label) && host.sshHost) { row.disabled = true; row.title = 'Interactive rebase is not available over SSH yet.'; }
     }
     showMenu($('widget-menu'), menu, x, y);
   }

@@ -14,6 +14,8 @@ const registerGit = require('./src/main/git');
 const registerDocker = require('./src/main/docker');
 const registerSftp = require('./src/main/sftp');
 const { createAskpass } = require('./src/main/askpass');
+const { createSshPrompts } = require('./src/main/ssh-prompt');
+const { createSshExec } = require('./src/main/ssh-exec');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -129,11 +131,14 @@ const notifications = registerNotifications({ handle, send, getWindow: () => win
 handle('app:version', () => app.getVersion());
 // SSH file connections. OpenSSH asks for passwords, passphrases and new host keys through SSH_ASKPASS;
 // the prompt is shown in the window and the answer goes straight back to ssh.
-const askpass = createAskpass({ onPrompt: (connection, text) => sftp.prompt(connection, text) });
-const sftp = registerSftp({ handle, send, confirm, askpass });
+// Each ssh process's askpass owner (an SFTP connection or one Git command) asks through the shared broker.
+const sshPrompts = createSshPrompts({ handle, send });
+const askpass = createAskpass({ onPrompt: (owner, text) => owner.ask(text) });
+const sftp = registerSftp({ handle, send, confirm, askpass, prompts: sshPrompts, grants: filesystemGrants, trash: filename => shell.trashItem(filename) });
+const sshExec = createSshExec({ askpass, prompts: sshPrompts });
 const filesystem = registerFiles({ handle, send, grants: filesystemGrants, getWindow: () => win });
 const git = registerGit({
-  handle, send, grants: filesystemGrants, confirm, trash: filename => shell.trashItem(filename),
+  handle, send, grants: filesystemGrants, confirm, sshExec, trash: filename => shell.trashItem(filename),
   chooseFolder: async title => {
     if (!win) return null;
     const result = await dialog.showOpenDialog(win, { title, properties: ['openDirectory', 'createDirectory', 'promptToCreate'] });
@@ -170,13 +175,14 @@ app.whenReady().then(async () => {
     if (details.isMainFrame && !details.isSameDocument) {
       filesystem.stopAll();
       git.stopAll();
+      sshExec.stopAll();
       docker.stopAll();
       sftp.stopAll();
       monitoring.stopAll();
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); docker.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -193,6 +199,7 @@ app.whenReady().then(async () => {
     updates.stop();
     filesystem.stopAll();
     git.stopAll();
+    sshExec.stopAll();
     docker.stopAll();
     sftp.stopAll();
     askpass.stop();

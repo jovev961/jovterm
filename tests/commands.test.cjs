@@ -5,15 +5,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const registerTerminals = require('../src/main/terminal');
-const { commandLaunch } = registerTerminals;
+const { commandLaunch, remoteCommandLaunch } = registerTerminals;
 
 // commands.js and projects.js are classic renderer scripts, so their few globals are supplied here.
 const context = vm.createContext({
   profileNames: { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' },
   spaceIcons: { stack: 'Layers', folder: 'Folder' }, spaceColors: { accent: 'Accent', teal: 'Teal' },
   savedFilePath: value => /^[a-z]:[\\/]/i.test(value) ? value : undefined,
-  savedCommands: [], snippets: [], projects: [], space: undefined, registered: {},
+  savedCommands: [], snippets: [], projects: [], sshProfiles: [], space: undefined, registered: {},
+  executionContext: (kind, reference) => kind === 'local' ? { kind } : { kind, reference },
 });
+// The same profile copy check the renderer uses (renderer.js).
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'renderer.js'), 'utf8').match(/^function sshRemote[\s\S]*?^}$/m)[0], context);
 context.registerWidget = (type, definition) => { context.registered[type] = definition; };
 context.initializeTerminal = environment => ({ waiting: environment.waiting });
 for (const file of ['commands.js', 'projects.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
@@ -83,6 +86,31 @@ test('invalid commands never start a process', async () => {
   const handlers = {};
   registerTerminals({ handle: (name, action) => { handlers[name] = action; }, send() {} });
   const id = '00000000-0000-4000-8000-000000000000';
-  await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'dir', ssh: { host: 'example.com' } }));
+  await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'dir', container: { id: 'web', shell: 'sh' } }));
+  await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'ls\nrm x', ssh: { host: 'example.com' } }));
+  await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'ls', ssh: { host: '-oProxyCommand=x' } }));
   await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'dir\r\ndel x' }));
+});
+
+test('commands over SSH go to the host as one argument after the host name', () => {
+  const [exe, args] = remoteCommandLaunch({ host: 'build.example.com', user: 'ci', port: 2222 }, 'cd app && npm test "a b"');
+  assert.ok(exe.endsWith('ssh.exe'));
+  assert.deepEqual(args, ['-t', '-p', '2222', '-l', 'ci', '--', 'build.example.com', 'cd app && npm test "a b"']);
+  for (const value of ['', 'a\nb', 'a\x1b', 'x'.repeat(2001), 5]) assert.throws(() => remoteCommandLaunch({ host: 'h' }, value));
+  assert.throws(() => remoteCommandLaunch({ host: '-oProxyCommand=calc' }, 'ls'));
+});
+
+test('command blocks keep a valid SSH host and its context', () => {
+  const remote = { id: 'p1', name: 'Build', host: 'build.example.com', user: 'ci', port: 22 };
+  const entry = plain(context.commandEntry({ id: 'b', name: 'Test', command: 'make test', remote }));
+  assert.deepEqual(entry.remote, remote);
+  assert.equal(context.commandEntry({ id: 'b', command: 'x', remote: { host: 7 } }).remote, undefined);
+  assert.equal(plain(context.commandConfig({ command: 'x' })).remote, undefined);
+  const { validate, contextFor } = context.registered.command;
+  assert.deepEqual(plain(contextFor(validate({ id: 'b', command: 'x', remote }))), { kind: 'ssh', reference: 'build.example.com' });
+  assert.deepEqual(plain(contextFor(validate({ id: 'b', command: 'x' }))), { kind: 'local' });
+  // A restored block stays on the host its context names, even after the library entry moves.
+  context.savedCommands.push(context.commandEntry({ id: 'b', name: 'Test', command: 'make test' }));
+  assert.deepEqual(plain(validate({ id: 'b', command: 'old', remote }).remote), remote);
+  context.savedCommands.length = 0;
 });

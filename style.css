@@ -478,6 +478,9 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .widget-status { flex: none; padding: var(--s1) var(--s3); border-top: 1px solid var(--edge); color: var(--muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .widget-status[data-tone="notice"] { color: var(--fg); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
 .widget-status[data-tone="error"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--bg)); white-space: normal; }
+.widget-status:has(.widget-status-action) { display: flex; align-items: center; gap: var(--s2); }
+.widget-status:has(.widget-status-action) > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.widget-status-action { flex: none; margin-left: auto; min-height: 20px; padding: 0 var(--s2); font-size: var(--text-meta); }
 .widget-status[data-tone="quiet"] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 @media (prefers-reduced-motion: no-preference) { .widget-panel:not([hidden]) { animation: show-overlay 100ms ease-out; } }
 /* Blocks with their own tools drop split buttons first in narrow panes; splits stay in the block menu. */
@@ -770,6 +773,11 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .git-repo:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
 /* "+2": how many more repositories the block shows. */
 .git-repo-more { flex: none; padding: 0 5px; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: var(--text-micro); font-weight: 600; }
+.connection-chip { display: inline-flex; align-items: center; gap: 4px; flex: 0 100 auto; min-width: 24px; max-width: 18ch; min-height: 22px; padding: 0 var(--s1); overflow: hidden; border: 1px solid var(--edge); border-radius: var(--radius); background: transparent; color: var(--muted); font: inherit; font-size: var(--text-meta); cursor: pointer; }
+.connection-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connection-chip .icon { flex: none; width: 12px; height: 12px; }
+.connection-chip:hover { background: var(--hover); color: var(--fg); }
+.connection-chip:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
 .git-branch { display: inline-flex; align-items: center; gap: 3px; flex: 0 2 auto; min-width: 0; min-height: 22px; padding: 0 var(--s1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-radius: var(--radius); background: transparent; color: var(--teal); font: inherit; cursor: pointer; }
 .git-branch:hover, .git-branch[aria-expanded="true"] { background: var(--hover); }
 .git-branch:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }

@@ -2,9 +2,11 @@
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { system, isId } = require('./util');
+const fs = require('node:fs/promises');
+const { system, isId, isLocalPath, localChildPath } = require('./util');
 const { sshArgs } = require('./terminal');
 const { readContent, encodeText, editLimit } = require('./file-content');
+const { createSshPrompts, promptKind } = require('./ssh-prompt');
 
 // SFTP version 3 over Windows OpenSSH (`ssh -s <host> sftp`). OpenSSH keeps doing host-key checks, config
 // aliases, agents and authentication; prompts reach JovTerm through SSH_ASKPASS. Nothing is stored.
@@ -291,10 +293,11 @@ class SftpClient {
     return filled;
   }
 
-  async writeAll(handle, data) {
+  // Writes `data` at `position` in the file; copies call it once per chunk with the chunk's place.
+  async writeAll(handle, data, position = 0) {
     const writes = [];
     for (let offset = 0; offset < data.length; offset += chunkSize) {
-      writes.push(this.request(type.WRITE, new Writer().string(handle).uint64(offset).string(data.subarray(offset, offset + chunkSize))));
+      writes.push(this.request(type.WRITE, new Writer().string(handle).uint64(position + offset).string(data.subarray(offset, offset + chunkSize))));
     }
     await Promise.all(writes);
   }
@@ -351,16 +354,14 @@ function compareEntries(a, b) {
   return Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 }
 
-// Classifies an askpass prompt for the renderer. Host-key questions take yes or no; everything else is secret.
-function promptKind(text) {
-  return /\(yes\/no(\/\[fingerprint\])?\)\?/i.test(text) ? 'confirm' : 'secret';
-}
-
 // `launch(args, env)` starts ssh; tests and verification pass a double that speaks SFTP itself.
-function registerSftp({ handle, send, confirm, askpass, launch }) {
+// `prompts` is the window's shared prompt broker (ssh-prompt.js); without one the service makes its own.
+// `grants` limits the local side of uploads and downloads to folders the user chose; `trash` recycles a moved
+// local item.
+function registerSftp({ handle, send, confirm, askpass, launch, prompts = createSshPrompts({ handle, send }), grants, trash }) {
   const connections = new Map();
   const leases = new Map();
-  const prompts = new Map();
+  const copies = new Map();
   const start = launch || ((args, env) => spawn(path.join(system, 'System32', 'OpenSSH', 'ssh.exe'), args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
 
   function state(connection, value, message = '') {
@@ -370,26 +371,11 @@ function registerSftp({ handle, send, confirm, askpass, launch }) {
 
   async function prompt(connection, text) {
     if (connection.closed) return null;
-    const id = randomUUID();
     state(connection, 'prompt');
     try {
-      return await new Promise(resolve => {
-        prompts.set(id, { resolve, connection });
-        send('ssh:prompt', id, { key: connection.key, name: connection.name, text, kind: promptKind(text) });
-      });
+      return await prompts.ask(connection, text);
     } finally {
-      prompts.delete(id);
       if (!connection.closed && connection.state === 'prompt') state(connection, 'connecting');
-    }
-  }
-
-  function cancelPrompts(connection) {
-    for (const [id, entry] of prompts) {
-      if (!connection || entry.connection === connection) {
-        prompts.delete(id);
-        entry.resolve(null);
-        send('ssh:prompt-done', id);
-      }
     }
   }
 
@@ -400,7 +386,7 @@ function registerSftp({ handle, send, confirm, askpass, launch }) {
       ...sshArgs(profile), 'sftp',
     ];
     const key = contextKey(profile);
-    const connection = { key, name: String(profile.name || profile.host).slice(0, 120), leases: new Set(), state: 'connecting', stderr: '', closed: false, queue: Promise.resolve(), queued: 0 };
+    const connection = { ask: text => prompt(connection, text), key, name: String(profile.name || profile.host).slice(0, 120), leases: new Set(), state: 'connecting', stderr: '', closed: false, queue: Promise.resolve(), queued: 0 };
     connections.set(key, connection);
     connection.ready = (async () => {
       state(connection, 'connecting');
@@ -449,7 +435,7 @@ function registerSftp({ handle, send, confirm, askpass, launch }) {
     if (connection.closed) return;
     connection.closed = true;
     clearTimeout(connection.idle);
-    cancelPrompts(connection);
+    prompts.cancel(connection);
     connection.releaseAskpass?.();
     connection.client?.close(new Error(message || 'The SSH connection closed.'));
     try { connection.child?.kill(); } catch {}
@@ -459,6 +445,7 @@ function registerSftp({ handle, send, confirm, askpass, launch }) {
   }
 
   function release(lease) {
+    if (copies.get(lease)) copies.get(lease).cancelled = true;
     const connection = leases.get(lease);
     if (!connection) return;
     leases.delete(lease);
@@ -607,7 +594,7 @@ function registerSftp({ handle, send, confirm, askpass, launch }) {
         for (let position = 0; ;) {
           const count = await sftp.read(input, buffer, position);
           if (!count) break;
-          await sftp.writeAll(output, buffer.subarray(0, count));
+          await sftp.writeAll(output, buffer.subarray(0, count), position);
           position += count;
           if (count < buffer.length) break;
         }
@@ -634,6 +621,145 @@ function registerSftp({ handle, send, confirm, askpass, launch }) {
     const target = checkPath(filename);
     if (target === '/') throw new Error('Choose an item inside a folder.');
     return target;
+  }
+
+  // Copies between this PC and the server. Links are skipped on both sides, like the copies above; the same
+  // item and byte limits apply, and a failed or cancelled copy removes what it created, newest first.
+  function checkCancel(budget) {
+    if (budget.cancelled) throw new Error('The copy was cancelled.');
+  }
+
+  function spend(budget, bytes = 0) {
+    checkCancel(budget);
+    if (++budget.entries > copyEntryLimit) throw new Error('Copies are limited to ' + copyEntryLimit + ' items.');
+    budget.bytes += bytes;
+    if (budget.bytes > copyByteLimit) throw new Error('Copies are limited to 1 GiB.');
+  }
+
+  async function uploadTree(sftp, source, target, budget) {
+    const info = await fs.lstat(source);
+    if (info.isSymbolicLink()) return;
+    if (info.isDirectory()) {
+      spend(budget);
+      await sftp.mkdir(target);
+      budget.created.push(target);
+      const names = await fs.readdir(source);
+      if (names.length > copyEntryLimit) throw new Error('Copies are limited to ' + copyEntryLimit + ' items.');
+      for (const name of names) await uploadTree(sftp, path.join(source, name), childPath(target, name), budget);
+      return;
+    }
+    if (!info.isFile()) return;
+    spend(budget, info.size);
+    const input = await fs.open(source, 'r');
+    try {
+      const output = await sftp.openFile(target, pflags.WRITE | pflags.CREAT | pflags.EXCL, { permissions: 0o644 });
+      budget.created.push(target);
+      try {
+        const buffer = Buffer.alloc(1024 * 1024);
+        for (let position = 0; ;) {
+          checkCancel(budget);
+          const { bytesRead } = await input.read(buffer, 0, buffer.length, position);
+          if (!bytesRead) break;
+          await sftp.writeAll(output, buffer.subarray(0, bytesRead), position);
+          position += bytesRead;
+        }
+      } finally {
+        await sftp.closeHandle(output);
+      }
+    } finally {
+      await input.close();
+    }
+  }
+
+  async function downloadTree(sftp, source, target, budget) {
+    const attrs = await sftp.stat(source, false);
+    const kind = kindOf(attrs);
+    if (kind.link) return;
+    if (kind.directory) {
+      spend(budget);
+      await fs.mkdir(target);
+      budget.created.push(target);
+      const { entries, truncated } = await sftp.readdir(source, copyEntryLimit);
+      if (truncated) throw new Error('Copies are limited to ' + copyEntryLimit + ' items.');
+      for (const entry of entries) await downloadTree(sftp, path.posix.join(source, entry.name), localChildPath(target, entry.name), budget);
+      return;
+    }
+    if (!kind.file) return;
+    spend(budget, attrs.size ?? 0);
+    const input = await sftp.openFile(source, pflags.READ);
+    try {
+      const output = await fs.open(target, 'wx');
+      budget.created.push(target);
+      try {
+        const buffer = Buffer.alloc(1024 * 1024);
+        for (let position = 0; ;) {
+          checkCancel(budget);
+          const count = await sftp.read(input, buffer, position);
+          if (!count) break;
+          await output.write(buffer, 0, count, position);
+          position += count;
+          if (count < buffer.length) break;
+        }
+      } finally {
+        await output.close();
+      }
+    } finally {
+      await sftp.closeHandle(input);
+    }
+  }
+
+  async function localVacant(target) {
+    try {
+      await fs.lstat(target);
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+    throw new Error('An item with that name already exists.');
+  }
+
+  // A local item or folder the user granted, reached without links, as File Explorer requires.
+  async function localTarget(filename) {
+    if (!grants || !isLocalPath(filename)) throw new Error('Choose a local path.');
+    const original = path.resolve(filename);
+    const real = await grants.check(original);
+    if (original.toLowerCase() !== real.toLowerCase()) throw new Error('Operations through links are unavailable.');
+    return real;
+  }
+
+  async function localMovable(filename) {
+    const real = await localTarget(filename);
+    if (!grants.rootFor(path.dirname(real)) || grants.roots.some(root => root.toLowerCase() === real.toLowerCase())) {
+      throw new Error('Choose an item inside the granted folder.');
+    }
+    return real;
+  }
+
+  // Runs one copy between this PC and the server. sftp:cancel, or releasing the lease, stops it.
+  function crossCopy(action) {
+    return async (lease, ...args) => {
+      if (copies.has(lease)) throw new Error('A copy is already running in this block.');
+      // Registered before connecting, so Cancel works from the moment the copy is asked for.
+      const budget = { entries: 0, bytes: 0, created: [], cancelled: false };
+      if (isId(lease)) copies.set(lease, budget);
+      try {
+        const connection = await client(lease);
+        if (connection.queued >= 32) throw new Error('File operations are busy. Try again shortly.');
+        connection.queued++;
+        const result = connection.queue.then(() => {
+          checkCancel(budget);
+          return action(connection.client, budget, ...args);
+        }).finally(() => { connection.queued--; });
+        connection.queue = result.catch(() => {});
+        return await result;
+      } finally {
+        if (copies.get(lease) === budget) copies.delete(lease);
+      }
+    };
+  }
+
+  async function rollback(created, remove) {
+    for (const item of created.reverse()) await remove(item).catch(() => {});
   }
 
   handle('sftp:connect', connect);
@@ -678,27 +804,56 @@ function registerSftp({ handle, send, confirm, askpass, launch }) {
     }
     return target;
   }));
+  handle('sftp:upload', crossCopy(async (sftp, budget, filename, directory, move) => {
+    const source = move === true ? await localMovable(filename) : await localTarget(filename);
+    const target = childPath(directory, path.basename(source));
+    if (move === true && !await confirm('upload-move', path.basename(source))) return null;
+    await ensureVacant(sftp, target);
+    try {
+      await uploadTree(sftp, source, target, budget);
+    } catch (error) {
+      await rollback(budget.created, item => sftp.remove(item).catch(() => sftp.rmdir(item)));
+      throw error;
+    }
+    if (move === true) {
+      try { await trash(source); } catch (error) { throw new Error('Copied to the server, but ' + path.basename(source) + ' could not be recycled: ' + error.message); }
+    }
+    return target;
+  }));
+  handle('sftp:download', crossCopy(async (sftp, budget, filename, directory, move) => {
+    const source = movable(filename);
+    const target = localChildPath(await localTarget(directory), path.posix.basename(source));
+    if (move === true && !await confirm('download-move', path.posix.basename(source))) return null;
+    await localVacant(target);
+    try {
+      await downloadTree(sftp, source, target, budget);
+    } catch (error) {
+      await rollback(budget.created, item => fs.unlink(item).catch(() => fs.rmdir(item)));
+      throw error;
+    }
+    if (move === true) {
+      try { await removeTree(sftp, source); } catch (error) { throw new Error('Copied to this PC, but ' + path.posix.basename(source) + ' could not be removed from the server: ' + error.message); }
+    }
+    return target;
+  }));
+  handle('sftp:cancel', lease => {
+    const budget = isId(lease) ? copies.get(lease) : undefined;
+    if (budget) budget.cancelled = true;
+    return Boolean(budget);
+  });
   handle('sftp:delete', mutate(async (sftp, filename) => {
     const target = movable(filename);
     if (!await confirm('remote-delete', path.posix.basename(target))) return false;
     await removeTree(sftp, target);
     return true;
   }));
-  handle('ssh:answer', (id, answer) => {
-    const entry = typeof id === 'string' ? prompts.get(id) : undefined;
-    if (!entry) return;
-    prompts.delete(id);
-    entry.resolve(typeof answer === 'string' && answer.length <= 4096 ? answer : null);
-  });
-
   return {
     prompt,
     stopAll() {
-      cancelPrompts();
       for (const connection of [...connections.values()]) drop(connection, 'The window closed.');
       leases.clear();
     },
-    stats: () => ({ connections: connections.size, leases: leases.size, prompts: prompts.size }),
+    stats: () => ({ connections: connections.size, leases: leases.size, prompts: prompts.size() }),
   };
 }
 

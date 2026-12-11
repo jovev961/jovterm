@@ -52,7 +52,17 @@ async function service(options = {}) {
   const sent = [];
   const launched = [];
   const asked = [];
+  const trashed = [];
+  const local = path.join(root, 'pc');
+  await fs.mkdir(local);
+  // Only the pc folder is granted, as if chosen with Browse.
+  const grants = {
+    roots: [local],
+    rootFor: target => { const relative = path.relative(local, path.resolve(target)); return !relative.startsWith('..') && !path.isAbsolute(relative) ? local : undefined; },
+    async check(target) { const real = await fs.realpath(target); if (!grants.rootFor(real)) throw new Error('JovTerm does not have access to this location.'); return real; },
+  };
   const sftp = registerSftp({
+    grants, trash: async filename => { trashed.push(filename); await fs.rm(filename, { recursive: true }); },
     handle: (name, action) => { handlers[name] = action; },
     send: (...args) => sent.push(args),
     confirm: async (...args) => { asked.push(args); return options.answer ?? true; },
@@ -61,7 +71,7 @@ async function service(options = {}) {
   });
   const lease = randomUUID();
   const call = (name, ...args) => handlers[name](lease, ...args);
-  return { root, handlers, sent, launched, asked, sftp, lease, call };
+  return { root, local, trashed, handlers, sent, launched, asked, sftp, lease, call };
 }
 
 test('connects through ssh with a fixed argument array and lists the home folder', async () => {
@@ -176,6 +186,52 @@ test('without posix-rename, a save rewrites the file in place', async () => {
     const file = await call('sftp:read', '/home/user/notes.txt');
     await call('sftp:write', '/home/user/notes.txt', 'changed\n', file.revision, 'utf8');
     assert.equal(await fs.readFile(path.join(root, 'home', 'user', 'notes.txt'), 'utf8'), 'changed\n');
+  } finally {
+    sftp.stopAll();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('copies between this PC and the server both ways, in place, and rolls back a failure', async () => {
+  const { root, local, trashed, sftp, call, asked, handlers, lease } = await service();
+  const remote = (...parts) => path.join(root, 'home', 'user', ...parts);
+  try {
+    await call('sftp:connect', { host: 'box', user: '', port: null });
+    // Bigger than one 1 MiB chunk, so every chunk must land at its own offset.
+    const big = Buffer.alloc(2.5 * 1024 * 1024);
+    for (let index = 0; index < big.length; index++) big[index] = index % 251;
+    await fs.mkdir(path.join(local, 'site', 'css'), { recursive: true });
+    await fs.writeFile(path.join(local, 'site', 'index.html'), '<p>hi</p>');
+    await fs.writeFile(path.join(local, 'site', 'css', 'big.bin'), big);
+    assert.equal(await call('sftp:upload', path.join(local, 'site'), '/home/user', false), '/home/user/site');
+    assert.equal(await fs.readFile(remote('site', 'index.html'), 'utf8'), '<p>hi</p>');
+    assert.ok((await fs.readFile(remote('site', 'css', 'big.bin'))).equals(big));
+    await assert.rejects(call('sftp:upload', path.join(local, 'site'), '/home/user', false), /already exists/);
+    assert.equal(await call('sftp:download', '/home/user/docs', local, false), path.join(local, 'docs'));
+    assert.equal(await fs.readFile(path.join(local, 'docs', 'inner.md'), 'utf8'), '# inner\n');
+    await fs.rm(path.join(local, 'site'), { recursive: true });
+    assert.equal(await call('sftp:download', '/home/user/site', local, false), path.join(local, 'site'));
+    assert.ok((await fs.readFile(path.join(local, 'site', 'css', 'big.bin'))).equals(big));
+    // The same-host copy writes each chunk at its own offset too.
+    await call('sftp:transfer', '/home/user/site/css/big.bin', '/home/user/docs', false);
+    assert.ok((await fs.readFile(remote('docs', 'big.bin'))).equals(big));
+    // Moves ask first, then recycle the local item or delete the remote one.
+    assert.equal(await call('sftp:download', '/home/user/notes.txt', local, true), path.join(local, 'notes.txt'));
+    await assert.rejects(fs.access(remote('notes.txt')));
+    assert.equal(await call('sftp:upload', path.join(local, 'notes.txt'), '/home/user', true), '/home/user/notes.txt');
+    assert.deepEqual(trashed, [path.join(local, 'notes.txt')]);
+    assert.deepEqual(asked.map(([kind]) => kind), ['download-move', 'upload-move']);
+    // Only granted folders on this PC, and never the granted folder itself as a moved item.
+    await assert.rejects(call('sftp:upload', root, '/home/user', false), /access/);
+    await assert.rejects(call('sftp:download', '/home/user/docs', root, false), /access/);
+    await assert.rejects(call('sftp:upload', local, '/home/user', true), /inside the granted folder/);
+    await assert.rejects(call('sftp:download', '/home/user/docs', 'relative', false), /local path/);
+    // A cancelled copy leaves nothing behind on the server.
+    const copy = call('sftp:upload', path.join(local, 'site'), '/home/user/docs', false);
+    assert.equal(await handlers['sftp:cancel'](lease), true);
+    await assert.rejects(copy, /cancelled/);
+    await assert.rejects(fs.access(remote('docs', 'site')));
+    assert.equal(await handlers['sftp:cancel'](lease), false);
   } finally {
     sftp.stopAll();
     await fs.rm(root, { recursive: true, force: true });

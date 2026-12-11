@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld('jov', {
   sftpRename: (lease, path, name) => ipcRenderer.invoke('sftp:rename', lease, path, name),
   sftpTransfer: (lease, path, directory, move) => ipcRenderer.invoke('sftp:transfer', lease, path, directory, move),
   sftpDelete: (lease, path) => ipcRenderer.invoke('sftp:delete', lease, path),
+  sftpUpload: (lease, path, directory, move) => ipcRenderer.invoke('sftp:upload', lease, path, directory, move),
+  sftpDownload: (lease, path, directory, move) => ipcRenderer.invoke('sftp:download', lease, path, directory, move),
+  sftpCancel: lease => ipcRenderer.invoke('sftp:cancel', lease),
   sshAnswer: (id, answer) => ipcRenderer.invoke('ssh:answer', id, answer),
   onSshPrompt: callback => {
     const listener = (_, id, request) => callback(id, request);
@@ -105,6 +108,8 @@ contextBridge.exposeInMainWorld('jov', {
   gitDelete: (directory, files) => ipcRenderer.invoke('git:delete', directory, files),
   gitWatch: (lease, directory) => ipcRenderer.invoke('git:watch', lease, directory),
   gitUnwatch: lease => ipcRenderer.invoke('git:unwatch', lease),
+  gitSshConnect: (lease, profile) => ipcRenderer.invoke('git:ssh-connect', lease, profile),
+  gitSshRelease: lease => ipcRenderer.invoke('git:ssh-release', lease),
   onGitChanged: callback => {
     const listener = (_, root) => callback(root);
     ipcRenderer.on('git:changed', listener);

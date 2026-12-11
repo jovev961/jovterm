@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const { dialog, shell } = require('electron');
 const { spawn } = require('node:child_process');
-const { system, isId, isLocalPath } = require('./util');
+const { system, isId, isLocalPath, localChildPath } = require('./util');
 
 const listLimit = 10000;
 const { readContent, encodeText, editLimit } = require('./file-content');
@@ -114,12 +114,7 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
     };
   }
 
-  function childPath(directory, name) {
-    if (!isLocalPath(directory) || typeof name !== 'string' || !name || name.length > 255 || /[\\/:*?"<>|\x00-\x1f]/.test(name) || /[. ]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) {
-      throw new Error('Enter a valid file or folder name.');
-    }
-    return path.join(directory, name);
-  }
+  const childPath = localChildPath;
 
   handle('fs:choose-folder', async defaultPath => {
     const result = await dialog.showOpenDialog(getWindow(), {

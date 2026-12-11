@@ -1,5 +1,25 @@
 # JovTerm verification
 
+## Connection pickers, commands over SSH, copying between this PC and a server (2026-12-11)
+
+`npm run check`, `node --test tests/commands.test.cjs tests/sftp.test.cjs` (18 tests) and `npm run verify:sftp` passed. The full `npm test`, `verify:git`, `verify:widgets` and benchmarks were not run; Explorer and Git now share `showConnectionMenu`, and `verify:sftp` exercises it through Explorer and the Terminal, not through Git.
+
+- `tests/commands.test.cjs`: `remoteCommandLaunch` passes the command as one argument after `--` and the host, refuses control characters, long commands and option-like hosts; `term:start` refuses a command with a container, a multi-line command over SSH and an option-like host; command entries keep a valid SSH profile copy, the block's context follows it, and a restored block keeps its saved host after the library entry changes.
+- `tests/sftp.test.cjs`: upload and download of a folder holding a 2.5 MiB file (each 1 MiB chunk at its own offset, which also covers a fix to same-host copies of files over 1 MiB, previously written at offset 0), refusing an existing name, moves that ask (`download-move`, `upload-move`) then recycle locally or delete remotely, refusal of ungranted local paths and of moving the granted folder itself, and Cancel leaving nothing on the server.
+- `npm run verify:sftp` adds: Paste Here in the server Explorer uploads a file from a granted local folder; Copy on the server and Paste Here in a local Explorer downloads it over the same ssh process (one launch, the borrowed lease released after); pasting an item from another server is refused with "Copying between two servers is not available yet."; an SSH terminal shows its host chip, the chip opens the shared menu with the host marked, and This PC replaces it with a running local shell.
+
+Captures: [copy to this PC](screenshots/sftp/copy-to-pc.png), [terminal menu](screenshots/sftp/terminal-connection-menu.png), terminal chip in [Graphite](screenshots/sftp/terminal-chip-dark.png), [Porcelain](screenshots/sftp/terminal-chip-light.png) and [Midnight](screenshots/sftp/terminal-chip-midnight.png).
+
+Not verified: a real OpenSSH server (none on this machine), so a command block over SSH was checked only through its argument array, and real large transfers and Cancel during a running copy (the test cancels before the copy starts) were not exercised.
+
+## Git Phase 16: Git over SSH, core slice (2026-12-11)
+
+`npm run check`, `npm test` (the new `tests/ssh-exec.test.cjs`: quoting round trips through a real POSIX shell, command building, remote root ids, the probe, the file helper in `sh`, and a whole Git session through the scripted ssh covering status, versions, a partial commit with the host-side temporary index, push to a bare repository, stash, the refused local-only channels, unleased hosts and watch), `npm run verify:git-ssh`, `npm run verify:git` and `npm run verify:sftp` passed. One `tests/terminal.test.cjs` case (resize of a command that exits immediately) failed once in the full run and passed when run alone; it does not touch this change. Benchmarks were not run.
+
+`scripts/git-ssh-verification.cjs` starts the real main process with a temporary profile and replaces only the ssh executable with `scripts/fake-ssh-git.cjs`, which parses the command the way a POSIX shell would and runs the local git on a repository shown as `/srv/repo`. It checks: the Connection… menu replacing a local block, the remote empty state and folder form (relative paths refused), status, branch and header, the read-only diff, the tree menu without local-only actions, Clone refused, commit and push landing in the bare remote, the Log with Interactive Rebase disabled, no watchers or watch leases, refresh when the window regains focus, the layout keeping the profile and path but no contents, lease release on close, the password hint after real `SSH_ASKPASS` prompts, and an unreachable host with Try Again. No real SSH host was used.
+
+Captures in `screenshots/git-ssh/`: [connection menu](screenshots/git-ssh/connection-menu.png), [empty block](screenshots/git-ssh/remote-empty.png), the Commit view in [Graphite](screenshots/git-ssh/commit-dark.png), [Porcelain](screenshots/git-ssh/commit-light.png) and [Midnight](screenshots/git-ssh/commit-midnight.png), [Log](screenshots/git-ssh/log-dark.png), [password hint](screenshots/git-ssh/password-hint.png) and [unreachable host](screenshots/git-ssh/failed.png).
+
 ## Git Phase 15: several repositories and changelists (2026-12-10)
 
 `npm run check`, `npm test` (127 tests), `npm run verify:git` and `npm run verify:widgets` passed. Benchmarks were not run.
@@ -27,7 +47,7 @@ Captures: [Graphite](screenshots/git/git-push-dark.png), [Porcelain](screenshots
 - the host-key prompt (Trust Host) and the password prompt, with the block showing "Waiting for your answer"
 - listing `/home/user`, the header chip, one connection and one lease, in all three themes
 - no local-only actions in the remote menu; New Folder; Delete with a native confirmation
-- pasting an item copied on this PC is refused
+- pasting an item copied on this PC is refused (replaced on 2026-12-11 by copying between this PC and the server)
 - File Viewer opens on the same connection (two leases, one ssh process), saves, and refuses to overwrite a file changed on the server
 - the captured layout holds the profile copy and paths, never contents or the password
 - closing releases every lease; a restored block waits for Connect and reuses the idle connection

@@ -70,4 +70,12 @@ function encodeScript(script) {
   return Buffer.from(script, 'utf16le').toString('base64');
 }
 
-module.exports = { system, isId, isLocalPath, run, which, errorText, powershellPath, encodeScript };
+// A new item's path in a local folder. Windows refuses reserved device names and names ending in a dot or space.
+function localChildPath(directory, name) {
+  if (!isLocalPath(directory) || typeof name !== 'string' || !name || name.length > 255 || /[\\/:*?"<>|\x00-\x1f]/.test(name) || /[. ]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) {
+    throw new Error('Enter a valid file or folder name.');
+  }
+  return path.join(directory, name);
+}
+
+module.exports = { system, isId, isLocalPath, localChildPath, run, which, errorText, powershellPath, encodeScript };
