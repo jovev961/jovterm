@@ -64,6 +64,9 @@ const glyphs = {
   serial: '<path d="M2.5 6h15l-1.6 8H4.1Z"/><path d="M6 9h.01M8.7 9h.01M11.3 9h.01M14 9h.01M7.3 11.5h.01M10 11.5h.01M12.7 11.5h.01"/>',
   unplug: '<path d="M7 3.5v3M13 3.5v3M5 6.5h10v2.5a5 5 0 0 1-10 0Z"/><path d="M10 14v2.5M3.5 3.5l13 13"/>',
   clear: '<path d="M4 5.5h12M8 5.5V4h4v1.5M5.5 5.5l.8 10.5h7.4l.8-10.5"/>',
+  globe: '<circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2 2 2.8 4.4 2.8 7s-.8 5-2.8 7c-2-2-2.8-4.4-2.8-7s.8-5 2.8-7Z"/>',
+  forward: '<path d="m8 5 5 5-5 5"/>',
+  external: '<path d="M11 4h5v5m0-5-7 7"/><path d="M14 12v4H4V6h4"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
 // Shells a container terminal may start; src/main/terminal.js accepts the same list.
@@ -397,7 +400,7 @@ function group(container, title, rows, fallback) {
 // The widget bar lists every registered widget, projects, and saved commands. Preferences store only its
 // order and hidden entries, so widgets added in later versions appear without a migration.
 function widgetBarItems() {
-  const items = new Map([...widgetRegistry].map(([type, { label, short, icon: symbol }]) =>
+  const items = new Map([...widgetRegistry].filter(([, definition]) => definition.available?.() !== false).map(([type, { label, short, icon: symbol }]) =>
     [type, { title: 'Open ' + label, short: short || label, symbol, launch: () => launchWidget(type) }]));
   items.set('projects', { title: 'Open Projects', short: 'projects', symbol: 'project', launch: openProjectMenu, menu: 'project-menu' });
   for (const entry of savedCommands) {
@@ -549,6 +552,8 @@ const commands = [
   ['Git: Create Repository', 'plus', '', () => gitCommand('init')],
   ['Docker: Show Containers', 'docker', 'Alt+1 in Docker', () => dockerCommand('containers')],
   ['Docker: Show Images', 'docker', 'Alt+2 in Docker', () => dockerCommand('images')],
+  ['Browser: Open Address…', 'globe', 'Ctrl+L in Browser', () => browserCommand('address')],
+  ['Browser: Reload', 'refresh', 'F5 in Browser', () => browserCommand('reload')],
   ['Open block launcher', 'grid', 'Ctrl+Shift+N', () => openPalette('blocks')],
   ['Switch workspace', 'stack', 'Ctrl+Shift+O', () => openSpaceMenu()],
   ['New workspace', 'plus', '', () => newSpace()],
@@ -587,7 +592,7 @@ function commandResults() {
     return [...matching(rows), ['Manage Snippets…', 'edit', '', () => openSnippets()]];
   }
   const saved = linkedEntries(savedCommands).map(entry => [(blocks ? '' : 'Run: ') + entry.name, entry.icon, '', () => launchCommand(entry), entry.command]);
-  const widgets = [...widgetRegistry].filter(([type]) => !blocks || type !== 'terminal').map(([type, definition]) =>
+  const widgets = [...widgetRegistry].filter(([type, definition]) => (!blocks || type !== 'terminal') && definition.available?.() !== false).map(([type, definition]) =>
     [(blocks ? '' : 'Add Widget: ') + definition.label, definition.icon, '', () => launchWidget(type)]);
   const connections = sshProfiles.map(entry => {
     const options = { remote: entry, profile: 'powershell' };
@@ -610,7 +615,8 @@ function commandResults() {
     ...(viewer.config.remote ? [] : [['Git: Annotate', 'annotate', '', () => pane.dispatchEvent(new CustomEvent('file-annotate')), viewer.config.name]]),
     ['Git: Show Diff with Branch…', 'compare', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'choose-ref', ...viewedRemote }), viewer.config.name],
   ] : [];
-  return matching([...commands, ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
+  const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
+  return matching([...available, ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
 }
 
 function executeCommand(command, alternate = false) {

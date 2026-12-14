@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { createHelper } = require('./src/main/helper');
@@ -18,6 +18,7 @@ const { createSshPrompts } = require('./src/main/ssh-prompt');
 const { createSshExec } = require('./src/main/ssh-exec');
 const registerSshConfig = require('./src/main/ssh-config');
 const registerSerial = require('./src/main/serial');
+const registerBrowser = require('./src/main/browser');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -75,9 +76,8 @@ handle('clipboard:write', value => {
   if (typeof value === 'string') clipboard.writeText(value);
 });
 handle('link:open', async value => {
-  if (typeof value !== 'string' || value.length > 8192) return;
-  const url = new URL(value);
-  if (url.protocol === 'http:' || url.protocol === 'https:') await shell.openExternal(url.href);
+  const url = registerBrowser.webUrl(value);
+  if (url) await shell.openExternal(url);
 });
 handle('folder:open', async defaultPath => {
   const result = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory'] });
@@ -152,6 +152,17 @@ const docker = registerDocker({ handle, send, confirm, sshExec });
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
 const serial = registerSerial({ handle, send, helper: monitoringHelper });
+// Browser blocks: isolated web contents in their own partition, created only while the setting is on.
+const browser = registerBrowser({
+  handle, send, confirm, getWindow: () => win,
+  createView: options => new WebContentsView(options),
+  getSession: name => session.fromPartition(name),
+  openExternal: url => shell.openExternal(url),
+});
+// No web contents may attach a <webview>; the app's window has the tag disabled and Browser blocks use views.
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-attach-webview', event => event.preventDefault());
+});
 
 // A second window would share storage and overwrite the saved session, so focus the first one.
 const primaryInstance = app.requestSingleInstanceLock();
@@ -183,12 +194,13 @@ app.whenReady().then(async () => {
       sshExec.stopAll();
       docker.stopAll();
       serial.stopAll();
+      browser.stopAll();
       sftp.stopAll();
       monitoring.stopAll();
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); serial.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); serial.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -208,6 +220,7 @@ app.whenReady().then(async () => {
     sshExec.stopAll();
     docker.stopAll();
     serial.stopAll();
+    browser.stopAll();
     sftp.stopAll();
     askpass.stop();
     monitoring.stopAll();

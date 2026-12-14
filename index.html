@@ -295,7 +295,10 @@
         <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
         <label><span>Long commands<small>Notify when a command at the prompt runs at least this long. PowerShell and Command Prompt.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
       </section>
-      <section data-setting-page="connections" hidden><h3>Library</h3><div class="settings-actions"><button id="settings-projects">Manage Projects</button><button id="settings-commands">Manage Commands</button><button id="settings-snippets">Manage Snippets</button><button id="settings-workspaces">Manage Workspaces</button><button id="settings-ssh">Manage SSH Profiles</button></div></section>
+      <section data-setting-page="connections" hidden><h3>Library</h3><div class="settings-actions"><button id="settings-projects">Manage Projects</button><button id="settings-commands">Manage Commands</button><button id="settings-snippets">Manage Snippets</button><button id="settings-workspaces">Manage Workspaces</button><button id="settings-ssh">Manage SSH Profiles</button></div>
+        <h4>Blocks</h4>
+        <label><span>Browser blocks<small>Open web pages in a block. Pages run in a separate web process with their own cookies and storage, and use more memory.</small></span><input id="browser-block" name="browser-block" type="checkbox" role="switch"></label>
+      </section>
       <section data-setting-page="shortcuts" hidden><h3>Keyboard shortcuts</h3><dl id="shortcut-list"></dl></section>
       <section data-setting-page="about" hidden><h3>About</h3>
         <div class="setting-row"><span>JovTerm<small id="app-version">Version</small></span><span class="setting-controls"><button id="open-repo" type="button">GitHub</button></span></div>
@@ -332,5 +335,6 @@
 <script src="docker-widget.js" defer></script>
 <script src="ssh-widget.js" defer></script>
 <script src="serial-widget.js" defer></script>
+<script src="browser-widget.js" defer></script>
 <script src="renderer.js" defer></script>
 </html>

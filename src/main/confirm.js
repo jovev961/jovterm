@@ -98,6 +98,10 @@ const kinds = {
     title: 'Delete on server', message: 'Permanently delete ' + name + '?',
     detail: 'SFTP has no Recycle Bin. The item and everything inside it are removed from the server.', action: 'Delete',
   }),
+  'browser-clear-data': () => ({
+    title: 'Clear browsing data', message: 'Clear cookies, site data and cache for Browser blocks?',
+    detail: 'You are signed out of sites opened in Browser blocks. JovTerm\'s own settings and workspaces are not touched.', action: 'Clear Data',
+  }),
   'git-merge-discard': name => ({
     title: 'Discard merge', message: 'Discard the merge result for ' + name + '?', detail: 'The file stays in conflict and unchanged on disk.', action: 'Discard',
   }),

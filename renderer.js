@@ -30,6 +30,8 @@ settings.backgroundBlur = settings.backgroundBlur === true;
 settings.autoUpdate = settings.autoUpdate !== false;
 settings.copyOnSelect = settings.copyOnSelect === true;
 settings.rightClickPaste = settings.rightClickPaste === true;
+// Browser blocks start a separate web process, so they stay off until turned on.
+settings.browserBlock = settings.browserBlock === true;
 settings.notifyDesktop = settings.notifyDesktop !== false;
 settings.notifyBell = settings.notifyBell !== false;
 if (![0, 10, 30, 60, 300].includes(settings.longCommand)) settings.longCommand = defaults.longCommand;
@@ -631,6 +633,7 @@ function registerBuiltInWidgets() {
   registerDockerWidget();
   registerSshWidget();
   registerSerialWidget();
+  registerBrowserWidget();
   registerWidget('terminal', {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: terminalContext,
@@ -1310,6 +1313,8 @@ $('copy-on-select').onchange = () => {
   settings.copyOnSelect = $('copy-on-select').checked;
   saveSettings();
 };
+$('browser-block').checked = settings.browserBlock;
+$('browser-block').onchange = () => setBrowserBlocks($('browser-block').checked);
 $('restore-session').checked = settings.restoreSession;
 $('restore-session').onchange = () => {
   settings.restoreSession = $('restore-session').checked;

@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## Browser block (2026-12-14)
+
+`npm run check`, `npm test` (176 tests, 173 passed, 3 skipped, including the new `tests/browser.test.cjs`), `npm run verify:browser` and `npm run verify:widgets` passed. Benchmarks were not run (on request only).
+
+- `tests/browser.test.cjs`: http(s)-only addresses (file, javascript, jov-media, data, about and oversized refused), forwarded chords and in-page keys, bounds clamped to the window, nothing opened while the setting is off, isolated web preferences (own `persist:` partition, no preload, sandbox, context isolation, no Node, no webview), permission and device handlers refusing everything but clipboard writes, invalid ids, duplicate ids and the eight-page cap, blocked navigation and redirects, `window.open` always denied (same view or the system browser), state, failed loads (aborted and subframe failures ignored), key forwarding, focus, cancelled downloads, visibility, zoom bounds, unknown commands ignored, idempotent close, setting off and `stopAll` closing every page, Clear Browsing Data only after confirmation, and the renderer's `browserConfig` and `browserAddress`.
+- `npm run verify:browser` (`scripts/browser-verification.cjs`, real Electron with pages on 127.0.0.1): off by default (not in the widget bar or palette, a restored block shows the off state and opens nothing), Turn On from the block, no `window.jov`/`require`/`process` in the page and a separate session, the view placed exactly over the block surface, address field and Back, a `file:` link ignored, `window.open` loaded in place with no new web contents, Notification and geolocation denied, the palette and an open Zoom picker covering the page with its picture, the settings panel moving the page down, splits, a magnified neighbour and a tab switch, Ctrl+Shift+P from inside the page opening the palette, saved config `{ url, zoom }`, a restored block in a hidden tab opening nothing until shown, the setting turned off and on, and 20 open/close cycles (half closed while opening) returning to the baseline web contents count.
+
+Captures in `screenshots/browser/` (the page appears through the block's own page picture, because window captures leave native views out): [off](screenshots/browser/browser-off.png), [page](screenshots/browser/browser-page.png), [palette over a page](screenshots/browser/browser-palette.png), [zoom picker](screenshots/browser/browser-zoom-picker.png), [settings](screenshots/browser/browser-settings.png), [Graphite](screenshots/browser/browser-dark-wide.png), [Porcelain](screenshots/browser/browser-light-wide.png), [Midnight](screenshots/browser/browser-midnight-wide.png) and their `-compact` versions.
+
+Limits: real sites, sign-in flows that need pop-up windows, downloads, HTTP authentication prompts and client certificates were not exercised. Memory per page was not measured; each open page adds renderer processes that `app.getAppMetrics()` counts in the app's process tree.
+
 ## Serial block (2026-12-14)
 
 `npm run check`, `npm test` (163 tests, including the new `tests/serial.test.cjs`) and `npm run verify:serial` passed. Benchmarks were not run (on request only).

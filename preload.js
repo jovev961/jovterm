@@ -157,6 +157,32 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('serial:closed', listener);
     return () => ipcRenderer.removeListener('serial:closed', listener);
   },
+  // Browser blocks: main owns each page's web contents; the block sends its area and its controls.
+  browserEnable: on => ipcRenderer.invoke('browser:enable', on),
+  browserOpen: (id, url, options) => ipcRenderer.invoke('browser:open', id, url, options),
+  browserNavigate: (id, url) => ipcRenderer.invoke('browser:navigate', id, url),
+  browserBounds: (id, bounds) => ipcRenderer.invoke('browser:bounds', id, bounds),
+  browserShow: (id, visible) => ipcRenderer.invoke('browser:show', id, visible),
+  browserZoom: (id, factor) => ipcRenderer.invoke('browser:zoom', id, factor),
+  browserCommand: (id, command) => ipcRenderer.invoke('browser:command', id, command),
+  browserSnapshot: id => ipcRenderer.invoke('browser:snapshot', id),
+  browserClearData: () => ipcRenderer.invoke('browser:clear-data'),
+  browserClose: id => ipcRenderer.invoke('browser:close', id),
+  onBrowserState: callback => {
+    const listener = (_event, id, state) => callback(id, state);
+    ipcRenderer.on('browser:state', listener);
+    return () => ipcRenderer.removeListener('browser:state', listener);
+  },
+  onBrowserFocus: callback => {
+    const listener = (_event, id) => callback(id);
+    ipcRenderer.on('browser:focus', listener);
+    return () => ipcRenderer.removeListener('browser:focus', listener);
+  },
+  onBrowserKey: callback => {
+    const listener = (_event, id, code, shift) => callback(id, code, shift);
+    ipcRenderer.on('browser:key', listener);
+    return () => ipcRenderer.removeListener('browser:key', listener);
+  },
   confirm: (kind, name, count) => ipcRenderer.invoke('dialog:confirm', kind, name, count),
   notify: (id, title, body) => ipcRenderer.invoke('notify:show', id, title, body),
   onNotificationClick: callback => {
