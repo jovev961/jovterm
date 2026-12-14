@@ -1,0 +1,584 @@
+{
+  "changelog": null,
+  "editmeta": null,
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "fields": {
+    "assignee": {
+      "accountId": "acct-28420",
+      "accountType": "atlassian",
+      "active": true,
+      "avatarUrls": {
+        "48x48": "https://avatars.example.invalid/a.png"
+      },
+      "displayName": "Person 1",
+      "emailAddress": "person0@example.invalid",
+      "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A66ad8d62-cc01-40f8-b4a4-839a04021b40",
+      "timeZone": "UTC"
+    },
+    "comment": {
+      "comments": [
+        {
+          "author": {
+            "accountId": "acct-28420",
+            "accountType": "atlassian",
+            "active": true,
+            "avatarUrls": {
+              "48x48": "https://avatars.example.invalid/a.png"
+            },
+            "displayName": "Person 1",
+            "emailAddress": "person0@example.invalid",
+            "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A66ad8d62-cc01-40f8-b4a4-839a04021b40",
+            "timeZone": "UTC"
+          },
+          "body": {
+            "content": [
+              {
+                "attrs": {
+                  "localId": "00000000-0000-0000-0000-000000000013"
+                },
+                "content": [
+                  {
+                    "text": "xxx xx xxxxx xxxxxxx xx xxxxxx xx xxxxxxxxxxxx xxxxxx x xxxxxxxxxxxx xxxx x xxxxxxx xxxxxxxxxxx xx xx xxxxxxx xx xxxxxx xxxxxxx xx xxxxxxxxx xxxxxx xx xxxxxxx xxxxxxxxx xxxxx xx xxxxxxxxxxxx x xxxxxxx xx xxxxxx xxxxxxx xxx xxxxxx x xxx xxxxxxxx xxxxxxxx xx xx xxxxxxx",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "localId": "00000000-0000-0000-0000-000000000014"
+                },
+                "content": [
+                  {
+                    "text": " ",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "localId": "00000000-0000-0000-0000-000000000015"
+                },
+                "content": [
+                  {
+                    "text": "xxx xxxxxxxxxxxx xxxxx xxx xxxxxx xx xx xxxxxxxxx xxxxxxxx xxxxxxxx xxxx xxxxxxx xx xx xxxxxxxx xxxxxxxxxxxx",
+                    "type": "text"
+                  },
+                  {
+                    "type": "hardBreak"
+                  },
+                  {
+                    "type": "hardBreak"
+                  },
+                  {
+                    "text": "xxxxxxx x xxxxxxxxx xxxx xx xxxxxx xx xxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxx xx xxxxxxxx xx xxxxxxxxx x xx xxxx xxxxx xxxxxxx xxxxxxxxxx",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc",
+            "version": 1
+          },
+          "created": "2026-12-09T13:49:25.817+0100",
+          "id": "27163",
+          "jsdPublic": true,
+          "self": "https://api.example.invalid/rest/api/3/issue/10001/comment/27163",
+          "updateAuthor": {
+            "accountId": "acct-28420",
+            "accountType": "atlassian",
+            "active": true,
+            "avatarUrls": {
+              "48x48": "https://avatars.example.invalid/a.png"
+            },
+            "displayName": "Person 1",
+            "emailAddress": "person0@example.invalid",
+            "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A66ad8d62-cc01-40f8-b4a4-839a04021b40",
+            "timeZone": "UTC"
+          },
+          "updated": "2026-12-09T13:49:25.817+0100"
+        }
+      ],
+      "maxResults": 1,
+      "self": "https://api.example.invalid/rest/api/3/issue/10001/comment",
+      "startAt": 0,
+      "total": 1
+    },
+    "created": "2026-12-07T09:56:57.784+0100",
+    "description": {
+      "content": [
+        {
+          "attrs": {
+            "level": 1,
+            "localId": "00000000-0000-0000-0000-000000000016"
+          },
+          "content": [
+            {
+              "text": "xxxxxxxx x xxxxxxx xx xxxxxxxx xxxx xx xxxxxxxx",
+              "type": "text"
+            }
+          ],
+          "type": "heading"
+        },
+        {
+          "attrs": {
+            "localId": "00000000-0000-0000-0000-000000000017"
+          },
+          "content": [
+            {
+              "text": "xxx xx xxxx x xxxxxxxx",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "attrs": {
+            "localId": "00000000-0000-0000-0000-000000000022",
+            "order": 1
+          },
+          "content": [
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000023"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000024"
+                  },
+                  "content": [
+                    {
+                      "marks": [
+                        {
+                          "type": "strong"
+                        }
+                      ],
+                      "text": "xxxxxx",
+                      "type": "text"
+                    },
+                    {
+                      "text": " xxxxxxxx xxxxxxxx xxxxxxx xxxxx xxx xxxxxxx xxxx x xxxxxxxx xxx x xxxxxx xxxxxxxxx",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "listItem"
+            }
+          ],
+          "type": "orderedList"
+        },
+        {
+          "attrs": {
+            "isNumberColumnEnabled": false,
+            "layout": "center",
+            "localId": "00000000-0000-0000-0000-000000000029"
+          },
+          "content": [
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000030"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "background": "#f2f2f2",
+                    "localId": "00000000-0000-0000-0000-000000000031"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000032"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                },
+                {
+                  "attrs": {
+                    "background": "#f2f2f2",
+                    "localId": "00000000-0000-0000-0000-000000000033"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000034"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            },
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000035"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000036"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000037"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxxxxxxxxx xxxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                },
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000038"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000039"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxx xxxxx xxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            },
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000040"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000041"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000042"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxx xxxxxxxxx x xxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                },
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000043"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000044"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxx xxxxxxxx xxxxxx xx xxxxxxxxx xxxx xxxx xxxxxxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            },
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000045"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000046"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000047"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxxxx xxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                },
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000048"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000049"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxxx xx xxxxx xxxx xxxx xxxxxxxx x xxxxxxxxxx xx xxxxxx xxxxxxxxx xxxxxxxx xxx xxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            },
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000050"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000051"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000052"
+                      },
+                      "content": [
+                        {
+                          "text": "xxx xxxxxxxx xxx xxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                },
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000053"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000054"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxx xxxxxxx xxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            },
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000055"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000056"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000057"
+                      },
+                      "content": [
+                        {
+                          "text": "xxx xxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                },
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000058"
+                  },
+                  "content": [
+                    {
+                      "attrs": {
+                        "localId": "00000000-0000-0000-0000-000000000059"
+                      },
+                      "content": [
+                        {
+                          "text": "xxxxxxxxx xxxxxxxx xxxxxxxxx xxxxxxxxx x xx xxxxxx xxxxx xxxx xx xxxxxxxx x xxxxxx xx xx xxxxxxxxx xx xxxxxxxx",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "attrs": {
+            "localId": "00000000-0000-0000-0000-000000000248"
+          },
+          "content": [
+            {
+              "attrs": {
+                "localId": "00000000-0000-0000-0000-000000000249"
+              },
+              "content": [
+                {
+                  "attrs": {
+                    "localId": "00000000-0000-0000-0000-000000000250"
+                  },
+                  "content": [
+                    {
+                      "marks": [
+                        {
+                          "type": "strong"
+                        }
+                      ],
+                      "text": "xxx xxxx xx xxxxxx xxxxx x xx xxxxxxxxxx xxxxxxxxx",
+                      "type": "text"
+                    },
+                    {
+                      "text": " xxxxxxxxxx x xx xxxxxxxx xxxxxxxxxxx xx xxxxxxxxx xx xxxxxxx xxxxxxx xx x xxxxxxxxxx",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "listItem"
+            }
+          ],
+          "type": "bulletList"
+        }
+      ],
+      "type": "doc",
+      "version": 1
+    },
+    "issuetype": {
+      "avatarId": 10318,
+      "description": "Sample description 277",
+      "entityId": "00000000-0000-0000-0000-000000000278",
+      "hierarchyLevel": 0,
+      "iconUrl": "https://api.example.invalid/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+      "id": "10496",
+      "name": "Task",
+      "self": "https://api.example.invalid/rest/api/3/issuetype/10001",
+      "subtask": false
+    },
+    "labels": [],
+    "priority": {
+      "iconUrl": "https://api.example.invalid/images/icons/priorities/medium_new.svg",
+      "id": "3",
+      "name": "Medium",
+      "self": "https://api.example.invalid/rest/api/3/priority/3"
+    },
+    "project": {
+      "avatarUrls": {
+        "48x48": "https://avatars.example.invalid/a.png"
+      },
+      "id": "10383",
+      "key": "ABC",
+      "name": "Sample Project",
+      "projectTypeKey": "software",
+      "self": "https://api.example.invalid/rest/api/3/project/10001",
+      "simplified": true
+    },
+    "reporter": {
+      "accountId": "acct-20444",
+      "accountType": "atlassian",
+      "active": true,
+      "avatarUrls": {
+        "48x48": "https://avatars.example.invalid/a.png"
+      },
+      "displayName": "Person 2",
+      "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A8a31811b-85dd-4aac-98af-9d7cfa15c213",
+      "timeZone": "UTC"
+    },
+    "status": {
+      "description": "Sample description 279",
+      "iconUrl": "https://api.example.invalid/images/icons/statuses/generic.png",
+      "id": "10523",
+      "name": "In Progress",
+      "self": "https://api.example.invalid/rest/api/3/status/10001",
+      "statusCategory": {
+        "colorName": "yellow",
+        "id": 4,
+        "key": "indeterminate",
+        "name": "In Progress",
+        "self": "https://api.example.invalid/rest/api/3/statuscategory/4"
+      }
+    },
+    "summary": "Sample summary 280",
+    "updated": "2026-12-14T11:53:06.691+0100"
+  },
+  "fieldsToInclude": null,
+  "id": "30774",
+  "key": "ABC-13",
+  "names": null,
+  "operations": null,
+  "properties": null,
+  "renderedFields": null,
+  "schema": null,
+  "self": "https://api.example.invalid/rest/api/3/issue/10001",
+  "transitions": null,
+  "versionedRepresentations": null
+}

@@ -1,0 +1,65 @@
+[
+  {
+    "id": "10383",
+    "key": "ABC",
+    "projectTypeKey": "software",
+    "simplified": true,
+    "style": "next-gen",
+    "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+    "name": "Project 1",
+    "description": "",
+    "avatarUrls": {
+      "48x48": "https://avatars.example.invalid/p.png"
+    },
+    "lead": {
+      "accountId": "acct-0",
+      "displayName": "Person 1",
+      "active": true
+    },
+    "self": "https://api.example.invalid/rest/api/3/project/10001",
+    "archived": null,
+    "issueTypes": null
+  },
+  {
+    "id": "10483",
+    "key": "ODR",
+    "projectTypeKey": "software",
+    "simplified": true,
+    "style": "next-gen",
+    "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+    "name": "Project 2",
+    "description": "",
+    "avatarUrls": {
+      "48x48": "https://avatars.example.invalid/p.png"
+    },
+    "lead": {
+      "accountId": "acct-1",
+      "displayName": "Person 2",
+      "active": true
+    },
+    "self": "https://api.example.invalid/rest/api/3/project/10001",
+    "archived": null,
+    "issueTypes": null
+  },
+  {
+    "id": "10516",
+    "key": "GHI",
+    "projectTypeKey": "software",
+    "simplified": true,
+    "style": "next-gen",
+    "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+    "name": "Project 3",
+    "description": "",
+    "avatarUrls": {
+      "48x48": "https://avatars.example.invalid/p.png"
+    },
+    "lead": {
+      "accountId": "acct-2",
+      "displayName": "Person 3",
+      "active": true
+    },
+    "self": "https://api.example.invalid/rest/api/3/project/10001",
+    "archived": null,
+    "issueTypes": null
+  }
+]

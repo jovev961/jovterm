@@ -1352,9 +1352,9 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
   --diff-added: color-mix(in srgb, var(--ansi-green) 15%, var(--bg));
   --diff-removed: color-mix(in srgb, var(--ansi-red) 15%, var(--bg));
 }
-.github-block .pane-title { flex: none; }
-.github-block .pane-title > span:first-of-type { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.github-block .ui-segmented { margin-inline-start: var(--s1); }
+:is(.github-block, .jira-block) .pane-title { flex: none; }
+:is(.github-block, .jira-block) .pane-title > span:first-of-type { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:is(.github-block, .jira-block) .ui-segmented { margin-inline-start: var(--s1); }
 .github-filter { flex: none; max-width: 150px; min-height: 24px; padding: 1px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
 .github-widget { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-size: var(--text-meta); }
 .github-widget [hidden] { display: none !important; }
@@ -1520,17 +1520,32 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @container (max-width: 640px) {
   .github-body.with-details { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 1fr) minmax(0, 1.4fr); }
   .github-details, .github-form { border-inline-start: 0; border-top: 1px solid var(--edge); }
-  .github-block :is(.pane-meta, .pane-search) { display: none; }
+  :is(.github-block, .jira-block) :is(.pane-meta, .pane-search) { display: none; }
 }
 @container (max-width: 480px) {
   .github-filter { max-width: 110px; }
   .github-label { display: none; }
 }
 @container (max-width: 400px) {
-  .github-block .ui-segmented > button { padding-inline: 4px; }
+  :is(.github-block, .jira-block) .ui-segmented > button { padding-inline: 4px; }
 }
 @container (max-width: 340px) {
   .github-filter { max-width: 84px; }
+}
+
+/* Jira block: the GitHub block's list, details and form classes, plus the work item key, a JQL line in
+   JQL view and plain-text descriptions and comments (Jira's rich text arrives as text, line breaks kept). */
+.jira-key { flex: none; color: var(--muted); font-family: var(--mono); font-size: var(--text-section); }
+.jira-project { max-width: 200px; }
+.jira-jql { flex: none; display: flex; gap: var(--s1); padding: var(--s1) var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); }
+.jira-jql input { flex: 1; min-width: 0; min-height: 24px; border-color: var(--field-edge); background: var(--field); color: var(--fg); font: var(--text-section) var(--mono); }
+.jira-jql input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.jira-jql button { flex: none; min-height: 24px; padding: 0 var(--s3); font-size: var(--text-meta); }
+.jira-text { white-space: pre-wrap; tab-size: 4; }
+.jira-text > .github-muted { white-space: normal; }
+@container (max-width: 480px) {
+  .jira-project { max-width: 120px; }
+  .jira-key { display: none; }
 }
 
 /* SSH Hosts block: profiles on the left, the selected host's form, open actions and open blocks on the right. */

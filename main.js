@@ -21,6 +21,7 @@ const registerSerial = require('./src/main/serial');
 const registerBrowser = require('./src/main/browser');
 const registerNetwork = require('./src/main/network');
 const registerGithub = require('./src/main/github');
+const registerJira = require('./src/main/jira');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -153,6 +154,8 @@ const git = registerGit({
 const docker = registerDocker({ handle, send, confirm, sshExec });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
 const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
+// Jira block: the Atlassian CLI (acli), which keeps the sign-in.
+const jira = registerJira({ handle, confirm });
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
 const serial = registerSerial({ handle, send, helper: monitoringHelper });
@@ -200,6 +203,8 @@ app.whenReady().then(async () => {
       sshExec.stopAll();
       docker.stopAll();
       github.stopAll();
+    jira.stopAll();
+      jira.stopAll();
       serial.stopAll();
       network.stopAll();
       browser.stopAll();
@@ -208,7 +213,7 @@ app.whenReady().then(async () => {
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); github.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); github.stopAll(); jira.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -228,6 +233,7 @@ app.whenReady().then(async () => {
     sshExec.stopAll();
     docker.stopAll();
     github.stopAll();
+    jira.stopAll();
     serial.stopAll();
     network.stopAll();
     browser.stopAll();

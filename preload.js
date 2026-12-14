@@ -163,6 +163,16 @@ contextBridge.exposeInMainWorld('jov', {
   githubSshConnect: (lease, profile) => ipcRenderer.invoke('github:ssh-connect', lease, profile),
   githubSshRelease: lease => ipcRenderer.invoke('github:ssh-release', lease),
   githubReviewSubmit: (directory, number, request) => ipcRenderer.invoke('github:review-submit', directory, number, request),
+  jiraStatus: options => ipcRenderer.invoke('jira:status', options ?? null),
+  jiraProjects: options => ipcRenderer.invoke('jira:projects', options ?? null),
+  jiraSearch: request => ipcRenderer.invoke('jira:search', request),
+  jiraItem: key => ipcRenderer.invoke('jira:item', key),
+  jiraStatuses: key => ipcRenderer.invoke('jira:statuses', key),
+  jiraTypes: project => ipcRenderer.invoke('jira:types', project),
+  jiraTransition: (key, status) => ipcRenderer.invoke('jira:transition', key, status),
+  jiraAssign: (key, assignee) => ipcRenderer.invoke('jira:assign', key, assignee),
+  jiraComment: (key, body) => ipcRenderer.invoke('jira:comment', key, body),
+  jiraCreate: request => ipcRenderer.invoke('jira:create', request),
   // The callback gets the engine that changed: 'local' or an SSH host's key.
   onDockerChanged: callback => {
     const listener = (_event, key) => callback(typeof key === 'string' ? key : 'local');

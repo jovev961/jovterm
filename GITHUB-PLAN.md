@@ -7,7 +7,7 @@ The GitHub block is the first developer service (roadmap phase 6). It shows pull
 - Sign-in belongs to `gh`: JovTerm runs it with argument arrays and stores no tokens. Without gh the block shows how to install it; signed out, it opens `gh auth login` in a terminal.
 - The repository comes from the Git service (granted folder, `rev-parse`), and its GitHub remote from the Git config: the remote chosen in the block, then the one `gh repo set-default` marked, then the branch's remote, `origin`, or the only remote. `github.com` and `*.ghe.com` are GitHub; another host counts when gh is signed in to it.
 - Reads run with `-R HOST/OWNER/NAME` from the home folder, so gh never reads the repository's configuration. Only Check Out and Create Pull Request run in the repository.
-- On this PC and on SSH hosts (gh on the host, P8). Jira is planned.
+- On this PC and on SSH hosts (gh on the host, P8). Jira has its own plan in `JIRA-PLAN.md`.
 
 ## Status
 

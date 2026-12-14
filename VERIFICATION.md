@@ -1,5 +1,18 @@
 # JovTerm verification
 
+## Jira block (2026-12-14)
+
+`npm run check`, `npm test` (233 tests: 229 pass, 4 skipped, none failed) and `npm run verify:jira` (three consecutive passes) passed. Benchmarks were not run (on request only).
+
+- `tests/jira.test.cjs` (17 tests): key, project, site, JQL, summary and body validation; view JQL (project keys cannot break out of quotes, unknown views refused); search rows, details, projects and work types parsed from anonymised real acli 1.3.42 output in `tests/fixtures/jira/`; Atlassian Document Format to text (lists, nested lists, tables, mentions, media, cards, length limit, deep nesting and nested tables); auth status parsing; error codes with emails and tokens masked; missing acli with Retry, signed out, the status cache; exact argument arrays for every command; shared reads; writes refused for unlisted work items, run one at a time, and Unassign confirming (declining runs nothing); create limited to listed projects and their work types; `stopAll`.
+- `scripts/jira-verification.cjs`: a scripted acli. No process runs before the block is shown; missing acli, signed out and Sign In in Terminal (a command block running `acli jira auth login --web`); the assigned view with the site in the header and local search; details with the description and comments as text (markup stays literal, no elements); Transition from a menu of the project's statuses; Unassign declined then accepted; the reported and project views with the recent-projects select; Including done; a comment with Ctrl+Enter; a JQL error state and a query; New Work Item with work types (sub-tasks left out); captures in all three themes, wide and compact; six open/close rounds leave no read in flight.
+- Against the real site through the real acli (read-only): sign-in status, recent projects, assigned and reported views, including done, one work item's details and comments, its project's statuses, a project's work types, and the `BADJQL` and `NOTFOUND` errors. The anonymised fixtures were checked for names, emails, hosts and keys before saving.
+- A harness run caught the details pane blanking while it re-read after a change; the block now keeps the previous details until the new ones arrive.
+
+Captures: [Graphite](screenshots/jira/jira-dark-wide.png), [Porcelain](screenshots/jira/jira-light-wide.png), [Midnight](screenshots/jira/jira-midnight-wide.png), with their `-compact` versions, [details](screenshots/jira/jira-details.png), [Transition](screenshots/jira/jira-transition.png), [JQL error](screenshots/jira/jira-jql-error.png), [New Work Item](screenshots/jira/jira-new.png), [missing acli](screenshots/jira/jira-missing.png), [signed out](screenshots/jira/jira-signed-out.png), [settings](screenshots/jira/jira-settings.png).
+
+Limits: Transition, Assign, Comment and Create were verified against the scripted acli only, not a real site. The list shows no dates (acli's search does not return them) and at most 100 work items. Transition offers statuses seen in the project, not the work item's own workflow transitions. Rich text is shown as plain text; attachments appear as `[attachment]`. Comments are posted as plain text. Jira over SSH is not implemented.
+
 ## GitHub over SSH (2026-12-14)
 
 `npm run check`, `npm test` (216 tests: 212 pass, 4 skipped, none failed), `npm run verify:github` (three consecutive passes), `npm run verify:git-ssh` and `npm run verify:remote` passed. Benchmarks were not run (on request only).

@@ -78,7 +78,7 @@ vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
 - `ARCHITECTURE.md` describes application architecture and technical decisions.
 - `PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
 - `ROADMAP.md` records implementation priorities and acceptance criteria.
-- `GIT-PLAN.md` tracks the Git integration slices and phases; `GITHUB-PLAN.md` the GitHub block; `MACOS-PLAN.md` the macOS port.
+- `GIT-PLAN.md` tracks the Git integration slices and phases; `GITHUB-PLAN.md` the GitHub block; `JIRA-PLAN.md` the Jira block; `MACOS-PLAN.md` the macOS port.
 - `VERIFICATION.md` records verification runs, harnesses and screenshots.
 
 Keep these documents synchronized with the implementation. Clearly label planned functionality and describe it as complete only after it is implemented.
