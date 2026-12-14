@@ -19,14 +19,14 @@ The GitHub block is the first developer service (roadmap phase 6). It shows pull
 | P4 | New Pull Request, comments, Merge, Close and Reopen | Done |
 | P5 | Verification harness, screenshots and docs | Done |
 | P6 | Files changed: patches, review threads, line comments, replies, Resolve, Submit Review | Done |
-| P7 | Notifications: an Inbox view, mark as read, opt-in alerts while hidden | Planned |
+| P7 | Notifications: an Inbox view, mark as read, opt-in alerts while hidden | Done |
 | P8 | GitHub over SSH: gh on the host, connection chip | Planned |
 
 Verified on 2026-12-14 against a scripted gh (see `VERIFICATION.md`); a run against a real gh sign-in is still to do.
 
 ## Rules for every step
 
-- gh runs only for a visible block or a user action. The only timer re-reads Actions runs and pending checks every 30 seconds while the block is visible and something is running.
+- gh runs only for a visible block or a user action. Timers re-read Actions runs and pending checks every 30 seconds while the block is visible and something is running, and the Inbox every minute while it is shown. The one exception is the opt-in Notify while hidden (off by default): a read of unread notifications every five minutes while the block is hidden.
 - Arguments are arrays with `--flag=value`; bodies go through standard input; titles, bodies, numbers and run ids are validated in main.
 - Mutations accept only items from the latest listing; merge, close, rerun and cancel confirm in a native dialog with Cancel focused, worded by main.
 - Titles, bodies, comments, labels and logs are untrusted text: no HTML, bounded sizes, http(s) links only.

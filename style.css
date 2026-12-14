@@ -1376,7 +1376,10 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 :is(.github-glyph, .github-checks, .github-pill, .github-dot)[data-state="merged"] { --state: var(--violet); }
 :is(.github-glyph, .github-checks, .github-pill, .github-dot):is([data-state="closed"], [data-state="fail"]) { --state: var(--danger); }
 :is(.github-glyph, .github-checks, .github-pill, .github-dot)[data-state="pending"] { --state: var(--ansi-yellow); }
-:is(.github-glyph, .github-checks, .github-pill, .github-dot):is([data-state="draft"], [data-state="cancelled"], [data-state="skip"], [data-state="none"]) { --state: var(--muted); }
+:is(.github-glyph, .github-checks, .github-pill, .github-dot):is([data-state="draft"], [data-state="cancelled"], [data-state="skip"], [data-state="none"], [data-state="read"]) { --state: var(--muted); }
+:is(.github-glyph, .github-pill)[data-state="unread"] { --state: var(--accent); }
+.github-row[data-read="true"] .github-title-text { color: var(--muted); font-weight: 400; }
+.github-block .ui-segmented button[data-count]:not([data-count=""])::after { content: attr(data-count); margin-inline-start: 5px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: var(--text-section); font-weight: 600; font-variant-numeric: tabular-nums; }
 .github-glyph[data-state], .github-checks[data-state] { color: var(--state); }
 .github-row-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .github-row-title { display: flex; align-items: center; gap: var(--s1); min-width: 0; }

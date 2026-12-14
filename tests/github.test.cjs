@@ -6,7 +6,7 @@ const registerGithub = require('../src/main/github');
 const { confirmation } = require('../src/main/confirm');
 const {
   parseGithubUrl, parseRemoteConfig, chooseRemote, ghError, itemNumber, runId, title, bodyText, labels, checksSummary,
-  pullRequest, workflowRun, pullDetail, TailBuffer, cleanLog, installPaths, ghEnvironment, patchLines, commentableLines, pullFile, reviewThread,
+  pullRequest, workflowRun, pullDetail, TailBuffer, cleanLog, installPaths, ghEnvironment, patchLines, commentableLines, pullFile, reviewThread, notification,
 } = registerGithub;
 
 const root = 'C:\\work\\shop';
@@ -509,4 +509,53 @@ test('reviews: Approve and Request Changes confirm, a comment needs a summary', 
   assert.equal(await call('github:review-submit', root, 12, { event: 'comment', body: 'Looks fine.' }), true);
   assert.equal(prompts.length, before);
   for (const kind of ['github-approve', 'github-request-changes']) assert.ok(confirmation(kind, '#12 Fix login'), kind);
+});
+
+// ---- Notifications ----
+
+const thread = (id, extra = {}) => ({
+  id, unread: true, reason: 'review_requested', updated_at: '2026-12-14T09:00:00Z', repository: { full_name: 'octo/shop' },
+  subject: { type: 'PullRequest', title: 'Fix login', url: 'https://api.github.com/repos/octo/shop/pulls/12' }, ...extra,
+});
+
+test('notifications link to the item on its host, or to the repository', () => {
+  assert.deepEqual(notification(thread('101'), 'github.com'), {
+    id: '101', unread: true, reason: 'review_requested', updated: Date.parse('2026-12-14T09:00:00Z'), repo: 'octo/shop', type: 'PullRequest', title: 'Fix login', number: 12,
+    url: 'https://github.com/octo/shop/pull/12',
+  });
+  assert.equal(notification(thread('102', { subject: { type: 'Issue', title: 'x', url: 'https://acme.ghe.com/api/v3/repos/octo/shop/issues/7' } }), 'acme.ghe.com').url, 'https://acme.ghe.com/octo/shop/issues/7');
+  const release = notification(thread('103', { reason: 'weird', subject: { type: 'Release', title: 'v1', url: 'https://api.github.com/repos/octo/shop/releases/5' } }), 'github.com');
+  assert.deepEqual([release.url, release.number, release.reason], ['https://github.com/octo/shop', null, 'subscribed']);
+  assert.equal(notification(thread('104', { subject: { type: 'Mystery' } }), 'github.com').type, 'Other');
+  for (const bad of [thread('x1'), thread('105', { repository: { full_name: '../evil' } }), null]) assert.equal(notification(bad, 'github.com'), null);
+});
+
+test('the inbox reads github.com without a folder, and marks only listed notifications read', async () => {
+  let answer = false;
+  const { call, runs, prompts } = service({
+    confirm: async () => answer,
+    outputs: { 'api --hostname=github.com': args => (args[2].startsWith('notifications?') ? [thread('101'), thread('102', { unread: false })] : '') },
+  });
+  await assert.rejects(call('github:notifications', null, 'everything'), /valid filter/);
+  await assert.rejects(call('github:notification-read', null, '101'), /Refresh the list/);
+  await assert.rejects(call('github:notifications-read-all', null), /Refresh the list/);
+  const rows = await call('github:notifications', null, 'unread');
+  assert.equal(rows.length, 2);
+  assert.deepEqual(runs.at(-1).args, ['api', '--hostname=github.com', 'notifications?per_page=50&all=false']);
+  assert.equal(runs.at(-1).cwd, 'C:\\Users\\me');
+  await call('github:notifications', root, 'all');
+  assert.deepEqual(runs.at(-1).args, ['api', '--hostname=github.com', 'notifications?per_page=50&all=true']);
+  await assert.rejects(call('github:notification-read', null, '999'), /Refresh the list/);
+  assert.equal(await call('github:notification-read', null, '101'), true);
+  assert.deepEqual(runs.at(-1).args, ['api', '--hostname=github.com', '--method=PATCH', 'notifications/threads/101']);
+  // Read all confirms; Cancel runs nothing.
+  const before = runs.length;
+  assert.equal(await call('github:notifications-read-all', null), false);
+  assert.equal(runs.length, before);
+  assert.deepEqual(prompts.at(-1), ['github-read-all', 'github.com']);
+  answer = true;
+  assert.equal(await call('github:notifications-read-all', null), true);
+  assert.deepEqual(runs.at(-1).args, ['api', '--hostname=github.com', '--method=PUT', 'notifications', '--input=-']);
+  assert.equal(JSON.parse(runs.at(-1).input).read, true);
+  assert.ok(confirmation('github-read-all', 'github.com'));
 });

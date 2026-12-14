@@ -314,6 +314,26 @@ function pullFile(row) {
   };
 }
 
+const notificationReasons = new Set(['approval_requested', 'assign', 'author', 'ci_activity', 'comment', 'invitation', 'manual', 'member_feature_requested', 'mention',
+  'review_requested', 'security_advisory_credit', 'security_alert', 'state_change', 'subscribed', 'team_mention']);
+const notificationTypes = new Set(['PullRequest', 'Issue', 'Release', 'Discussion', 'CheckSuite', 'Commit', 'RepositoryVulnerabilityAlert', 'RepositoryInvitation', 'RepositoryDependabotAlertsThread']);
+
+// A notification thread → a row with an https link on its host. PullRequest and Issue subjects link to the
+// item (their API URL ends in /pulls/N or /issues/N); others link to the repository.
+function notification(row, host) {
+  const id = typeof row?.id === 'string' && /^\d{1,20}$/.test(row.id) ? row.id : null;
+  const repo = text(row?.repository?.full_name, 200);
+  if (!id || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) return null;
+  const type = notificationTypes.has(row.subject?.type) ? row.subject.type : 'Other';
+  const number = Number(/\/(?:pulls|issues)\/(\d{1,9})$/.exec(text(row.subject?.url, 2048))?.[1]) || null;
+  const base = 'https://' + host + '/' + repo;
+  const url = number && type === 'PullRequest' ? base + '/pull/' + number : number && type === 'Issue' ? base + '/issues/' + number : base;
+  return {
+    id, unread: row.unread === true, reason: notificationReasons.has(row.reason) ? row.reason : 'subscribed', updated: time(row.updated_at),
+    repo, type, title: text(row.subject?.title, 300), number, url: link(url),
+  };
+}
+
 const threadId = value => (typeof value === 'string' && /^[A-Za-z0-9_=-]{1,200}$/.test(value) ? value : null);
 
 function reviewThread(node) {
@@ -895,12 +915,53 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     return true;
   });
 
+  // ---- Notifications: the signed-in account's inbox on the repository's host, or github.com ----
+
+  const inbox = new Map();
+  const inboxFilters = { unread: false, all: true };
+
+  async function inboxHost(directory) {
+    if (directory == null) return 'github.com';
+    return (await resolve(directory)).host;
+  }
+
+  handle('github:notifications', async (directory, filter) => {
+    if (typeof filter !== 'string' || !Object.hasOwn(inboxFilters, filter)) throw new Error('Choose a valid filter.');
+    const host = await inboxHost(directory);
+    const target = 'notifications?per_page=50&all=' + inboxFilters[filter];
+    const { stdout } = await shared(host + '\0' + target, () => gh(['api', '--hostname=' + host, target]));
+    const rows = listOf(stdout).slice(0, 50).map(row => notification(row, host)).filter(Boolean);
+    if (!inbox.has(host)) inbox.set(host, new Map());
+    for (const row of rows) remember(inbox.get(host), row.id, row);
+    return rows;
+  });
+
+  handle('github:notification-read', async (directory, id) => {
+    const host = await inboxHost(directory);
+    const row = typeof id === 'string' && inbox.get(host)?.get(id);
+    if (!row) throw refuse();
+    await gh(['api', '--hostname=' + host, '--method=PATCH', 'notifications/threads/' + id], { timeout: writeTimeout });
+    row.unread = false;
+    return true;
+  });
+
+  // Marks everything read up to now on the host; confirms first.
+  handle('github:notifications-read-all', async directory => {
+    const host = await inboxHost(directory);
+    if (!inbox.has(host)) throw refuse();
+    if (!(await ask('github-read-all', host))) return false;
+    await gh(['api', '--hostname=' + host, '--method=PUT', 'notifications', '--input=-'], { input: JSON.stringify({ last_read_at: new Date(now()).toISOString(), read: true }), timeout: writeTimeout });
+    for (const row of inbox.get(host).values()) row.unread = false;
+    return true;
+  });
+
   return {
     stopAll() {
       for (const operation of operations.values()) operation.cancel();
       operations.clear();
       repos.clear();
       inflight.clear();
+      inbox.clear();
     },
     stats: () => ({ repos: repos.size, operations: operations.size, inflight: inflight.size }),
   };
@@ -909,5 +970,5 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
 Object.assign(module.exports, {
   parseGithubUrl, parseRemoteConfig, chooseRemote, isGithubHost, ghError, itemNumber, runId, title, bodyText, labels, checksSummary,
   pullRequest, issue, workflowRun, pullDetail, issueDetail, runDetail, TailBuffer, cleanLog, installPaths, ghEnvironment,
-  pullFilters, issueFilters, mergeMethods, patchLines, commentableLines, pullFile, reviewThread, threadId, fileLimit, patchLimit,
+  pullFilters, issueFilters, mergeMethods, patchLines, commentableLines, pullFile, reviewThread, threadId, fileLimit, patchLimit, notification,
 });

@@ -5,21 +5,34 @@
 // folder and view choices. It reads when shown, on Refresh, after its own changes and when Git reports a
 // change in the repository; the only timer re-reads running Actions and pending checks while visible.
 const githubRowHeight = 40;
-const githubViews = [['pulls', 'Pull requests', 'Pull requests (Alt+1)'], ['issues', 'Issues', 'Issues (Alt+2)'], ['actions', 'Actions', 'Actions runs (Alt+3)']];
+const githubViews = [['pulls', 'Pull requests', 'Pull requests (Alt+1)'], ['issues', 'Issues', 'Issues (Alt+2)'], ['actions', 'Actions', 'Actions runs (Alt+3)'], ['inbox', 'Inbox', 'Notifications (Alt+4)']];
 const githubFilters = {
   pulls: [['open', 'Open'], ['mine', 'Created by me'], ['review', 'Review requested'], ['closed', 'Closed']],
   issues: [['open', 'Open'], ['assigned', 'Assigned to me'], ['mine', 'Created by me'], ['closed', 'Closed']],
   actions: [['all', 'All runs'], ['branch', 'This branch']],
+  inbox: [['unread', 'Unread'], ['all', 'All']],
 };
-const githubFilterKey = { pulls: 'prFilter', issues: 'issueFilter', actions: 'runFilter' };
+const githubFilterKey = { pulls: 'prFilter', issues: 'issueFilter', actions: 'runFilter', inbox: 'inboxFilter' };
+const githubReasons = {
+  review_requested: 'Review requested', approval_requested: 'Approval requested', mention: 'Mentioned', team_mention: 'Team mentioned', assign: 'Assigned',
+  author: 'Author', comment: 'Commented', ci_activity: 'Actions', state_change: 'State changed', subscribed: 'Subscribed', manual: 'Subscribed',
+  invitation: 'Invitation', security_alert: 'Security alert', security_advisory_credit: 'Advisory credit', member_feature_requested: 'Feature request',
+};
+// Notifications that raise attention when "Notify while hidden" is on.
+const githubAlertReasons = new Set(['review_requested', 'approval_requested', 'mention', 'team_mention', 'assign']);
+const githubTypeNames = { PullRequest: 'Pull request', Issue: 'Issue', Release: 'Release', Discussion: 'Discussion', CheckSuite: 'Actions', Commit: 'Commit' };
 const githubMergeMethods = [['merge', 'Merge commit'], ['squash', 'Squash and merge'], ['rebase', 'Rebase and merge']];
 const githubStateNames = {
   open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed',
-  pass: 'Succeeded', fail: 'Failed', pending: 'In progress', cancelled: 'Cancelled', skip: 'Skipped', none: 'No checks',
+  pass: 'Succeeded', fail: 'Failed', pending: 'In progress', cancelled: 'Cancelled', skip: 'Skipped', none: 'No checks', unread: 'Unread', read: 'Read',
 };
 const githubInstall = 'winget install --id GitHub.cli';
 // Re-read interval for running Actions and pending checks while the block is visible.
 let githubPollMs = 30000;
+// The Inbox is read again every minute while shown (GitHub's suggested interval), and every five minutes
+// while hidden only when "Notify while hidden" is on.
+let githubInboxMs = 60000;
+let githubWatchMs = 300000;
 
 function registerGithubWidget() {
   registerWidget('github', {
@@ -36,6 +49,8 @@ function registerGithubWidget() {
       mergeMethod: githubMergeMethods.some(([value]) => value === config?.mergeMethod) ? config.mergeMethod : 'merge',
       deleteBranch: config?.deleteBranch === true,
       logMode: config?.logMode === 'full' ? 'full' : 'failed',
+      inboxFilter: config?.inboxFilter === 'all' ? 'all' : 'unread',
+      notifyHidden: config?.notifyHidden === true,
     }),
     create: initializeGithub,
     launch: () => openGithubWidget(active, localTerminalDirectory(active) || currentProject()?.directory),
@@ -123,9 +138,11 @@ function initializeGithub({ tab, pane, record, signal }) {
   searchField.append(icon('search'), search);
   pane.querySelector('.pane-title').after(switcher, filter, searchField);
   const newPull = toolButton('plus', 'New Pull Request (Ctrl+Alt+N)', () => openForm());
+  const readAll = toolButton('check', 'Mark All as Read', () => markAllRead());
+  const inboxButton = switcher.querySelector('[data-value="inbox"]');
   const openRepository = toolButton('external', 'Open Repository in Browser', () => openUrl(info?.url));
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
-  paneTools(pane).append(newPull, openRepository, refresh, panel.button);
+  paneTools(pane).append(newPull, readAll, openRepository, refresh, panel.button);
 
   // Settings: the GitHub remote when there are several, merge choices, the log and the folder.
   const remoteSelect = uiSelect('GitHub remote', [['', 'Automatic']], config.githubRemote, value => {
@@ -137,8 +154,10 @@ function initializeGithub({ tab, pane, record, signal }) {
   const remoteSetting = uiSetting('Remote', remoteSelect, 'The repository whose pull requests are shown');
   const methodSelect = uiSelect('Merge method', githubMergeMethods, config.mergeMethod, value => { config.mergeMethod = value; layoutChanged(); renderDetails(); });
   const deleteSwitch = uiSwitch('Delete branch after merge', config.deleteBranch, value => { config.deleteBranch = value; layoutChanged(); }, 'Deletes the branch on GitHub');
+  const notifySwitch = uiSwitch('Notify while hidden', config.notifyHidden, value => { config.notifyHidden = value; layoutChanged(); watch(); },
+    'Checks every 5 minutes for review requests, mentions and assignments');
   const about = uiElement('p', 'github-about');
-  panel.element.append(remoteSetting, uiSetting('Merge method', methodSelect), deleteSwitch,
+  panel.element.append(remoteSetting, uiSetting('Merge method', methodSelect), deleteSwitch, notifySwitch,
     uiActions(button('Choose Repository…', () => chooseFolder(), 'Choose a folder inside a Git repository')), about);
 
   // List: a virtualized two-line list with a details pane beside it (under it below 640 px).
@@ -180,10 +199,14 @@ function initializeGithub({ tab, pane, record, signal }) {
   let detailToken = 0;
   let info;
   let problem;
-  let data = { pulls: [], issues: [], actions: [] };
-  let loaded = { pulls: null, issues: null, actions: null };
+  let data = { pulls: [], issues: [], actions: [], inbox: [] };
+  let loaded = { pulls: null, issues: null, actions: null, inbox: null };
   let items = [];
-  const selected = { pulls: undefined, issues: undefined, actions: undefined };
+  const selected = { pulls: undefined, issues: undefined, actions: undefined, inbox: undefined };
+  // Notifications already seen (id → updated), so only new ones raise attention.
+  const seen = new Map();
+  let seeded = false;
+  let watchTimer;
   // Details by view and id. Shown until a fresh read replaces them, so a reload does not blank the pane.
   const cache = new Map();
   const busy = new Set();
@@ -201,7 +224,7 @@ function initializeGithub({ tab, pane, record, signal }) {
 
   const live = () => visible && !signal.aborted && !disposed;
   const root = () => info?.root || config.directory;
-  const keyOf = (view, row) => (view === 'actions' ? row.id : row.number);
+  const keyOf = (view, row) => (view === 'actions' || view === 'inbox' ? row.id : row.number);
   const selectedItem = () => items.find(row => keyOf(config.view, row) === selected[config.view]);
 
   function directoryToOpen() {
@@ -212,7 +235,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     const options = githubFilters[config.view];
     filter.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
     filter.value = config[githubFilterKey[config.view]];
-    filter.setAttribute('aria-label', config.view === 'actions' ? 'Runs to show' : config.view === 'issues' ? 'Issues to show' : 'Pull requests to show');
+    filter.setAttribute('aria-label', { actions: 'Runs to show', issues: 'Issues to show', inbox: 'Notifications to show' }[config.view] || 'Pull requests to show');
   }
 
   function setView(view) {
@@ -227,15 +250,19 @@ function initializeGithub({ tab, pane, record, signal }) {
       setFilterOptions();
       closeForm();
       rebuild(true);
+      watch();
     }
-    if (loaded[view] !== config[githubFilterKey[view]]) load(false);
+    // Notifications change on their own: the Inbox is read again whenever it is chosen.
+    if (view === 'inbox' || loaded[view] !== config[githubFilterKey[view]]) return load(false);
+    arm();
   }
 
   // ---- Listing ----
 
   function matches(row, query) {
     if (!query) return true;
-    const fields = config.view === 'actions'
+    const fields = config.view === 'inbox' ? [row.title, row.repo, githubReasons[row.reason], githubTypeNames[row.type], row.number ? '#' + row.number : '']
+      : config.view === 'actions'
       ? [row.title, row.workflow, row.branch, row.event, String(row.number ?? '')]
       : [row.title, row.author, '#' + row.number, String(row.number), row.head || '', row.base || '', ...(row.labels || []).map(label => label.name), ...(row.assignees || [])];
     return fields.some(value => value && value.toLowerCase().includes(query));
@@ -244,14 +271,16 @@ function initializeGithub({ tab, pane, record, signal }) {
   function rebuild(resetScroll) {
     const query = search.value.trim().toLowerCase();
     const view = config.view;
-    search.placeholder = view === 'actions' ? 'Workflow, branch or title…' : 'Title, number, author or label…';
-    search.setAttribute('aria-label', view === 'actions' ? 'Search runs' : view === 'issues' ? 'Search issues' : 'Search pull requests');
+    search.placeholder = view === 'inbox' ? 'Title, repository or reason…' : view === 'actions' ? 'Workflow, branch or title…' : 'Title, number, author or label…';
+    search.setAttribute('aria-label', { actions: 'Search runs', issues: 'Search issues', inbox: 'Search notifications' }[view] || 'Search pull requests');
     list.setAttribute('aria-label', githubViews.find(([value]) => value === view)[1]);
     items = data[view].filter(row => matches(row, query));
     if (resetScroll) viewport.scrollTop = 0;
     focusIndex = items.findIndex(row => keyOf(view, row) === selected[view]);
     spacer.style.height = items.length * githubRowHeight + 'px';
     newPull.hidden = view !== 'pulls' || !info;
+    readAll.hidden = view !== 'inbox';
+    readAll.disabled = !data.inbox.some(row => row.unread);
     openRepository.disabled = !info?.url;
     describe(query);
     renderDetails();
@@ -263,6 +292,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     const text = info && !problem ? info.owner + '/' + info.name + (info.host !== 'github.com' ? ' · ' + info.host : '') : '';
     if (summary.textContent !== text) summary.textContent = text;
     summary.title = info ? 'Remote ' + info.remote + (info.branch ? ' · branch ' + info.branch : '') : '';
+    const symbol = { actions: 'workflow', issues: 'issue', inbox: 'bell' }[view] || 'pullRequest';
     if (problem) {
       const retry = Object.assign(button('Retry', () => load(true)), { className: 'primary' });
       const choose = button('Choose Folder…', () => chooseFolder());
@@ -293,8 +323,8 @@ function initializeGithub({ tab, pane, record, signal }) {
         state.show({ symbol: 'warning', tone: 'error', title: 'GitHub could not be read', detail, actions: [retry, choose] });
       }
     } else if (loaded[view] == null) {
-      state.show({ symbol: view === 'actions' ? 'workflow' : view === 'issues' ? 'issue' : 'pullRequest', tone: 'loading',
-        title: !info ? 'Reading the repository…' : view === 'actions' ? 'Reading workflow runs…' : view === 'issues' ? 'Reading issues…' : 'Reading pull requests…' });
+      state.show({ symbol, tone: 'loading',
+        title: view === 'inbox' ? 'Reading notifications…' : !info ? 'Reading the repository…' : view === 'actions' ? 'Reading workflow runs…' : view === 'issues' ? 'Reading issues…' : 'Reading pull requests…' });
     } else if (items.length) {
       state.hide();
     } else if (query) {
@@ -304,13 +334,15 @@ function initializeGithub({ tab, pane, record, signal }) {
         pulls: { open: 'No open pull requests', mine: 'No open pull requests by you', review: 'Nothing waiting for your review', closed: 'No closed pull requests' },
         issues: { open: 'No open issues', assigned: 'No open issues assigned to you', mine: 'No open issues by you', closed: 'No closed issues' },
         actions: { all: 'No workflow runs', branch: 'No runs on ' + (info?.branch || 'this branch') },
+        inbox: { unread: 'No unread notifications', all: 'No notifications' },
       }[view][config[githubFilterKey[view]]];
       const actions = view === 'pulls' && info ? [button('New Pull Request…', () => openForm())] : [];
-      state.show({ symbol: view === 'actions' ? 'workflow' : view === 'issues' ? 'issue' : 'pullRequest', title: empty, detail: 'Choose another filter or Refresh.', actions });
+      state.show({ symbol, title: empty, detail: view === 'inbox' ? 'Notifications for ' + (info?.host || 'github.com') + ' appear here.' : 'Choose another filter or Refresh.', actions });
     }
   }
 
   function stateOf(view, row) {
+    if (view === 'inbox') return row.unread ? 'unread' : 'read';
     if (view === 'actions') return row.state;
     if (view === 'pulls' && row.state === 'open' && row.draft) return 'draft';
     return row.state;
@@ -320,7 +352,8 @@ function initializeGithub({ tab, pane, record, signal }) {
     const view = config.view;
     const glyph = uiElement('span', 'github-glyph');
     glyph.dataset.state = stateOf(view, row);
-    glyph.append(icon(view === 'actions' ? (row.state === 'pass' ? 'check' : row.state === 'fail' ? 'cross' : 'workflow') : view === 'issues' ? 'issue' : 'pullRequest'));
+    const kind = view === 'inbox' ? { PullRequest: 'pullRequest', Issue: 'issue', CheckSuite: 'workflow', Release: 'tag', Commit: 'history' }[row.type] || 'bell' : null;
+    glyph.append(icon(kind || (view === 'actions' ? (row.state === 'pass' ? 'check' : row.state === 'fail' ? 'cross' : 'workflow') : view === 'issues' ? 'issue' : 'pullRequest')));
     glyph.title = githubStateNames[glyph.dataset.state] || '';
     glyph.setAttribute('role', 'img');
     glyph.setAttribute('aria-label', glyph.title);
@@ -333,7 +366,9 @@ function initializeGithub({ tab, pane, record, signal }) {
       line.append(pill);
     }
     let meta;
-    if (view === 'actions') {
+    if (view === 'inbox') {
+      meta = [row.repo + (row.number ? ' #' + row.number : ''), githubReasons[row.reason], githubAge(row.updated)];
+    } else if (view === 'actions') {
       meta = [row.workflow, row.number ? '#' + row.number : '', row.event, row.branch, (row.attempt > 1 ? 'attempt ' + row.attempt + ' · ' : '') + githubAge(row.updated || row.created)];
     } else if (view === 'issues') {
       meta = ['#' + row.number, row.author, row.assignees?.length ? '→ ' + row.assignees.join(', ') : '', githubAge(row.updated)];
@@ -391,6 +426,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       const isSelected = keyOf(config.view, row) === current;
       node.setAttribute('aria-selected', String(isSelected));
       node.classList.toggle('focused', index === focusIndex && !isSelected);
+      node.dataset.read = String(config.view === 'inbox' && !row.unread);
       if (isSelected) list.setAttribute('aria-activedescendant', node.id);
       node.replaceChildren(...rowParts(row));
     }
@@ -431,24 +467,26 @@ function initializeGithub({ tab, pane, record, signal }) {
     const filterValue = config[githubFilterKey[view]];
     const directory = directoryToOpen();
     clearTimeout(timer);
-    if (!directory) {
+    if (!directory && view !== 'inbox') {
       problem = { code: 'NOFOLDER' };
       rebuild(false);
       return;
     }
     refresh.disabled = true;
     try {
-      const next = await window.jov.githubStatus(directory, { refresh: manual === true, remote: config.githubRemote });
+      const next = directory ? await readStatus(directory, manual, view === 'inbox') : undefined;
       if (token !== loadToken || !live()) return;
       info = next;
-      if (config.directory !== next.root) {
+      if (next && config.directory !== next.root) {
         config.directory = next.root;
         layoutChanged();
       }
       updateSettings();
-      const rows = view === 'actions' ? await window.jov.githubRuns(next.root, filterValue)
+      const rows = view === 'inbox' ? await window.jov.githubNotifications(next?.root ?? null, filterValue)
+        : view === 'actions' ? await window.jov.githubRuns(next.root, filterValue)
         : view === 'issues' ? await window.jov.githubIssues(next.root, filterValue) : await window.jov.githubPullRequests(next.root, filterValue);
       if (token !== loadToken || !live()) return;
+      if (view === 'inbox') noteInbox(rows, filterValue);
       data[view] = rows;
       loaded[view] = filterValue;
       problem = undefined;
@@ -457,8 +495,8 @@ function initializeGithub({ tab, pane, record, signal }) {
       if (token !== loadToken || !live()) return;
       problem = githubProblem(error);
       if (problem.code === 'NOTREPO' || problem.code === 'NOACCESS' || problem.code === 'NOTGITHUB') info = undefined;
-      data = { pulls: [], issues: [], actions: [] };
-      loaded = { pulls: null, issues: null, actions: null };
+      data = { pulls: [], issues: [], actions: [], inbox: [] };
+      loaded = { pulls: null, issues: null, actions: null, inbox: null };
       status.set('');
     } finally {
       if (token === loadToken) refresh.disabled = false;
@@ -468,11 +506,25 @@ function initializeGithub({ tab, pane, record, signal }) {
     arm();
   }
 
-  // The only timer: running workflow runs, or a pull request whose checks are pending, while visible.
+  // The Inbox needs no repository: without one, or outside a GitHub repository, it reads github.com.
+  async function readStatus(directory, manual, optional) {
+    try {
+      return await window.jov.githubStatus(directory, { refresh: manual === true, remote: config.githubRemote });
+    } catch (error) {
+      if (optional && ['NOTREPO', 'NOACCESS', 'NOTGITHUB', 'NOTFOUND'].includes(githubProblem(error).code)) return undefined;
+      throw error;
+    }
+  }
+
+  // Visible timers: running workflow runs or pending checks every 30 seconds, the Inbox every minute.
   function arm() {
     clearTimeout(timer);
     timer = undefined;
     if (!live() || problem) return;
+    if (config.view === 'inbox') {
+      timer = setTimeout(() => load(false), githubInboxMs);
+      return;
+    }
     const detail = cache.get(config.view + ':' + selected[config.view]);
     const running = config.view === 'actions' ? data.actions.some(row => row.state === 'pending') || detail?.state === 'pending'
       : config.view === 'pulls' && (detail?.checks?.state === 'pending' || data.pulls.some(row => row.checks?.state === 'pending'));
@@ -482,7 +534,7 @@ function initializeGithub({ tab, pane, record, signal }) {
   async function loadDetail() {
     const row = selectedItem();
     const token = ++detailToken;
-    if (!row || !live() || !info) return;
+    if (!row || !live() || !info || config.view === 'inbox') return;
     const view = config.view;
     const key = view + ':' + keyOf(view, row);
     try {
@@ -535,6 +587,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     body.classList.toggle('with-details', Boolean(row));
     if (!row) return;
     const view = config.view;
+    if (view === 'inbox') return renderNotification(row);
     const key = keyOf(view, row);
     const detail = cache.get(view + ':' + key);
     const item = detail || row;
@@ -607,6 +660,29 @@ function initializeGithub({ tab, pane, record, signal }) {
       const box = details.querySelector('textarea');
       if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
     }
+  }
+
+  function renderNotification(row) {
+    const head = uiElement('div', 'github-detail-head');
+    const pill = uiElement('span', 'github-pill', githubStateNames[stateOf('inbox', row)]);
+    pill.dataset.state = stateOf('inbox', row);
+    const heading = uiElement('h3', 'github-detail-title');
+    if (row.number) heading.append(uiElement('span', 'github-number', '#' + row.number + ' '));
+    heading.append(row.title || '(no title)');
+    head.append(pill, heading);
+    const facts = uiElement('dl', 'github-facts');
+    fact(facts, 'Repository', row.repo, true);
+    fact(facts, 'Type', githubTypeNames[row.type] || row.type);
+    fact(facts, 'Reason', githubReasons[row.reason]);
+    fact(facts, 'Updated', githubAge(row.updated));
+    const actions = uiElement('div', 'github-actions');
+    const here = Boolean(ownItem(row));
+    actions.append(action(here ? 'Show' : 'Open in Browser', () => openNotification(row), here ? 'Show #' + row.number + ' in this block' : 'Open on GitHub', 'primary'));
+    if (here) actions.append(action('Open in Browser', () => openUrl(row.url)));
+    if (row.unread) actions.append(action('Mark as Read', () => markRead(row), 'Mark this notification as read'));
+    actions.append(action('Copy Link', () => copyValue(row.url, 'link')));
+    for (const node of actions.querySelectorAll('button')) node.disabled = busy.has('inbox:' + row.id) && !/^Open|^Copy/.test(node.textContent);
+    details.replaceChildren(head, facts, actions);
   }
 
   function checksSection(checks) {
@@ -753,7 +829,7 @@ function initializeGithub({ tab, pane, record, signal }) {
 
   // Runs one change; the item's actions are disabled meanwhile and the lists are read again after it.
   async function change(key, work, done) {
-    if (busy.has(key) || !live() || !info) return;
+    if (busy.has(key) || !live() || (!info && config.view !== 'inbox')) return;
     busy.add(key);
     renderDetails();
     try {
@@ -808,11 +884,85 @@ function initializeGithub({ tab, pane, record, signal }) {
       { cancel: 'Cancelling the run…', rerun: 'Started the run again.', 'rerun-failed': 'Started the failed jobs again.' }[verb]);
   }
 
+  // ---- Notifications ----
+
+  // The view and number of a notification about this block's repository, or null.
+  function ownItem(row) {
+    const view = row.type === 'PullRequest' ? 'pulls' : row.type === 'Issue' ? 'issues' : '';
+    if (!view || !row.number || !info || row.repo.toLowerCase() !== (info.owner + '/' + info.name).toLowerCase()) return null;
+    return { view, number: row.number };
+  }
+
+  // Shows a pull request or issue of this repository in the block (marking it read), or opens it in the browser.
+  async function openNotification(row) {
+    if (row.unread) markRead(row, true);
+    const target = ownItem(row);
+    if (!target) return openUrl(row.url);
+    selected[target.view] = target.number;
+    await setView(target.view);
+    if (!live()) return;
+    if (!selectedItem()) {
+      status.set('#' + row.number + ' is not in this list; it opened in the browser.', 'notice');
+      return openUrl(row.url);
+    }
+    renderDetails();
+    loadDetail();
+  }
+
+  function markRead(row, quiet) {
+    return change('inbox:' + row.id, async () => {
+      await window.jov.githubNotificationRead(info?.root ?? null, row.id);
+      row.unread = false;
+      return true;
+    }, quiet ? '' : 'Marked as read.');
+  }
+
+  function markAllRead() {
+    change('inbox:*', () => window.jov.githubNotificationsReadAll(info?.root ?? null), 'Marked all notifications as read.');
+  }
+
+  // Counts unread notifications on the Inbox button and raises attention for new review requests,
+  // mentions and assignments when "Notify while hidden" is on. The first reading only sets the baseline.
+  function noteInbox(rows, filterValue) {
+    const unread = rows.filter(row => row.unread).length;
+    const label = unread ? (unread >= 50 && filterValue === 'unread' ? '50+' : String(unread)) : '';
+    inboxButton.dataset.count = label;
+    inboxButton.title = 'Notifications (Alt+4)' + (label ? ' · ' + label + ' unread' : '');
+    const fresh = rows.filter(row => row.unread && githubAlertReasons.has(row.reason) && seen.get(row.id) !== row.updated);
+    for (const row of rows) seen.set(row.id, row.updated);
+    while (seen.size > 500) seen.delete(seen.keys().next().value);
+    if (!seeded) {
+      seeded = true;
+      return;
+    }
+    if (!config.notifyHidden || !fresh.length) return;
+    const first = fresh[0];
+    raiseAttention(tab, pane, 'notify', fresh.length === 1 ? githubReasons[first.reason] + ': ' + first.title + ' (' + first.repo + ')' : fresh.length + ' new GitHub notifications need you');
+  }
+
+  // The opt-in background read: every five minutes unless the Inbox is on screen (it reads every minute).
+  function watch() {
+    clearTimeout(watchTimer);
+    watchTimer = undefined;
+    if (!config.notifyHidden || disposed || (visible && config.view === 'inbox')) return;
+    watchTimer = setTimeout(async () => {
+      watchTimer = undefined;
+      try {
+        const rows = await window.jov.githubNotifications(info?.root ?? config.directory ?? null, 'unread');
+        if (!disposed) noteInbox(rows, 'unread');
+      } catch {
+        // Signed out or offline: try again next time.
+      }
+      watch();
+    }, githubWatchMs);
+  }
+
   function rowMenu(x, y) {
     const row = selectedItem();
     if (!row) return;
     const rows = [actionRow('external', 'Open in Browser', () => openUrl(row.url)), actionRow('stack', 'Copy Link', () => copyValue(row.url, 'link'))];
-    if (config.view !== 'actions') rows.push(actionRow('stack', 'Copy Number', () => copyValue('#' + row.number, 'number')));
+    if (config.view === 'inbox' && row.unread) rows.push(actionRow('check', 'Mark as Read', () => markRead(row)));
+    if (config.view !== 'actions' && config.view !== 'inbox') rows.push(actionRow('stack', 'Copy Number', () => copyValue('#' + row.number, 'number')));
     if (config.view === 'pulls') rows.push(actionRow('compare', 'Files Changed', () => openReview(row)));
     if (config.view === 'pulls' && row.state === 'open') rows.push(actionRow('branch', 'Check Out', () => checkout(row)));
     showMenu($('widget-menu'), rows, x, y);
@@ -839,8 +989,8 @@ function initializeGithub({ tab, pane, record, signal }) {
       config.directory = listing.directory;
       info = undefined;
       cache.clear();
-      data = { pulls: [], issues: [], actions: [] };
-      loaded = { pulls: null, issues: null, actions: null };
+      data = { pulls: [], issues: [], actions: [], inbox: [] };
+      loaded = { pulls: null, issues: null, actions: null, inbox: null };
       layoutChanged();
       load(true);
     } catch (error) {
@@ -1009,7 +1159,7 @@ function initializeGithub({ tab, pane, record, signal }) {
   });
   pane.addEventListener('keydown', event => {
     if (event.altKey && !event.ctrlKey && !event.shiftKey) {
-      const view = { 1: 'pulls', 2: 'issues', 3: 'actions' }[event.key];
+      const view = { 1: 'pulls', 2: 'issues', 3: 'actions', 4: 'inbox' }[event.key];
       if (!view) return;
       event.preventDefault();
       setView(view);
@@ -1042,6 +1192,7 @@ function initializeGithub({ tab, pane, record, signal }) {
 
   setFilterOptions();
   rebuild(false);
+  watch();
   return {
     resume() {
       if (visible || signal.aborted) return;
@@ -1050,6 +1201,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       subscribe();
       load(false);
       review.resume();
+      watch();
       schedule();
     },
     suspend() {
@@ -1069,6 +1221,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       frame = undefined;
       removeGitListener?.();
       removeGitListener = undefined;
+      watch();
     },
     focus: () => (review.isOpen() ? review.focus() : list.focus({ preventScroll: true })),
     settings: () => panel.show(),
@@ -1078,6 +1231,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       disposed = true;
       visible = false;
       clearTimeout(timer);
+      clearTimeout(watchTimer);
       clearTimeout(changedTimer);
       cancelLog(true);
       observer.disconnect();

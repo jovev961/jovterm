@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## GitHub Inbox and notifications (2026-12-14)
+
+`npm run check`, `npm test` and `npm run verify:github` passed. Benchmarks were not run (on request only).
+
+- `tests/github.test.cjs`: notification rows (links built on the host for pull requests and issues, including a GitHub Enterprise API URL, the repository for releases, unknown reasons and types, malformed ids and repositories refused); the Inbox read on github.com without a folder and on the repository's host, with exact arguments from the home folder; mark as read only for listed ids; Mark All as Read confirmed (Cancel runs nothing) with a JSON body on standard input; the confirmation wording.
+- `scripts/github-verification.cjs`: Alt+4 shows three unread notifications and a 3 on the Inbox button; a notification from another repository offers only Open in Browser; Show on a review request opens #41 in the Pull requests view and marks it read; the Inbox is read again when chosen; All lists read rows muted; Mark All as Read cancelled then confirmed clears the count; Notify while hidden (five minutes, shortened to 300 ms) reads while the tab is hidden and a new review request badges the block with its title; captures of the Inbox in all three themes.
+
+Captures: [Inbox](screenshots/github/github-inbox.png), [Graphite](screenshots/github/github-inbox-dark.png), [Porcelain](screenshots/github/github-inbox-light.png), [Midnight](screenshots/github/github-inbox-midnight.png).
+
+Limits: verified against a scripted gh only. The `X-Poll-Interval` header GitHub sends is not read; the block uses a fixed minute. Notifications are not grouped, and Discussion and security subjects open the repository page.
+
 ## GitHub Files changed and review comments (2026-12-14)
 
 `npm run check`, `npm test` (212 tests: 208 pass, 4 skipped, none failed) and `npm run verify:github` passed. Benchmarks were not run (on request only).

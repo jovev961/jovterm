@@ -75,6 +75,7 @@ const glyphs = {
   issue: '<circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="1.2"/>',
   workflow: '<rect x="2.5" y="3" width="5" height="4.5" rx="1"/><rect x="12.5" y="7.75" width="5" height="4.5" rx="1"/><rect x="2.5" y="12.5" width="5" height="4.5" rx="1"/><path d="M7.5 5.25h2.5a1.5 1.5 0 0 1 1.5 1.5V10h1M7.5 14.75h2.5a1.5 1.5 0 0 0 1.5-1.5V10"/>',
   check: '<path d="m4.5 10.5 3.5 3.5 7.5-8"/>',
+  bell: '<path d="M5 13.5V9a5 5 0 0 1 10 0v4.5l1.5 2h-13l1.5-2Z"/><path d="M8.3 17.5a1.9 1.9 0 0 0 3.4 0"/>',
   cross: '<path d="m5.5 5.5 9 9m0-9-9 9"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
@@ -564,6 +565,7 @@ const commands = [
   ['GitHub: Show Pull Requests', 'pullRequest', 'Alt+1 in GitHub', () => githubCommand('pulls')],
   ['GitHub: Show Issues', 'issue', 'Alt+2 in GitHub', () => githubCommand('issues')],
   ['GitHub: Show Actions Runs', 'workflow', 'Alt+3 in GitHub', () => githubCommand('actions')],
+  ['GitHub: Show Notifications', 'bell', 'Alt+4 in GitHub', () => githubCommand('inbox')],
   ['GitHub: New Pull Request…', 'plus', 'Ctrl+Alt+N in GitHub', () => githubCommand('new-pull')],
   ['GitHub: Show Files Changed', 'compare', 'Ctrl+Alt+F in GitHub', () => githubCommand('files')],
   ['GitHub: Open Repository in Browser', 'external', '', () => githubCommand('open-repository')],

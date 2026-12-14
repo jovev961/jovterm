@@ -72,6 +72,14 @@ const reviewThreads = [
   { id: 'PRRT_old', isResolved: true, isOutdated: true, path: 'src/login.js', line: null, originalLine: 2, diffSide: 'RIGHT', viewerCanResolve: true, viewerCanUnresolve: true,
     comments: { nodes: [{ databaseId: 400, author: { login: 'hubot' }, body: 'Typo in the name.', createdAt: ago(9 * hour) }] } },
 ];
+// Notifications: a review request on this repository, a mention elsewhere, a failed run and a read release.
+const subject = (type, title, tail) => ({ type, title, url: tail ? 'https://api.github.com/repos/' + tail : null });
+const inbox = [
+  { id: '701', unread: true, reason: 'review_requested', updated_at: ago(0.2 * hour), repository: { full_name: 'octo/shop' }, subject: subject('PullRequest', 'Add dark mode to the settings page', 'octo/shop/pulls/41') },
+  { id: '702', unread: true, reason: 'mention', updated_at: ago(2 * hour), repository: { full_name: 'octo/docs' }, subject: subject('Issue', 'Explain the release train', 'octo/docs/issues/9') },
+  { id: '703', unread: true, reason: 'ci_activity', updated_at: ago(4 * hour), repository: { full_name: 'octo/shop' }, subject: subject('CheckSuite', 'CI workflow run failed for feature/login') },
+  { id: '704', unread: false, reason: 'subscribed', updated_at: ago(30 * hour), repository: { full_name: 'octo/shop' }, subject: subject('Release', 'v2.0.0', 'octo/shop/releases/1') },
+];
 const flag = (args, name) => args.find(arg => arg.startsWith('--' + name + '='))?.slice(name.length + 3);
 
 let mode = 'nogh';
@@ -87,6 +95,15 @@ const fake = {
     if (noun === 'api') {
       if (mode === 'noauth' || flag(args, 'hostname') !== 'github.com') throw Object.assign(new Error('exit 4'), { stderr: 'You are not logged into any GitHub hosts. To log in, run: gh auth login' });
       const target = args.find(arg => !arg.startsWith('-') && arg !== 'api') || '';
+      if (target.startsWith('notifications?')) return { stdout: JSON.stringify(inbox.filter(item => target.endsWith('all=true') || item.unread)), stderr: '' };
+      if (target.startsWith('notifications/threads/')) {
+        inbox.find(item => item.id === target.slice(22)).unread = false;
+        return { stdout: '', stderr: '' };
+      }
+      if (target === 'notifications') {
+        for (const item of inbox) item.unread = false;
+        return { stdout: '', stderr: '' };
+      }
       if (target === 'graphql') {
         const id = flag(args, 'raw-field')?.startsWith('query=mutation') ? args.find(arg => arg.startsWith('--raw-field=id='))?.slice(15) : null;
         if (id) {
@@ -474,7 +491,59 @@ function git(cwd, ...args) {
         await js('githubPollMs = 30000; 0');
         assert.deepEqual(await js('workspaceWidgets.get(githubPane).serialize().config'), {
           directory: repo, view: 'actions', prFilter: 'open', issueFilter: 'assigned', runFilter: 'all', githubRemote: '', mergeMethod: 'merge', deleteBranch: false, logMode: 'failed',
+          inboxFilter: 'unread', notifyHidden: false,
         });
+
+        // Inbox (Alt+4): unread notifications with a count on the view button; Show opens a pull request of
+        // this repository in the block and marks it read; Mark All as Read confirms.
+        await key('altKey: true', '4');
+        await until(async () => (await rows()).length === 3);
+        assert.equal(await js('githubPane.querySelector(".ui-segmented [data-value=inbox]").dataset.count'), '3');
+        assert.match((await rows())[0], /Add dark mode.*octo\/shop #41 · Review requested/);
+        assert.deepEqual(ran.filter(item => item.args[0] === 'api').at(-1).args, ['api', '--hostname=github.com', 'notifications?per_page=50&all=false']);
+        await click('Explain the release');
+        await until(() => has('Open in Browser'));
+        assert.equal(await has('Show'), false, 'another repository opens in the browser');
+        await click('Add dark mode');
+        await until(() => has('Show'));
+        await shot('github-inbox');
+        await press('Show');
+        await until(() => js('githubPane.querySelector(".ui-segmented [data-value=pulls]").getAttribute("aria-pressed") === "true"'));
+        await until(() => js('githubPane.querySelector(".github-details .github-detail-title")?.textContent === "#41 Add dark mode to the settings page"'));
+        await until(() => inbox[0].unread === false);
+        await key('altKey: true', '4');
+        await until(async () => (await rows()).length === 2);
+        await js(`{ const select = githubPane.querySelector('.github-filter'); select.value = 'all'; select.dispatchEvent(new Event('change')); }`);
+        await until(async () => (await rows()).length === 4);
+        assert.equal(await js('githubPane.querySelectorAll(".github-row[data-read=true]").length'), 2);
+        answer = 0;
+        await js(`githubPane.querySelector('.pane-tools [aria-label="Mark All as Read"], .pane-tools [title="Mark All as Read"]').click()`);
+        await until(() => /Mark every notification on github\.com as read/.test(prompts.at(-1) || ''));
+        await wait(200);
+        assert.equal(inbox.some(item => item.unread), true);
+        answer = 1;
+        await js(`githubPane.querySelector('.pane-tools [aria-label="Mark All as Read"], .pane-tools [title="Mark All as Read"]').click()`);
+        await until(async () => (await statusText()).includes('Marked all notifications as read'));
+        assert.equal(inbox.some(item => item.unread), false);
+        await until(() => js('!githubPane.querySelector(".ui-segmented [data-value=inbox]").dataset.count'));
+        // Notify while hidden: off by default; on, a hidden block reads every five minutes (shortened here)
+        // and a new review request badges the block.
+        await js('githubWatchMs = 300; 0');
+        await js(`githubPane.querySelector('.pane-tools [data-icon="settings"]').click()`);
+        await js(`githubPane.querySelector('input[name="notify-while-hidden"]').click()`);
+        await js(`githubPane.querySelector('.pane-tools [data-icon="settings"]').click()`);
+        await js('window.githubTab = active; addTab(); 0');
+        const reads = ran.filter(item => item.args[2]?.startsWith('notifications?')).length;
+        inbox.unshift({ id: '705', unread: true, reason: 'review_requested', updated_at: ago(0), repository: { full_name: 'octo/shop' }, subject: subject('PullRequest', 'Retry flaky payments test', 'octo/shop/pulls/33') });
+        await until(() => js('attentionPanes.has(githubPane)'));
+        assert.match(await js('attentionPanes.get(githubPane).message'), /Review requested: Retry flaky payments test \(octo\/shop\)/);
+        assert.ok(ran.filter(item => item.args[2]?.startsWith('notifications?')).length > reads);
+        await js('activate(githubTab); focusPane(active, githubPane)');
+        await js(`githubPane.querySelector('.pane-tools [data-icon="settings"]').click()`);
+        await js(`githubPane.querySelector('input[name="notify-while-hidden"]').click()`);
+        await js(`githubPane.querySelector('.pane-tools [data-icon="settings"]').click()`);
+        await js('githubWatchMs = 300000; 0');
+        await js(`{ const select = githubPane.querySelector('.github-filter'); select.value = 'unread'; select.dispatchEvent(new Event('change')); }`);
 
         // Themes, wide and compact, on the pull request list with details.
         await key('altKey: true', '1');
@@ -489,6 +558,14 @@ function git(cwd, ...args) {
           win.setSize(700, 560);
           await shot('github-' + name + '-compact');
         }
+        await key('altKey: true', '4');
+        await until(async () => (await rows()).length === 1);
+        await click('Retry flaky');
+        for (const name of ['dark', 'light', 'midnight']) {
+          await theme(name);
+          await shot('github-inbox-' + name);
+        }
+        await key('altKey: true', '1');
         // Files changed in every theme, wide and compact (a file select replaces the list below 720 px).
         await press('Files Changed');
         await until(() => js('githubPane.querySelectorAll(".github-review-line").length > 0'));
@@ -527,12 +604,12 @@ function git(cwd, ...args) {
         await wait(300);
         assert.equal(github.stats().operations, 0);
         assert.equal(github.stats().inflight, 0);
-        console.log('PASS github states, lists, filters, details, files changed and review, checkout, comment, merge, close, new pull request, runs, logs, timer, themes');
+        console.log('PASS github states, lists, filters, details, files changed and review, inbox and notify while hidden, checkout, comment, merge, close, new pull request, runs, logs, timer, themes');
         win.close();
       } catch (error) {
         console.error(error);
-        console.error('block:', await js('window.githubPane ? [githubPane.querySelector(".widget-state")?.textContent, githubPane.querySelector(".widget-status")?.textContent, githubPane.querySelectorAll(".github-row:not([hidden])").length] : "none"').catch(String));
-        console.error('gh calls:', ran.slice(-8).map(item => item.args.join(' ')));
+        console.error('block:', await js('window.githubPane ? [githubPane.querySelector(".widget-state")?.textContent, githubPane.querySelector(".widget-status")?.textContent, githubPane.querySelectorAll(".github-row:not([hidden])").length, workspaceWidgets.get(githubPane)?.serialize().config.view] : "none"').catch(String));
+        console.error('gh calls:', ran.slice(-12).map(item => item.args.join(' ')));
         app.exit(1);
       }
     });
