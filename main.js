@@ -17,6 +17,7 @@ const { createAskpass } = require('./src/main/askpass');
 const { createSshPrompts } = require('./src/main/ssh-prompt');
 const { createSshExec } = require('./src/main/ssh-exec');
 const registerSshConfig = require('./src/main/ssh-config');
+const registerSerial = require('./src/main/serial');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -149,6 +150,8 @@ const git = registerGit({
 
 const docker = registerDocker({ handle, send, confirm, sshExec });
 registerSshConfig({ handle });
+// Serial ports open only on an explicit Connect; each open port has one bridge process.
+const serial = registerSerial({ handle, send, helper: monitoringHelper });
 
 // A second window would share storage and overwrite the saved session, so focus the first one.
 const primaryInstance = app.requestSingleInstanceLock();
@@ -179,12 +182,13 @@ app.whenReady().then(async () => {
       git.stopAll();
       sshExec.stopAll();
       docker.stopAll();
+      serial.stopAll();
       sftp.stopAll();
       monitoring.stopAll();
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); serial.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -203,6 +207,7 @@ app.whenReady().then(async () => {
     git.stopAll();
     sshExec.stopAll();
     docker.stopAll();
+    serial.stopAll();
     sftp.stopAll();
     askpass.stop();
     monitoring.stopAll();

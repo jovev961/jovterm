@@ -1,5 +1,17 @@
 # JovTerm verification
 
+## Serial block (2026-12-14)
+
+`npm run check`, `npm test` (163 tests, including the new `tests/serial.test.cjs`) and `npm run verify:serial` passed. Benchmarks were not run (on request only).
+
+- `tests/serial.test.cjs`: settings validation (ports, baud bounds, framing, DTR), port listing parse and sort with the helper released, open on `OPEN`, 16 ms output batching, writes, `E` lines as the reason (with PowerShell's "Exception calling" wrapper removed), CLIXML on stderr ignored, duplicate ports and the eight-port limit, the 10 s open timeout, close and `stopAll` without a closed event.
+- `scripts/serial-verification.cjs` (`npm run verify:serial`, port listing and bridge replaced by a scripted device in the real service): nothing listed or opened at startup; no-ports state and Refresh; ports sorted with friendly names; no bridge before Connect; Connect with the chosen baud; bare-LF output on new lines; Enter as CR and CR LF; Ctrl+Shift+R connects and does not open twice; output received while the tab is hidden; device loss shown on the status line; Disconnect ends the bridge; a refused port explained in a fresh block; saved settings restored without connecting; close while a port is opening releases it; no `widgetTerminals` left; terminal colors follow the theme.
+- The real bridge, run against a port that does not exist, rejected with "Could not open COM250. The port 'COM250' does not exist."; the real helper listed `[]`. Before the `E` line change that message was PowerShell CLIXML.
+
+Captures in `screenshots/serial/`: [no ports](screenshots/serial/serial-no-ports.png), [ready](screenshots/serial/serial-ready.png), [settings](screenshots/serial/serial-settings.png), [Graphite](screenshots/serial/serial-dark-wide.png), [Porcelain](screenshots/serial/serial-light-wide.png), [Midnight](screenshots/serial/serial-midnight-wide.png) and their `-compact` versions, [disconnected](screenshots/serial/serial-disconnected.png) and [refused](screenshots/serial/serial-refused.png).
+
+Limits: this PC has no COM port, so no real device was opened; reading, writing, flow control and DTR on hardware are unverified. Serial over SSH is not supported.
+
 ## Docker and monitoring over SSH (2026-12-11)
 
 `npm run check`, `npm test` (155 tests), `npm run verify:remote`, and as regression checks `npm run verify:docker` and `npm run verify:monitoring` passed. Benchmarks were not run (on request only). No ssh process starts until a block on a host is shown.

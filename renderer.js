@@ -54,6 +54,10 @@ function readList(key) {
   }
 }
 
+// xterm instances owned by other blocks (Serial), by pane id. They follow theme changes and the copy and
+// paste shortcuts, but are not shell sessions.
+const widgetTerminals = new Map();
+
 function activeSession(tab = active) {
   return terminals.get(tab?.current?.dataset.id);
 }
@@ -141,7 +145,7 @@ function applySettings() {
   for (const color of ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan']) {
     terminalTheme[color] = terminalTheme['bright' + color[0].toUpperCase() + color.slice(1)] = token('ansi-' + color);
   }
-  for (const { term, fit } of terminals.values()) {
+  for (const { term, fit } of [...terminals.values(), ...widgetTerminals.values()]) {
     term.options = terminalOptions();
     if (term.element.offsetWidth) fit.fit();
   }
@@ -626,6 +630,7 @@ function registerBuiltInWidgets() {
   registerGitWidget();
   registerDockerWidget();
   registerSshWidget();
+  registerSerialWidget();
   registerWidget('terminal', {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: terminalContext,
@@ -1501,7 +1506,7 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (!event.ctrlKey || !event.shiftKey || event.altKey) return;
-  const terminal = activeSession()?.term;
+  const terminal = (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term;
   if (event.code === 'KeyP') openPalette();
   else if (event.code === 'KeyJ') updateChromeSetting('zen', !settings.zen);
   else if (event.code === 'KeyB') toggleWidgetBar();

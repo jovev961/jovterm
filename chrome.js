@@ -60,6 +60,10 @@ const glyphs = {
   history: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/>',
   annotate: '<path d="M3 5.5h3M3 10h3M3 14.5h3M9 5.5h8M9 10h6M9 14.5h7"/>',
   docker: '<path d="M2.5 10.5h15c0 3.3-2.9 5.5-7 5.5s-8-2.2-8-5.5Z"/><path d="M5 10.5V8h3v2.5M8 8h3v2.5M8 8V5.5h3V8m0 0h3v2.5"/>',
+  // A DE-9 serial connector: the trapezoid shell with its pins.
+  serial: '<path d="M2.5 6h15l-1.6 8H4.1Z"/><path d="M6 9h.01M8.7 9h.01M11.3 9h.01M14 9h.01M7.3 11.5h.01M10 11.5h.01M12.7 11.5h.01"/>',
+  unplug: '<path d="M7 3.5v3M13 3.5v3M5 6.5h10v2.5a5 5 0 0 1-10 0Z"/><path d="M10 14v2.5M3.5 3.5l13 13"/>',
+  clear: '<path d="M4 5.5h12M8 5.5V4h4v1.5M5.5 5.5l.8 10.5h7.4l.8-10.5"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
 // Shells a container terminal may start; src/main/terminal.js accepts the same list.

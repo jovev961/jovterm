@@ -142,6 +142,21 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('docker:changed', listener);
     return () => ipcRenderer.removeListener('docker:changed', listener);
   },
+  serialList: () => ipcRenderer.invoke('serial:list'),
+  serialOpen: (id, options) => ipcRenderer.invoke('serial:open', id, options),
+  serialWrite: (id, base64) => ipcRenderer.invoke('serial:write', id, base64),
+  serialClose: id => ipcRenderer.invoke('serial:close', id),
+  // Data arrives as base64 so binary bytes survive; the block decodes it for the terminal.
+  onSerialData: callback => {
+    const listener = (_event, id, base64) => callback(id, base64);
+    ipcRenderer.on('serial:data', listener);
+    return () => ipcRenderer.removeListener('serial:data', listener);
+  },
+  onSerialClosed: callback => {
+    const listener = (_event, id, message) => callback(id, message);
+    ipcRenderer.on('serial:closed', listener);
+    return () => ipcRenderer.removeListener('serial:closed', listener);
+  },
   confirm: (kind, name, count) => ipcRenderer.invoke('dialog:confirm', kind, name, count),
   notify: (id, title, body) => ipcRenderer.invoke('notify:show', id, title, body),
   onNotificationClick: callback => {

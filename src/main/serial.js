@@ -1,9 +1,11 @@
 'use strict';
-const { spawn } = require('node:child_process');
+const childProcess = require('node:child_process');
 const { isId, powershellPath, encodeScript } = require('./util');
 
 const maxPorts = 8;
 const outputLimit = 64 * 1024;
+// Opening a port normally takes well under a second; a bridge that never answers is stopped.
+const openTimeout = 10000;
 
 // Bridges one serial port over stdin/stdout using base64 lines. The loop waits on
 // both the port read and stdin without polling, so an idle connection uses no CPU.
@@ -17,7 +19,8 @@ $port = New-Object IO.Ports.SerialPort $config[0], ([int]$config[1]), $parity, (
 $port.Handshake = [IO.Ports.Handshake]$config[5]
 $port.DtrEnable = $config[6] -eq '1'
 $port.RtsEnable = $config[6] -eq '1'
-try { $port.Open() } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 3 }
+# Failures go to stdout as one E line: PowerShell wraps stderr in CLIXML when it is redirected.
+try { $port.Open() } catch { [Console]::Out.WriteLine('E' + $_.Exception.Message); [Console]::Out.Flush(); exit 3 }
 $utf8 = New-Object Text.UTF8Encoding $false
 $out = New-Object IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
 $out.AutoFlush = $true
@@ -46,7 +49,8 @@ try {
     }
   }
 } catch {
-  [Console]::Error.WriteLine($_.Exception.InnerException.Message + $_.Exception.Message)
+  $problem = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+  $out.WriteLine('E' + $problem)
   exit 4
 } finally {
   $port.Close()
@@ -70,7 +74,7 @@ function settingsFor(options) {
   return [port.toUpperCase(), baud, dataBits, parity, stop, handshake, options?.dtr === false ? '0' : '1'].join(',');
 }
 
-module.exports = function registerSerial({ handle, send, helper }) {
+module.exports = function registerSerial({ handle, send, helper, spawn = childProcess.spawn, timeout = openTimeout }) {
   const connections = new Map();
 
   function close(id) {
@@ -78,6 +82,7 @@ module.exports = function registerSerial({ handle, send, helper }) {
     if (!entry) return;
     connections.delete(id);
     clearTimeout(entry.timer);
+    clearTimeout(entry.opening);
     try { entry.child.stdin.end(); } catch {}
     setTimeout(() => { if (entry.child.exitCode === null) entry.child.kill(); }, 1500).unref();
   }
@@ -105,8 +110,13 @@ module.exports = function registerSerial({ handle, send, helper }) {
       const child = spawn(powershellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodeScript(bridge)], {
         windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, JOVTERM_SERIAL: config },
       });
-      const entry = { child, port, chunks: [], length: 0, timer: undefined, opened: false, stderr: '' };
+      const entry = { child, port, chunks: [], length: 0, timer: undefined, opening: undefined, opened: false, stderr: '' };
       connections.set(id, entry);
+      entry.opening = setTimeout(() => {
+        if (entry.opened) return;
+        entry.problem = port + ' did not respond.';
+        child.kill();
+      }, timeout);
       let buffer = '';
       const flush = () => {
         entry.timer = undefined;
@@ -125,7 +135,11 @@ module.exports = function registerSerial({ handle, send, helper }) {
           buffer = buffer.slice(index + 1);
           if (line === 'OPEN') {
             entry.opened = true;
+            clearTimeout(entry.opening);
             resolve(port);
+          } else if (line[0] === 'E') {
+            entry.problem = line.slice(1, 500).replace(/[\x00-\x1f]/g, ' ').trim()
+              .replace(/^Exception calling "\w+" with "\d+" argument\(s\): "(.*)"$/, '$1');
           } else if (line[0] === 'D') {
             const bytes = Buffer.from(line.slice(1), 'base64');
             entry.chunks.push(bytes);
@@ -138,12 +152,19 @@ module.exports = function registerSerial({ handle, send, helper }) {
       child.stderr.setEncoding('utf8');
       child.stderr.on('data', chunk => { entry.stderr = (entry.stderr + chunk).slice(-2000); });
       child.stdin.on('error', () => {});
-      child.on('error', error => reject(error));
+      child.on('error', error => {
+        clearTimeout(entry.opening);
+        if (connections.get(id) === entry && !entry.opened) connections.delete(id);
+        reject(error);
+      });
       child.on('exit', code => {
         clearTimeout(entry.timer);
-        const message = entry.stderr.trim().split(/\r?\n/).pop() || '';
+        clearTimeout(entry.opening);
+        // stderr is a fallback; CLIXML progress records from PowerShell are not a message.
+        const fallback = entry.stderr.includes('CLIXML') || entry.stderr.includes('<Objs') ? '' : entry.stderr.trim().split(/\r?\n/).pop();
+        const message = entry.problem || fallback || '';
         if (!entry.opened) {
-          connections.delete(id);
+          if (connections.get(id) === entry) connections.delete(id);
           reject(new Error(message ? 'Could not open ' + port + '. ' + message : 'Could not open ' + port + '.'));
           return;
         }
