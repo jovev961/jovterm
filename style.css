@@ -1284,6 +1284,66 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
   .docker-block .ui-segmented > button { padding-inline: 4px; }
 }
 
+/* Network block: the process table's virtual list with its own columns, the adapter list and the check bar. */
+.network-toolbar { flex: none; display: flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2); border-bottom: 1px solid var(--edge); }
+.network-columns { display: grid; align-items: center; gap: var(--s2); padding-inline: var(--s2); font-variant-numeric: tabular-nums; }
+.network-table[data-view="ports"] .network-columns { grid-template-columns: 44px minmax(0, 1.3fr) minmax(0, 1fr) 56px; }
+.network-table[data-view="connections"] .network-columns { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 88px minmax(0, .9fr); }
+.network-table .process-header button { text-align: start; }
+.network-table[data-view="ports"] .process-header > :last-child button, .network-table[data-view="ports"] .process-row span:nth-child(4) { text-align: end; }
+.network-table .process-row span:not(:first-child) { text-align: start; }
+.network-table .process-row span:is(:nth-child(2), :nth-child(3)) { font-family: var(--mono); font-size: var(--text-section); }
+.network-table[data-view="ports"] .process-row span:nth-child(3) { font-family: inherit; font-size: inherit; }
+.network-table .process-row span:first-child { padding-inline-start: 0; color: var(--muted); font-size: var(--text-section); }
+.network-table .process-row[data-state="established"] span:nth-child(4) { color: var(--fg); }
+.network-table .process-row:not([data-state="established"]) span:nth-child(4) { color: var(--muted); }
+.network-details .network-detail-actions { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.network-probe { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); padding: var(--s1) var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); }
+.network-probe input[name="network-probe-host"] { flex: 1 1 140px; min-width: 0; font-family: var(--mono); }
+.network-probe input[name="network-probe-port"] { flex: 0 0 64px; width: 64px; font-family: var(--mono); }
+.network-probe button { min-height: var(--control-height); padding: 2px var(--s3); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.network-probe-results { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); min-height: 20px; font-variant-numeric: tabular-nums; }
+.network-probe-reply { padding: 1px 6px; border: 1px solid var(--edge); border-radius: var(--radius); font-family: var(--mono); font-size: var(--text-section); }
+.network-probe-reply[data-status="reply"] { border-color: color-mix(in srgb, var(--ansi-green) 55%, var(--edge)); color: var(--fg); }
+.network-probe-reply:not([data-status="reply"]) { border-color: color-mix(in srgb, var(--danger) 55%, var(--edge)); color: var(--danger); }
+.network-probe-summary { color: var(--muted); overflow-wrap: anywhere; }
+.network-probe-summary.error { color: var(--danger); }
+.network-interfaces { flex: 1; min-height: 0; overflow: auto; }
+.network-interfaces:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.network-widget > .widget-state { flex: 1; }
+.network-adapter { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--edge); }
+.network-adapter-heading { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.network-adapter h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); font-weight: 600; }
+.network-adapter-meta { flex: none; margin-inline-start: auto; color: var(--muted); }
+.network-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .55; }
+.network-adapter[data-status="up"] .network-dot { background: var(--ansi-green); opacity: 1; }
+.network-adapter > .monitor-detail { margin-top: 2px; }
+.network-adapter > .monitor-values { margin-top: var(--s1); }
+.network-adapter-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--s3); margin-top: var(--s1); font-size: var(--text-section); }
+.network-adapter-line { display: contents; }
+.network-adapter-line > span:first-child { color: var(--muted); }
+.network-adapter-line > span:last-child { font-family: var(--mono); overflow-wrap: anywhere; }
+.network-inactive > summary { padding: var(--s2) var(--s3); color: var(--muted); cursor: default; border-bottom: 1px solid var(--edge); }
+.network-inactive > summary:hover { color: var(--fg); background: var(--hover); }
+.network-inactive .network-adapter { opacity: .8; }
+@container (max-width: 640px) {
+  .network-block .pane-meta { display: none; }
+}
+@container (max-width: 480px) {
+  .network-table[data-view="connections"] .network-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 76px; }
+  .network-table[data-view="connections"] .network-columns > :is(:first-child, :nth-child(5)) { display: none; }
+  .network-table[data-view="ports"] .network-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 48px; }
+  .network-table[data-view="ports"] .network-columns > :first-child { display: none; }
+}
+@container (max-width: 340px) {
+  .network-table[data-view="connections"] .network-columns { grid-template-columns: minmax(0, 1fr) 76px; }
+  .network-table[data-view="connections"] .network-columns > :nth-child(2) { display: none; }
+  .network-table[data-view="ports"] .network-columns { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
+  .network-table[data-view="ports"] .network-columns > :nth-child(4) { display: none; }
+  .network-block .ui-segmented > button { padding-inline: 4px; }
+  .network-block .pane-search { display: none; }
+}
+
 /* SSH Hosts block: profiles on the left, the selected host's form, open actions and open blocks on the right. */
 .ssh-block .pane-title { flex: none; }
 .ssh-widget { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-size: var(--text-meta); }

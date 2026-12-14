@@ -19,6 +19,7 @@ const { createSshExec } = require('./src/main/ssh-exec');
 const registerSshConfig = require('./src/main/ssh-config');
 const registerSerial = require('./src/main/serial');
 const registerBrowser = require('./src/main/browser');
+const registerNetwork = require('./src/main/network');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -152,6 +153,8 @@ const docker = registerDocker({ handle, send, confirm, sshExec });
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
 const serial = registerSerial({ handle, send, helper: monitoringHelper });
+// Network block reachability checks; sockets and adapters come from the monitoring collector.
+const network = registerNetwork({ handle, send, sshExec, sshKeyFor: lease => monitoring.sshKeyFor(lease) });
 // Browser blocks: isolated web contents in their own partition, created only while the setting is on.
 const browser = registerBrowser({
   handle, send, confirm, getWindow: () => win,
@@ -194,13 +197,14 @@ app.whenReady().then(async () => {
       sshExec.stopAll();
       docker.stopAll();
       serial.stopAll();
+      network.stopAll();
       browser.stopAll();
       sftp.stopAll();
       monitoring.stopAll();
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); serial.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -220,6 +224,7 @@ app.whenReady().then(async () => {
     sshExec.stopAll();
     docker.stopAll();
     serial.stopAll();
+    network.stopAll();
     browser.stopAll();
     sftp.stopAll();
     askpass.stop();

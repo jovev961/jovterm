@@ -2,6 +2,149 @@
 const { spawn } = require('node:child_process');
 const { powershellPath, encodeScript } = require('./util');
 
+// Sockets and adapters for the Network block, compiled once per helper process on first use. The source is
+// too long for the helper's -EncodedCommand line, so `netRequest` sends it over stdin when the helper answers
+// `jovnet-missing`. The socket
+// tables come from iphlpapi (GetExtendedTcpTable / GetExtendedUdpTable) with numeric states, so the output
+// does not depend on the Windows display language the way netstat's does. Records end with \x1e and fields
+// are separated by tabs; text fields lose control characters. C# 5 only: Windows PowerShell compiles it.
+const netSource = String.raw`
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class JovNet {
+  [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int kind, uint reserved);
+  [DllImport("iphlpapi.dll")] static extern uint GetExtendedUdpTable(IntPtr table, ref int size, bool order, int family, int kind, uint reserved);
+  const int Limit = 8192;
+
+  static byte[] Table(bool tcp, int family) {
+    int size = 0;
+    for (int attempt = 0; attempt < 4; attempt++) {
+      IntPtr buffer = size > 0 ? Marshal.AllocHGlobal(size) : IntPtr.Zero;
+      try {
+        uint result = tcp ? GetExtendedTcpTable(buffer, ref size, false, family, 5, 0) : GetExtendedUdpTable(buffer, ref size, false, family, 1, 0);
+        if (result == 0 && buffer != IntPtr.Zero) {
+          byte[] data = new byte[size];
+          Marshal.Copy(buffer, data, 0, size);
+          return data;
+        }
+        if (result != 122) return new byte[0];
+      } finally {
+        if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+      }
+    }
+    return new byte[0];
+  }
+
+  static int Port(byte[] data, int offset) {
+    return (data[offset] << 8) | data[offset + 1];
+  }
+
+  static string Address(byte[] data, int offset, int length) {
+    byte[] bytes = new byte[length];
+    Array.Copy(data, offset, bytes, 0, length);
+    return new IPAddress(bytes).ToString();
+  }
+
+  static string Clean(string text) {
+    if (text == null) return "";
+    StringBuilder result = new StringBuilder(text.Length);
+    foreach (char c in text) result.Append(c < ' ' || c == (char)127 ? ' ' : c);
+    return result.ToString();
+  }
+
+  public static string Sockets() {
+    List<string[]> rows = new List<string[]>();
+    int[] families = { 2, 23 };
+    foreach (int family in families) {
+      bool six = family == 23;
+      byte[] tcp = Table(true, family);
+      int size = six ? 56 : 24;
+      int count = tcp.Length >= 4 ? (int)BitConverter.ToUInt32(tcp, 0) : 0;
+      for (int i = 0; i < count && rows.Count < Limit; i++) {
+        int o = 4 + i * size;
+        if (o + size > tcp.Length) break;
+        if (six) {
+          rows.Add(new string[] { "tcp6", Address(tcp, o, 16), Port(tcp, o + 20).ToString(), Address(tcp, o + 24, 16), Port(tcp, o + 44).ToString(),
+            BitConverter.ToUInt32(tcp, o + 48).ToString(), BitConverter.ToUInt32(tcp, o + 52).ToString() });
+        } else {
+          rows.Add(new string[] { "tcp", Address(tcp, o + 4, 4), Port(tcp, o + 8).ToString(), Address(tcp, o + 12, 4), Port(tcp, o + 16).ToString(),
+            BitConverter.ToUInt32(tcp, o).ToString(), BitConverter.ToUInt32(tcp, o + 20).ToString() });
+        }
+      }
+      byte[] udp = Table(false, family);
+      size = six ? 28 : 12;
+      count = udp.Length >= 4 ? (int)BitConverter.ToUInt32(udp, 0) : 0;
+      for (int i = 0; i < count && rows.Count < Limit; i++) {
+        int o = 4 + i * size;
+        if (o + size > udp.Length) break;
+        if (six) rows.Add(new string[] { "udp6", Address(udp, o, 16), Port(udp, o + 20).ToString(), "", "", "", BitConverter.ToUInt32(udp, o + 24).ToString() });
+        else rows.Add(new string[] { "udp", Address(udp, o, 4), Port(udp, o + 4).ToString(), "", "", "", BitConverter.ToUInt32(udp, o + 8).ToString() });
+      }
+    }
+    Dictionary<int, string> names = new Dictionary<int, string>();
+    foreach (Process process in Process.GetProcesses()) {
+      try { names[process.Id] = Clean(process.ProcessName); } catch { }
+      process.Dispose();
+    }
+    Dictionary<int, string> starts = new Dictionary<int, string>();
+    StringBuilder output = new StringBuilder(rows.Count * 64);
+    foreach (string[] row in rows) {
+      int pid = int.Parse(row[6]);
+      string name;
+      if (!names.TryGetValue(pid, out name)) name = "";
+      string started;
+      if (!starts.TryGetValue(pid, out started)) {
+        started = "";
+        if (pid > 4 && names.ContainsKey(pid)) {
+          try {
+            using (Process process = Process.GetProcessById(pid)) started = process.StartTime.ToFileTimeUtc().ToString();
+          } catch { }
+        }
+        starts[pid] = started;
+      }
+      output.Append(string.Join("\t", row)).Append('\t').Append(name).Append('\t').Append(started).Append((char)30);
+    }
+    return output.ToString();
+  }
+
+  public static string Interfaces() {
+    StringBuilder output = new StringBuilder();
+    int count = 0;
+    foreach (NetworkInterface item in NetworkInterface.GetAllNetworkInterfaces()) {
+      if (count++ >= 64) break;
+      string rx = "", tx = "", speed = "", mac = "";
+      List<string> addresses = new List<string>(), gateways = new List<string>(), dns = new List<string>();
+      try { IPInterfaceStatistics stats = item.GetIPStatistics(); rx = stats.BytesReceived.ToString(); tx = stats.BytesSent.ToString(); } catch { }
+      try { if (item.Speed > 0) speed = item.Speed.ToString(); } catch { }
+      try { mac = item.GetPhysicalAddress().ToString(); } catch { }
+      try {
+        IPInterfaceProperties properties = item.GetIPProperties();
+        foreach (UnicastIPAddressInformation address in properties.UnicastAddresses) {
+          if (addresses.Count < 32) addresses.Add(address.Address.ToString() + "/" + address.PrefixLength);
+        }
+        foreach (GatewayIPAddressInformation gateway in properties.GatewayAddresses) {
+          if (gateways.Count < 8) gateways.Add(gateway.Address.ToString());
+        }
+        foreach (IPAddress server in properties.DnsAddresses) {
+          if (dns.Count < 8) dns.Add(server.ToString());
+        }
+      } catch { }
+      output.Append(Clean(item.Id)).Append('\t').Append(Clean(item.Name)).Append('\t').Append(Clean(item.Description)).Append('\t')
+        .Append(item.NetworkInterfaceType.ToString()).Append('\t').Append(item.OperationalStatus.ToString()).Append('\t')
+        .Append(speed).Append('\t').Append(mac).Append('\t').Append(rx).Append('\t').Append(tx).Append('\t')
+        .Append(string.Join(",", addresses)).Append('\t').Append(string.Join(",", gateways)).Append('\t').Append(string.Join(",", dns)).Append((char)30);
+    }
+    return output.ToString();
+  }
+}
+`;
+
 // One long-lived Windows PowerShell process answers sampling requests that Node cannot
 // serve directly (network counters, disk throughput, process lists, serial port names).
 // It blocks on stdin between requests, so it uses no CPU while idle, and it is started
@@ -113,6 +256,14 @@ public static class JovProcess {
         }
         $target = $arg.Split(' ')
         $out = [JovProcess]::End([int]$target[0], [long]$target[1])
+      }
+      'netsource' {
+        if (-not ('JovNet' -as [type])) { Add-Type -ErrorAction Stop -TypeDefinition ($utf8.GetString([Convert]::FromBase64String($arg))) }
+        $out = 'ok'
+      }
+      { $_ -eq 'sockets' -or $_ -eq 'ifaces' } {
+        if (-not ('JovNet' -as [type])) { $out = 'jovnet-missing' }
+        elseif ($cmd -eq 'sockets') { $out = [JovNet]::Sockets() } else { $out = [JovNet]::Interfaces() }
       }
       'serial' {
         $names = @{}
@@ -227,4 +378,16 @@ function createHelper() {
   };
 }
 
-module.exports = { createHelper };
+const netSourceLine = 'netsource ' + Buffer.from(netSource, 'utf8').toString('base64');
+
+// A Network block request ('sockets' or 'ifaces'); the first one in a helper process compiles JovNet.
+async function netRequest(helper, command) {
+  let reply = await helper.request(command);
+  if (reply === 'jovnet-missing') {
+    if (await helper.request(netSourceLine, 30000) !== 'ok') throw new Error('Network tables are unavailable.');
+    reply = await helper.request(command);
+  }
+  return reply;
+}
+
+module.exports = { createHelper, netRequest, netSource };

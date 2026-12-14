@@ -2,8 +2,10 @@
 
 const os = require('node:os');
 const { isId } = require('./util');
+const { netRequest } = require('./helper');
+const { parseSockets, parseInterfaces, interfaceRates } = require('./network-data');
 
-const minimum = { cpu: 1000, hardware: 5000, memory: 1000, disk: 2000, network: 1000, gpu: 2000, processes: 2000 };
+const minimum = { cpu: 1000, hardware: 5000, memory: 1000, disk: 2000, network: 1000, gpu: 2000, processes: 2000, sockets: 2000, interfaces: 2000 };
 const nativeFields = new Set(Object.keys(minimum).filter(field => field !== 'cpu'));
 const percent = value => Math.max(0, Math.min(100, value));
 const numeric = value => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -102,6 +104,17 @@ function localProvider(helper, getAppPids) {
       if (field === 'gpu') {
         const utilization = numeric(await helper.request('gpu'));
         return { value: utilization == null ? null : percent(utilization) };
+      }
+      if (field === 'sockets') {
+        const rows = parseSockets(await netRequest(helper, 'sockets'));
+        const protectedPids = new Set(getAppPids());
+        return { value: rows.map(row => ({ ...row, canEnd: Boolean(row.started && row.pid > 4 && !protectedPids.has(row.pid)) })) };
+      }
+      if (field === 'interfaces') {
+        const raw = parseInterfaces(await netRequest(helper, 'ifaces'));
+        if (!raw.length) throw new Error('Network adapters unavailable.');
+        const time = performance.now();
+        return { raw, time, value: interfaceRates(previous?.raw, raw, time - previous?.time) };
       }
       const raw = parseProcesses(await helper.request('procs'));
       if (!raw.length) throw new Error('Process list unavailable.');
@@ -212,6 +225,19 @@ function createCollector({ provider, send }) {
       if (isId(id) && leases.delete(id)) schedule();
     },
     hasProcesses: id => leases.get(id)?.fields.has('processes'),
+    // A Network block may end a socket's process: its lease reads `sockets` and the row must be in the latest snapshot.
+    hasSockets: id => leases.get(id)?.fields.has('sockets'),
+    canEnd: id => Boolean(leases.get(id)?.fields.has('processes') || leases.get(id)?.fields.has('sockets')),
+    // The latest row for this pid and start time among the fields this lease reads.
+    findProcess(id, pid, started) {
+      const lease = leases.get(id);
+      for (const field of ['processes', 'sockets']) {
+        if (!lease?.fields.has(field)) continue;
+        const row = fields.get(field)?.result?.value?.find(item => item.pid === pid && item.started === started);
+        if (row) return row;
+      }
+      return undefined;
+    },
     latest: field => fields.get(field)?.result?.value,
     stopAll() { leases.clear(); schedule(); },
     stats: () => ({ leases: leases.size, timer: Boolean(timer), running, queries: { ...queries } }),
@@ -294,8 +320,8 @@ module.exports = function registerMetrics({ handle, send, helper, getAppPids, co
   // On an SSH host: the row must be in the latest snapshot and the user's own; the reader checks the start
   // time again just before kill -TERM.
   async function endRemote(remote, lease, pid, started) {
-    const allowed = () => remotes.get(remote.key)?.collector === remote.collector && remote.collector.hasProcesses(lease);
-    const row = remote.collector.latest('processes')?.find(item => item.pid === pid && item.started === started);
+    const allowed = () => remotes.get(remote.key)?.collector === remote.collector && remote.collector.canEnd(lease);
+    const row = remote.collector.findProcess(lease, pid, started);
     if (!row) throw new Error('The process has already exited or its PID was reused.');
     if (!row.canEnd) throw new Error('Only your own processes on ' + remote.name + ' can be ended.');
     if (!await confirmEnd(row.name + ' on ' + remote.name, pid) || !allowed()) return false;
@@ -309,7 +335,7 @@ module.exports = function registerMetrics({ handle, send, helper, getAppPids, co
     const key = subscriptions.get(lease);
     const remote = key ? { key, ...remotes.get(key) } : undefined;
     const owner = remote?.collector || collector;
-    if (!owner.hasProcesses(lease) || !Number.isInteger(pid) || pid <= (remote ? 1 : 4) || pid > 0x7fffffff ||
+    if (!owner.canEnd(lease) || !Number.isInteger(pid) || pid <= (remote ? 1 : 4) || pid > 0x7fffffff ||
         typeof started !== 'string' || !/^\d{1,20}$/.test(started)) throw new Error('Choose an available process to end.');
     if (confirming) return false;
     if (remote) {
@@ -317,9 +343,11 @@ module.exports = function registerMetrics({ handle, send, helper, getAppPids, co
       try { return await endRemote(remote, lease, pid, started); } finally { confirming = false; }
     }
     function allowed() {
-      return collector.hasProcesses(lease) && !getAppPids().includes(pid);
+      return collector.canEnd(lease) && !getAppPids().includes(pid);
     }
     if (!allowed()) throw new Error('JovTerm protects its own processes and terminals.');
+    // A Network block ends only a process that owns a socket in its latest snapshot.
+    if (!collector.hasProcesses(lease) && !collector.findProcess(lease, pid, started)) throw new Error('The process has already exited or its PID was reused.');
     confirming = true;
     try {
       const [name, creation] = (await helper.request('proc ' + pid)).split('\t');
@@ -345,6 +373,8 @@ module.exports = function registerMetrics({ handle, send, helper, getAppPids, co
       for (const lease of remoteBlocks.keys()) ssh()?.release(lease);
       remoteBlocks.clear();
     },
+    // The SSH host key of a monitoring block's connection lease, for the Network block's probes.
+    sshKeyFor: lease => (isId(lease) && remoteBlocks.get(lease)?.key) || null,
     remoteStats: () => ({
       hosts: remotes.size, blocks: remoteBlocks.size, subscriptions: subscriptions.size,
       readers: [...remotes.values()].filter(remote => remote.provider.stats().open).length,

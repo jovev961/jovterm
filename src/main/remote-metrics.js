@@ -2,6 +2,7 @@
 const { posixQuote } = require('./util');
 const { toolProbeCommand, parseToolProbe } = require('./ssh-exec');
 const { cpuUsage, counterRates, processRates } = require('./metrics');
+const { parseRemoteSockets, parseRemoteInterfaces, interfaceRates } = require('./network-data');
 
 // System Monitor and Process Manager on a Linux host over SSH. One persistent ssh process per host runs the
 // constant reader below, which answers one request per line from /proc, /sys and df, like the local
@@ -30,6 +31,18 @@ const reader = [
   'net) cat /proc/net/dev ;;',
   `hw) grep -m 1 -i "^cpu mhz" /proc/cpuinfo 2>/dev/null; echo ${split}; cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null ;;`,
   `procs) grep "^btime" /proc/stat; grep -c "^cpu[0-9]" /proc/stat; echo ${split}; cat /proc/[0-9]*/stat 2>/dev/null; echo ${split}; grep -H "^Uid:" /proc/[0-9]*/status 2>/dev/null ;;`,
+  // Network block: the socket tables, then each socket's process from the fd links the user can read
+  // (`O pid inode`), with one `S uid stat` line per such process for its name and start time.
+  'sockets) for f in tcp tcp6 udp udp6; do echo "jovterm-file $f"; cat /proc/net/$f 2>/dev/null; done;',
+  `echo ${split}; ls -l /proc/[0-9]*/fd 2>/dev/null | while IFS= read -r l; do case $l in`,
+  '/proc/*/fd:) p=${l#/proc/}; p=${p%%/*}; s= ;;',
+  '*"socket:["*) i=${l##*socket:[}; echo "O $p ${i%]}";',
+  'if [ -z "$s" ]; then s=1; u=; while read -r k v r; do if [ "$k" = Uid: ]; then u=$v; break; fi; done < /proc/$p/status;',
+  't=; read -r t < /proc/$p/stat; [ -n "$t" ] && echo "S $u $t"; fi ;;',
+  'esac; done 2>/dev/null ;;',
+  `ifaces) cat /proc/net/dev; echo ${split}; ip -o addr show 2>/dev/null; echo ${split}; ip route show default 2>/dev/null; ip -6 route show default 2>/dev/null;`,
+  `echo ${split}; grep -H . /sys/class/net/*/operstate /sys/class/net/*/address /sys/class/net/*/speed /sys/class/net/*/type 2>/dev/null;`,
+  `echo ${split}; grep "^nameserver" /etc/resolv.conf 2>/dev/null ;;`,
   'esac;',
   'echo "jovterm-end $id";',
   'done',
@@ -274,6 +287,12 @@ function remoteProvider({ sshExec, key, info }) {
       }
       if (field === 'hardware') return { value: parseHardware(await request('hw', [], signal)) };
       if (field === 'gpu') return { value: null };
+      if (field === 'sockets') return { value: parseRemoteSockets(await request('sockets', [], signal), info) };
+      if (field === 'interfaces') {
+        const raw = parseRemoteInterfaces(await request('ifaces', [], signal));
+        const time = performance.now();
+        return { raw, time, value: interfaceRates(previous?.raw, raw, time - previous?.time) };
+      }
       const { rows, cores } = parseProcesses(await request('procs', [], signal), info);
       if (!rows.length) throw new Error('Process list unavailable.');
       const time = performance.now();

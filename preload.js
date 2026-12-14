@@ -157,6 +157,14 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('serial:closed', listener);
     return () => ipcRenderer.removeListener('serial:closed', listener);
   },
+  // Network block reachability checks; `target` is null for this PC or the block's monitoring lease.
+  networkProbe: (id, target, kind, host, port) => ipcRenderer.invoke('network:probe', id, target ?? null, kind, host, port ?? null),
+  networkCancel: id => ipcRenderer.invoke('network:cancel', id),
+  onNetworkProbeReply: callback => {
+    const listener = (_event, id, reply) => callback(id, reply);
+    ipcRenderer.on('network:probe-reply', listener);
+    return () => ipcRenderer.removeListener('network:probe-reply', listener);
+  },
   // Browser blocks: main owns each page's web contents; the block sends its area and its controls.
   browserEnable: on => ipcRenderer.invoke('browser:enable', on),
   browserOpen: (id, url, options) => ipcRenderer.invoke('browser:open', id, url, options),

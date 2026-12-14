@@ -130,7 +130,7 @@ function monitoringLease({ record, signal }, fields, receive, onError) {
   }
 
   return {
-    resume, suspend, update,
+    resume, suspend, update, connection,
     end: row => window.jov.endProcess(id, row.pid, row.started),
   };
 }
