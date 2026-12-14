@@ -25,6 +25,17 @@ const knownLimit = 4000;
 const statusAge = 60000;
 const titleLimit = 256;
 const bodyLimit = 65536;
+// Pull request files: GitHub lists at most 3,000 files; the block reads 300 and keeps patches up to 512 KiB.
+const fileLimit = 300;
+const filePage = 100;
+const patchLimit = 512 * 1024;
+const reviewLimit = 20;
+const threadsQuery = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid ' +
+  'reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine diffSide viewerCanResolve viewerCanUnresolve ' +
+  'comments(first:50){nodes{databaseId author{login} body createdAt url}}}}}}}';
+const resolveQuery = 'mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}';
+const unresolveQuery = 'mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{isResolved}}}';
+const reviewEvents = { comment: '--comment', approve: '--approve', 'request-changes': '--request-changes' };
 const permissions = ['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE', 'READ'];
 const writers = new Set(['ADMIN', 'MAINTAIN', 'WRITE']);
 const pullFields = 'number,title,author,isDraft,state,headRefName,baseRefName,updatedAt,url,reviewDecision,labels,statusCheckRollup,headRefOid,isCrossRepository';
@@ -250,6 +261,76 @@ function runDetail(row) {
   return { ...base, jobs };
 }
 
+// A pull request file's unified patch (GitHub sends it without file headers) → rows with old and new line
+// numbers. GitHub anchors review comments to a line number on a side: LEFT for the old file, RIGHT for the new.
+function patchLines(patch) {
+  const rows = [];
+  if (typeof patch !== 'string') return rows;
+  let oldLine = 0;
+  let newLine = 0;
+  for (const raw of patch.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(raw);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      rows.push({ kind: 'hunk', old: null, new: null, text: raw });
+    } else if (!rows.length) {
+      continue;
+    } else if (raw.startsWith('+')) {
+      rows.push({ kind: 'add', old: null, new: newLine++, text: raw.slice(1) });
+    } else if (raw.startsWith('-')) {
+      rows.push({ kind: 'del', old: oldLine++, new: null, text: raw.slice(1) });
+    } else if (raw.startsWith('\\')) {
+      rows.push({ kind: 'note', old: null, new: null, text: raw.slice(1).trim() });
+    } else if (raw.startsWith(' ') || raw === '') {
+      rows.push({ kind: 'context', old: oldLine++, new: newLine++, text: raw.slice(1) });
+    }
+  }
+  return rows;
+}
+
+// The lines a review comment may target on each side of one patch.
+function commentableLines(patch) {
+  const left = new Set();
+  const right = new Set();
+  for (const row of patchLines(patch)) {
+    if (row.old != null) left.add(row.old);
+    if (row.new != null) right.add(row.new);
+  }
+  return { LEFT: left, RIGHT: right };
+}
+
+const fileStates = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
+
+function pullFile(row) {
+  const file = text(row?.filename, 4096);
+  if (!file || file.includes('\0')) return null;
+  const patch = typeof row.patch === 'string' && row.patch.length <= patchLimit ? row.patch : null;
+  return {
+    path: file, previous: text(row.previous_filename, 4096), status: fileStates.has(row.status) ? row.status : 'modified',
+    additions: Number.isSafeInteger(row.additions) ? row.additions : 0, deletions: Number.isSafeInteger(row.deletions) ? row.deletions : 0,
+    // No patch: a binary file, a rename without changes, or a diff GitHub or JovTerm found too large.
+    patch, large: typeof row.patch === 'string' && row.patch.length > patchLimit,
+  };
+}
+
+const threadId = value => (typeof value === 'string' && /^[A-Za-z0-9_=-]{1,200}$/.test(value) ? value : null);
+
+function reviewThread(node) {
+  const id = threadId(node?.id);
+  if (!id) return null;
+  const side = node.diffSide === 'LEFT' ? 'LEFT' : 'RIGHT';
+  return {
+    id, resolved: node.isResolved === true, outdated: node.isOutdated === true, path: text(node.path, 4096), side,
+    line: Number.isSafeInteger(node.line) ? node.line : null, originalLine: Number.isSafeInteger(node.originalLine) ? node.originalLine : null,
+    canResolve: node.viewerCanResolve !== false, canUnresolve: node.viewerCanUnresolve !== false,
+    comments: (Array.isArray(node.comments?.nodes) ? node.comments.nodes : []).slice(0, 50).map(comment => ({
+      id: Number.isSafeInteger(comment?.databaseId) ? comment.databaseId : null, author: login(comment?.author), body: text(comment?.body, 16384),
+      created: time(comment?.createdAt), url: link(comment?.url),
+    })).filter(comment => comment.id),
+  };
+}
+
 // Keeps the last `limit` bytes of a stream, then decodes them from the first whole line.
 class TailBuffer {
   constructor(limit) {
@@ -398,7 +479,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const chosen = (preferred && parsed.find(item => item.name === preferred)) || chooseRemote(github.length ? github : parsed, { tracked });
     const { host, owner, name } = chosen.repo;
     const slug = host + '/' + owner + '/' + name;
-    const known = entry?.slug === slug ? entry.known : { pulls: new Map(), issues: new Map(), runs: new Map() };
+    const known = entry?.slug === slug ? entry.known : { pulls: new Map(), issues: new Map(), runs: new Map(), reviews: new Map() };
     entry = {
       root, key, preferred, remote: chosen.name, remotes: parsed.map(item => item.name), host, owner, name, slug, branch,
       known, status: entry?.slug === slug ? entry.status : null, statusAt: entry?.slug === slug ? entry.statusAt : 0, used: now(),
@@ -708,6 +789,112 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     return true;
   });
 
+  // ---- Review: changed files, review threads and comments on diff lines ----
+
+  const api = entry => ['api', '--hostname=' + entry.host];
+  const pullPath = (entry, number) => 'repos/' + entry.owner + '/' + entry.name + '/pulls/' + number;
+
+  async function reviewFiles(entry, number) {
+    const files = [];
+    let more = false;
+    for (let page = 1; ; page++) {
+      const rows = listOf((await gh([...api(entry), pullPath(entry, number) + '/files?per_page=' + filePage + '&page=' + page], { maxBuffer: 4 * outputLimit })).stdout);
+      files.push(...rows.map(pullFile).filter(Boolean));
+      if (rows.length < filePage) break;
+      if (files.length >= fileLimit) { more = true; break; }
+    }
+    return { files: files.slice(0, fileLimit), more };
+  }
+
+  async function reviewThreads(entry, number) {
+    const args = [...api(entry), 'graphql', '--raw-field=query=' + threadsQuery, '--raw-field=owner=' + entry.owner, '--raw-field=name=' + entry.name, '--field=number=' + number];
+    const pull = parseJson((await gh(args)).stdout)?.data?.repository?.pullRequest;
+    if (!pull) throw new Error('NOTFOUND: GitHub did not return pull request #' + number + '.');
+    const threads = (Array.isArray(pull.reviewThreads?.nodes) ? pull.reviewThreads.nodes : []).slice(0, 100).map(reviewThread).filter(Boolean);
+    return { headOid: /^[0-9a-f]{40}$/.test(pull.headRefOid) ? pull.headRefOid : '', threads };
+  }
+
+  // Files and threads, or threads alone after a comment. The latest reading bounds what can be commented on.
+  handle('github:pull-review', async (directory, number, options) => {
+    const value = itemNumber(number);
+    if (!value) throw new Error('Choose a pull request.');
+    const entry = await resolve(directory);
+    if (!entry.known.pulls.has(value)) throw refuse();
+    const previous = entry.known.reviews.get(value);
+    const withFiles = options?.files !== false || !previous;
+    const [listing, { headOid, threads }] = await Promise.all([withFiles ? reviewFiles(entry, value) : null, reviewThreads(entry, value)]);
+    const review = {
+      headOid,
+      files: listing ? new Map(listing.files.map(file => [file.path, commentableLines(file.patch)])) : previous.files,
+      comments: new Set(threads.flatMap(thread => thread.comments.map(comment => comment.id))),
+      threads: new Map(threads.map(thread => [thread.id, thread])),
+    };
+    entry.known.reviews.delete(value);
+    entry.known.reviews.set(value, review);
+    if (entry.known.reviews.size > reviewLimit) entry.known.reviews.delete(entry.known.reviews.keys().next().value);
+    return { headOid, threads, ...(listing ? { files: listing.files, more: listing.more } : {}) };
+  });
+
+  function reviewOf(entry, value) {
+    const review = value && entry.known.reviews.get(value);
+    if (!review || !/^[0-9a-f]{40}$/.test(review.headOid)) throw refuse();
+    return review;
+  }
+
+  handle('github:review-comment', async (directory, number, request) => {
+    const value = itemNumber(number);
+    const message = bodyText(request?.body, true);
+    const side = request?.side === 'LEFT' ? 'LEFT' : request?.side === 'RIGHT' ? 'RIGHT' : null;
+    const line = Number.isSafeInteger(request?.line) && request.line >= 1 ? request.line : null;
+    if (!value || !side || !line || typeof request?.path !== 'string') throw new Error('Choose a line of the diff.');
+    if (message == null) throw new Error('Write a comment of up to 65,536 characters.');
+    const entry = await resolve(directory);
+    const review = reviewOf(entry, value);
+    if (!review.files.get(request.path)?.[side].has(line)) throw refuse();
+    const payload = JSON.stringify({ body: message, commit_id: review.headOid, path: request.path, line, side });
+    await queued(entry, () => gh([...api(entry), '--method=POST', pullPath(entry, value) + '/comments', '--input=-'], { input: payload, timeout: writeTimeout }));
+    return true;
+  });
+
+  handle('github:review-reply', async (directory, number, commentId, body) => {
+    const value = itemNumber(number);
+    const message = bodyText(body, true);
+    if (!value || !Number.isSafeInteger(commentId) || commentId < 1) throw new Error('Choose a comment.');
+    if (message == null) throw new Error('Write a reply of up to 65,536 characters.');
+    const entry = await resolve(directory);
+    if (!reviewOf(entry, value).comments.has(commentId)) throw refuse();
+    await queued(entry, () => gh([...api(entry), '--method=POST', pullPath(entry, value) + '/comments/' + commentId + '/replies', '--input=-'], {
+      input: JSON.stringify({ body: message }), timeout: writeTimeout,
+    }));
+    return true;
+  });
+
+  handle('github:review-resolve', async (directory, number, id, resolved) => {
+    const value = itemNumber(number);
+    if (!value || !threadId(id) || typeof resolved !== 'boolean') throw new Error('Choose a review thread.');
+    const entry = await resolve(directory);
+    const thread = reviewOf(entry, value).threads.get(id);
+    if (!thread || thread.resolved === resolved) throw refuse();
+    await queued(entry, () => gh([...api(entry), 'graphql', '--raw-field=query=' + (resolved ? resolveQuery : unresolveQuery), '--raw-field=id=' + id], { timeout: writeTimeout }));
+    thread.resolved = resolved;
+    return true;
+  });
+
+  // Submits a review: a comment, an approval or a request for changes. Approve and Request Changes confirm.
+  handle('github:review-submit', async (directory, number, request) => {
+    const value = itemNumber(number);
+    const event = request?.event;
+    if (!value || typeof event !== 'string' || !Object.hasOwn(reviewEvents, event)) throw new Error('Choose a review action.');
+    const message = bodyText(request?.body ?? '', event !== 'approve');
+    if (message == null) throw new Error(event === 'approve' ? 'The review can have at most 65,536 characters.' : 'Write a review summary of up to 65,536 characters.');
+    const entry = await resolve(directory);
+    const pull = entry.known.pulls.get(value);
+    if (!pull || pull.state !== 'open') throw refuse();
+    if (event !== 'comment' && !(await ask(event === 'approve' ? 'github-approve' : 'github-request-changes', '#' + value + ' ' + pull.title))) return false;
+    await queued(entry, () => gh(['pr', 'review', String(value), '--repo=' + entry.slug, reviewEvents[event], '--body-file=-'], { input: message, timeout: writeTimeout }));
+    return true;
+  });
+
   return {
     stopAll() {
       for (const operation of operations.values()) operation.cancel();
@@ -722,5 +909,5 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
 Object.assign(module.exports, {
   parseGithubUrl, parseRemoteConfig, chooseRemote, isGithubHost, ghError, itemNumber, runId, title, bodyText, labels, checksSummary,
   pullRequest, issue, workflowRun, pullDetail, issueDetail, runDetail, TailBuffer, cleanLog, installPaths, ghEnvironment,
-  pullFilters, issueFilters, mergeMethods,
+  pullFilters, issueFilters, mergeMethods, patchLines, commentableLines, pullFile, reviewThread, threadId, fileLimit, patchLimit,
 });

@@ -6,7 +6,7 @@ const registerGithub = require('../src/main/github');
 const { confirmation } = require('../src/main/confirm');
 const {
   parseGithubUrl, parseRemoteConfig, chooseRemote, ghError, itemNumber, runId, title, bodyText, labels, checksSummary,
-  pullRequest, workflowRun, pullDetail, TailBuffer, cleanLog, installPaths, ghEnvironment,
+  pullRequest, workflowRun, pullDetail, TailBuffer, cleanLog, installPaths, ghEnvironment, patchLines, commentableLines, pullFile, reviewThread,
 } = registerGithub;
 
 const root = 'C:\\work\\shop';
@@ -56,7 +56,7 @@ function service({ which = async () => 'C:\\gh.exe', exists = async () => false,
       run: async (file, args, options) => {
         runs.push({ file, args, cwd: options.cwd, input: options.input, env: options.env });
         const key = args[0] === '--version' ? '--version' : args.slice(0, 2).join(' ');
-        const output = outputs[key];
+        const output = typeof outputs[key] === 'function' ? outputs[key](args, options) : outputs[key];
         if (output instanceof Error) throw output;
         if (output !== undefined) return { stdout: typeof output === 'string' ? output : JSON.stringify(output), stderr: '' };
         if (key === '--version') return { stdout: 'gh version 2.63.0 (2024-11-27)\n', stderr: '' };
@@ -382,4 +382,131 @@ test('GitHub confirmations are worded by main with Cancel focused', () => {
     assert.match(options.message, /#12 Fix login/);
   }
   assert.equal(confirmation('github-merge', '#1 x').buttons[1], 'Merge');
+});
+
+// ---- Files changed and review comments ----
+
+const patch = '@@ -1,3 +1,4 @@ function login\n const a = 1;\n-const b = 2;\n+const b = 3;\n+const c = 4;\n const d = 5;\n\\ No newline at end of file';
+
+test('patches become rows with old and new line numbers', () => {
+  const rows = patchLines(patch);
+  assert.deepEqual(rows.map(row => [row.kind, row.old, row.new]), [
+    ['hunk', null, null], ['context', 1, 1], ['del', 2, null], ['add', null, 2], ['add', null, 3], ['context', 3, 4], ['note', null, null],
+  ]);
+  assert.equal(rows[2].text, 'const b = 2;');
+  const lines = commentableLines(patch);
+  assert.deepEqual([...lines.LEFT], [1, 2, 3]);
+  assert.deepEqual([...lines.RIGHT], [1, 2, 3, 4]);
+  assert.deepEqual(patchLines(null), []);
+  assert.deepEqual(patchLines('not a patch\n+x'), []);
+  // A second hunk restarts the numbers; a trailing newline is not an extra line.
+  assert.deepEqual(patchLines('@@ -10 +20 @@\n x\n@@ -40,2 +50,2 @@\n y\n').map(row => [row.old, row.new]), [[null, null], [10, 20], [null, null], [40, 50]]);
+});
+
+test('changed files and review threads are bounded and typed', () => {
+  assert.equal(pullFile({ filename: 'a.js', status: 'modified', additions: 1, deletions: 2, patch }).patch, patch);
+  const big = pullFile({ filename: 'big.json', status: 'modified', patch: 'x'.repeat(registerGithub.patchLimit + 1) });
+  assert.equal(big.patch, null);
+  assert.equal(big.large, true);
+  assert.equal(pullFile({ filename: 'logo.png', status: 'added' }).large, false);
+  assert.equal(pullFile({ status: 'added' }), null);
+  assert.equal(pullFile({ filename: 'x', status: 'exploded' }).status, 'modified');
+  const thread = reviewThread({ id: 'PRRT_1', diffSide: 'LEFT', line: 2, path: 'a.js', comments: { nodes: [{ databaseId: 5, author: { login: 'mona' }, body: 'Why?', url: 'javascript:alert(1)' }, { body: 'no id' }] } });
+  assert.equal(thread.side, 'LEFT');
+  assert.equal(thread.comments.length, 1);
+  assert.equal(thread.comments[0].url, '');
+  assert.equal(reviewThread({ id: 'bad id!' }), null);
+});
+
+function reviewService(extra = {}) {
+  const files = page => Array.from({ length: page < 4 ? 100 : 0 }, (_, i) => ({ filename: 'src/f' + page + '-' + i + '.js', status: 'modified', additions: 2, deletions: 1, patch }));
+  const threads = {
+    data: { repository: { pullRequest: { headRefOid: oid, reviewThreads: { nodes: [
+      { id: 'PRRT_1', isResolved: false, path: 'src/f1-0.js', line: 2, diffSide: 'RIGHT', comments: { nodes: [{ databaseId: 77, author: { login: 'mona' }, body: 'Hmm' }] } },
+    ] } } } },
+  };
+  return service({
+    ...extra,
+    outputs: {
+      'api --hostname=github.com': args => {
+        if (args.includes('graphql')) return args.some(arg => arg.startsWith('--raw-field=query=mutation')) ? '{}' : threads;
+        const page = Number(/page=(\d+)$/.exec(args[2])?.[1]);
+        return Number.isFinite(page) ? files(page) : '{}';
+      },
+      ...extra.outputs,
+    },
+  });
+}
+
+test('Files changed reads at most 300 files and the review threads', async () => {
+  const { call, runs } = reviewService();
+  await call('github:pulls', root, 'open');
+  await assert.rejects(call('github:pull-review', root, 99), /Refresh the list/);
+  const result = await call('github:pull-review', root, 12);
+  assert.equal(result.files.length, 300);
+  assert.equal(result.more, true);
+  assert.equal(result.headOid, oid);
+  assert.equal(result.threads[0].comments[0].id, 77);
+  const pages = runs.filter(run => run.args[0] === 'api' && run.args[2]?.startsWith('repos/'));
+  assert.deepEqual(pages.map(run => run.args[2]), [1, 2, 3].map(page => 'repos/octo/shop/pulls/12/files?per_page=100&page=' + page));
+  const query = runs.find(run => run.args.includes('graphql'));
+  assert.ok(query.args.includes('--field=number=12'));
+  assert.ok(query.args.includes('--raw-field=owner=octo'));
+  // Threads alone after a comment.
+  const before = runs.length;
+  const again = await call('github:pull-review', root, 12, { files: false });
+  assert.equal(again.files, undefined);
+  assert.equal(runs.length - before, 1);
+});
+
+test('line comments, replies and resolutions accept only what the latest reading listed', async () => {
+  const { call, runs, prompts } = reviewService();
+  await call('github:pulls', root, 'open');
+  const comment = { path: 'src/f1-0.js', side: 'RIGHT', line: 3, body: 'Use a constant.' };
+  await assert.rejects(call('github:review-comment', root, 12, comment), /Refresh the list/);
+  await call('github:pull-review', root, 12);
+  await assert.rejects(call('github:review-comment', root, 12, { ...comment, line: 9 }), /Refresh the list/);
+  await assert.rejects(call('github:review-comment', root, 12, { ...comment, side: 'LEFT', line: 4 }), /Refresh the list/);
+  await assert.rejects(call('github:review-comment', root, 12, { ...comment, path: 'other.js' }), /Refresh the list/);
+  await assert.rejects(call('github:review-comment', root, 12, { ...comment, body: '  ' }), /Write a comment/);
+  await assert.rejects(call('github:review-comment', root, 12, { ...comment, side: 'UP' }), /Choose a line/);
+  assert.equal(await call('github:review-comment', root, 12, comment), true);
+  const post = runs.at(-1);
+  assert.deepEqual(post.args, ['api', '--hostname=github.com', '--method=POST', 'repos/octo/shop/pulls/12/comments', '--input=-']);
+  assert.deepEqual(JSON.parse(post.input), { body: 'Use a constant.', commit_id: oid, path: 'src/f1-0.js', line: 3, side: 'RIGHT' });
+  assert.equal(await call('github:review-comment', root, 12, { ...comment, side: 'LEFT', line: 2 }), true);
+
+  await assert.rejects(call('github:review-reply', root, 12, 78, 'Agreed'), /Refresh the list/);
+  assert.equal(await call('github:review-reply', root, 12, 77, 'Agreed'), true);
+  assert.equal(runs.at(-1).args[3], 'repos/octo/shop/pulls/12/comments/77/replies');
+  assert.deepEqual(JSON.parse(runs.at(-1).input), { body: 'Agreed' });
+
+  await assert.rejects(call('github:review-resolve', root, 12, 'PRRT_2', true), /Refresh the list/);
+  await assert.rejects(call('github:review-resolve', root, 12, 'PRRT_1', false), /Refresh the list/);
+  assert.equal(await call('github:review-resolve', root, 12, 'PRRT_1', true), true);
+  assert.ok(runs.at(-1).args.includes('--raw-field=id=PRRT_1'));
+  assert.ok(runs.at(-1).args.some(arg => arg.includes('resolveReviewThread')));
+  await assert.rejects(call('github:review-resolve', root, 12, 'PRRT_1', true), /Refresh the list/);
+  assert.equal(prompts.length, 0);
+});
+
+test('reviews: Approve and Request Changes confirm, a comment needs a summary', async () => {
+  let answer = false;
+  const { call, runs, prompts } = reviewService({ confirm: async () => answer });
+  await call('github:pulls', root, 'open');
+  await assert.rejects(call('github:review-submit', root, 12, { event: 'merge' }), /Choose a review action/);
+  await assert.rejects(call('github:review-submit', root, 12, { event: 'comment', body: ' ' }), /Write a review summary/);
+  await assert.rejects(call('github:review-submit', root, 99, { event: 'comment', body: 'x' }), /Refresh the list/);
+  assert.equal(await call('github:review-submit', root, 12, { event: 'approve' }), false);
+  assert.deepEqual(prompts.at(-1), ['github-approve', '#12 Fix login']);
+  assert.equal(runs.some(run => run.args[1] === 'review'), false);
+  answer = true;
+  assert.equal(await call('github:review-submit', root, 12, { event: 'request-changes', body: 'Please add tests.' }), true);
+  assert.equal(prompts.at(-1)[0], 'github-request-changes');
+  assert.deepEqual(runs.at(-1).args, ['pr', 'review', '12', '--repo=github.com/octo/shop', '--request-changes', '--body-file=-']);
+  assert.equal(runs.at(-1).input, 'Please add tests.');
+  const before = prompts.length;
+  assert.equal(await call('github:review-submit', root, 12, { event: 'comment', body: 'Looks fine.' }), true);
+  assert.equal(prompts.length, before);
+  for (const kind of ['github-approve', 'github-request-changes']) assert.ok(confirmation(kind, '#12 Fix login'), kind);
 });

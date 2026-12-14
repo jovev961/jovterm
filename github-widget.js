@@ -162,7 +162,16 @@ function initializeGithub({ tab, pane, record, signal }) {
   form.setAttribute('aria-label', 'New pull request');
   form.hidden = true;
   body.append(list, details, form);
-  host.append(panel.element, body, status.element);
+  // Files changed for one pull request: fills the block in place of the list until Back.
+  const review = githubReview({
+    signal, status, openUrl: url => openUrl(url), markdown: (text, empty) => markdown(text, empty),
+    onClose: () => {
+      body.hidden = false;
+      renderDetails();
+      list.focus({ preventScroll: true });
+    },
+  });
+  host.append(panel.element, body, review.element, status.element);
   pane.append(host);
 
   let visible = false;
@@ -208,6 +217,7 @@ function initializeGithub({ tab, pane, record, signal }) {
 
   function setView(view) {
     if (!githubFilters[view]) return;
+    review.close();
     if (config.view !== view) {
       config.view = view;
       switcher.set(view);
@@ -552,7 +562,8 @@ function initializeGithub({ tab, pane, record, signal }) {
       }
       fact(facts, 'Labels', item.labels?.map(label => label.name).join(', '));
       fact(facts, 'Updated', githubAge(item.updated));
-      actions.append(action('Open in Browser', () => openUrl(item.url), 'Open #' + item.number + ' on GitHub', 'primary'), action('Copy Link', () => copyValue(item.url, 'link')));
+      actions.append(action('Open in Browser', () => openUrl(item.url), 'Open #' + item.number + ' on GitHub', 'primary'),
+        action('Files Changed', () => openReview(item), 'Show the diff and review comments (Ctrl+Alt+F)'), action('Copy Link', () => copyValue(item.url, 'link')));
       if (item.state === 'open') {
         actions.append(action('Check Out', () => checkout(item), 'Check out ' + item.head + ' in ' + (info?.root || 'the repository')));
         if (canWrite) actions.append(action('Merge…', () => merge(item), githubMergeMethods.find(([value]) => value === config.mergeMethod)[1] + ' into ' + item.base));
@@ -582,7 +593,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       if (detail?.jobs?.length) parts.push(jobsSection(detail.jobs));
       parts.push(logSection(view + ':' + key));
     }
-    for (const node of actions.querySelectorAll('button')) node.disabled = pending && !/^Open|^Copy/.test(node.textContent);
+    for (const node of actions.querySelectorAll('button')) node.disabled = pending && !/^Open|^Copy|^Files/.test(node.textContent);
     if (detailProblem) parts.push(uiElement('p', 'github-detail-error', detailProblem));
     else if (!detail) parts.push(uiElement('p', 'github-muted', 'Reading details…'));
     if (view !== 'actions' && detail) {
@@ -761,6 +772,13 @@ function initializeGithub({ tab, pane, record, signal }) {
     }
   }
 
+  function openReview(item = config.view === 'pulls' ? selectedItem() : undefined) {
+    if (!item || !info || !live()) return status.set('Choose a pull request first.', 'notice');
+    closeForm();
+    body.hidden = true;
+    review.open(info, item);
+  }
+
   function checkout(item) {
     status.set('Checking out #' + item.number + '…');
     change('pulls:' + item.number, () => window.jov.githubCheckout(info.root, item.number), result => 'Checked out #' + item.number + (result?.branch ? ' as ' + result.branch : '') + '.');
@@ -795,6 +813,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     if (!row) return;
     const rows = [actionRow('external', 'Open in Browser', () => openUrl(row.url)), actionRow('stack', 'Copy Link', () => copyValue(row.url, 'link'))];
     if (config.view !== 'actions') rows.push(actionRow('stack', 'Copy Number', () => copyValue('#' + row.number, 'number')));
+    if (config.view === 'pulls') rows.push(actionRow('compare', 'Files Changed', () => openReview(row)));
     if (config.view === 'pulls' && row.state === 'open') rows.push(actionRow('branch', 'Check Out', () => checkout(row)));
     showMenu($('widget-menu'), rows, x, y);
   }
@@ -843,6 +862,7 @@ function initializeGithub({ tab, pane, record, signal }) {
   const formFields = {};
   async function openForm() {
     if (!info || !live()) return;
+    review.close();
     if (config.view !== 'pulls') setView('pulls');
     status.set('');
     form.hidden = false;
@@ -996,12 +1016,16 @@ function initializeGithub({ tab, pane, record, signal }) {
     } else if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
       event.preventDefault();
       openForm();
+    } else if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && !review.isOpen()) {
+      event.preventDefault();
+      openReview();
     }
   });
   const onCommand = event => {
     const command = event.detail;
     if (githubFilters[command]) setView(command);
     else if (command === 'new-pull') return openForm();
+    else if (command === 'files') return review.isOpen() ? review.focus() : openReview();
     else if (command === 'open-repository') return info?.url ? openUrl(info.url) : status.set('The repository is not read yet.', 'notice');
     list.focus({ preventScroll: true });
   };
@@ -1025,6 +1049,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       observer.observe(viewport);
       subscribe();
       load(false);
+      review.resume();
       schedule();
     },
     suspend() {
@@ -1036,6 +1061,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       clearTimeout(changedTimer);
       timer = changedTimer = undefined;
       cancelLog(true);
+      review.suspend();
       logState = { key: undefined, text: '', note: '', reading: false, job: null };
       panel.close();
       observer.disconnect();
@@ -1044,7 +1070,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       removeGitListener?.();
       removeGitListener = undefined;
     },
-    focus: () => list.focus({ preventScroll: true }),
+    focus: () => (review.isOpen() ? review.focus() : list.focus({ preventScroll: true })),
     settings: () => panel.show(),
     serialize: () => ({ ...config }),
     dispose() {

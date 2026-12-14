@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## GitHub Files changed and review comments (2026-12-14)
+
+`npm run check`, `npm test` (212 tests: 208 pass, 4 skipped, none failed) and `npm run verify:github` passed. Benchmarks were not run (on request only).
+
+- `tests/github.test.cjs`: `patchLines` (old and new numbers across hunks, a "No newline" note, no extra trailing line) and the commentable lines per side; file rows (a patch over 512 KiB dropped and marked large, a binary file without a patch, unknown statuses); review threads (side, comments without ids dropped, `javascript:` URLs removed, malformed thread ids refused); the file listing read 100 at a time and stopped at 300 with `more`, the GraphQL query's typed fields, and threads alone without files; line comments refused for an unread pull request, an unlisted file, a line not in the patch or on the wrong side, an empty body or a bad side, then posted as JSON on standard input with the read head commit; replies only to listed comments; Resolve only for listed threads in the opposite state; Submit Review with a summary required for Comment and Request Changes, Approve and Request Changes confirmed (Cancel runs nothing) and Comment not; the confirmation wording.
+- `scripts/github-verification.cjs`: Files Changed on #40 hides the list, shows three files with totals, the patch with five added lines, the open thread under new line 4 and a resolved outdated thread above the patch; a comment on removed line 2 posted with Ctrl+Enter on the LEFT side with the head commit; a reply and Resolve on that thread; the binary file's "No text diff" after Alt+Down; Approve cancelled (no `gh pr review`), then confirmed; Escape back to the details; Files changed in all three themes, wide and compact (the file select below 720 px).
+
+Captures: [Graphite](screenshots/github/github-review-dark-wide.png), [Porcelain](screenshots/github/github-review-light-wide.png), [Midnight](screenshots/github/github-review-midnight-wide.png), with their `-compact` versions.
+
+Limits: verified against a scripted gh only; GitHub's REST and GraphQL answers follow the documented shapes but were not exercised against github.com. Multi-line comments, suggestions, pending (draft) reviews and comments on whole files are not supported.
+
 ## GitHub block (2026-12-14)
 
 `npm run check`, `npm test` (206 tests, including the new `tests/github.test.cjs`), `npm run verify:github` (three consecutive passes) and, because the Git service now exposes a local helper object, `npm run verify:git` passed. Benchmarks were not run (on request only).

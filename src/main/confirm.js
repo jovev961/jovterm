@@ -96,6 +96,8 @@ const kinds = {
   'github-rerun': name => ({ title: 'Re-run workflow', message: 'Run ' + name + ' again?', detail: 'Every job of the run starts again on GitHub.', action: 'Re-run' }),
   'github-rerun-failed': name => ({ title: 'Re-run failed jobs', message: 'Run the failed jobs of ' + name + ' again?', detail: 'Jobs that passed keep their results.', action: 'Re-run' }),
   'github-cancel-run': name => ({ title: 'Cancel workflow run', message: 'Cancel ' + name + '?', detail: 'Jobs still running stop and the run ends as cancelled.', action: 'Cancel Run' }),
+  'github-approve': name => ({ title: 'Approve pull request', message: 'Approve ' + name + '?', detail: 'Your approval is visible to everyone and may allow the pull request to merge.', action: 'Approve' }),
+  'github-request-changes': name => ({ title: 'Request changes', message: 'Request changes on ' + name + '?', detail: 'The pull request is blocked from merging until you approve it or dismiss the review.', action: 'Request Changes' }),
   'remote-move': name => ({ title: 'Move item', message: 'Move ' + name + ' on the server?', action: 'Move Item' }),
   'upload-move': name => ({
     title: 'Move to server', message: 'Move ' + name + ' to the server?', detail: 'It is copied to the server, then moved to the Recycle Bin on this PC.', action: 'Move Item',

@@ -153,6 +153,11 @@ contextBridge.exposeInMainWorld('jov', {
   githubComment: (directory, kind, number, body) => ipcRenderer.invoke('github:comment', directory, kind, number, body),
   githubMerge: (directory, number, request) => ipcRenderer.invoke('github:merge', directory, number, request),
   githubSetState: (directory, kind, number, action) => ipcRenderer.invoke('github:set-state', directory, kind, number, action),
+  githubPullReview: (directory, number, options) => ipcRenderer.invoke('github:pull-review', directory, number, options ?? null),
+  githubReviewComment: (directory, number, request) => ipcRenderer.invoke('github:review-comment', directory, number, request),
+  githubReviewReply: (directory, number, commentId, body) => ipcRenderer.invoke('github:review-reply', directory, number, commentId, body),
+  githubReviewResolve: (directory, number, threadId, resolved) => ipcRenderer.invoke('github:review-resolve', directory, number, threadId, resolved),
+  githubReviewSubmit: (directory, number, request) => ipcRenderer.invoke('github:review-submit', directory, number, request),
   // The callback gets the engine that changed: 'local' or an SSH host's key.
   onDockerChanged: callback => {
     const listener = (_event, key) => callback(typeof key === 'string' ? key : 'local');

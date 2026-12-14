@@ -1,7 +1,7 @@
 // Verifies the GitHub block against a scripted GitHub CLI and a real temporary Git repository: the folder,
 // missing-gh, signed-out and non-GitHub states, pull request, issue and run lists with filters and search,
 // details with Markdown and checks, Check Out, merge, close and reopen with native confirmations,
-// comments, New Pull Request, run logs with the 512 KiB tail and Cancel, rerun and cancel, the refresh
+// comments, Files changed with line comments, replies, Resolve and reviews, New Pull Request, run logs with the 512 KiB tail and Cancel, rerun and cancel, the refresh
 // timer stopping when hidden, and captures in all three themes into screenshots/github.
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
@@ -56,6 +56,22 @@ const pullJson = item => ({
 });
 const issueJson = item => ({ number: item.number, title: item.title, author: { login: item.author }, state: item.state, labels: item.labels.map(label), assignees: item.assignees.map(login => ({ login })), updatedAt: ago(item.updated), url: 'https://github.com/octo/shop/issues/' + item.number });
 const runJson = item => ({ databaseId: item.id, number: item.number, displayTitle: item.title, workflowName: item.workflow, status: item.status, conclusion: item.conclusion, event: item.event, headBranch: item.branch, attempt: item.attempt || 1, createdAt: ago(item.updated + 0.1 * hour), updatedAt: ago(item.updated), url: 'https://github.com/octo/shop/actions/runs/' + item.id });
+// Files changed and review threads of #40 and #41.
+const loginPatch = '@@ -1,4 +1,7 @@\n import { session } from \'./session\';\n-export const returnUrl = url => url;\n+export const returnUrl = url => {\n+  const target = new URL(url, location.origin);\n+  return target.origin === location.origin ? target.pathname + target.search : \'/home\';\n+};\n \n export function signIn(user) {\n   session.start(user);\n@@ -20,3 +23,4 @@ export function signIn(user) {\n export function signOut() {\n   session.end();\n+  location.assign(returnUrl(\'/login\'));\n }';
+const testPatch = '@@ -0,0 +1,9 @@\n+import { returnUrl } from \'../src/login\';\n+\n+test(\'keeps a same-origin return URL\', () => {\n+  expect(returnUrl(\'/cart?step=2\')).toBe(\'/cart?step=2\');\n+});\n+\n+test(\'drops a foreign return URL\', () => {\n+  expect(returnUrl(\'https://evil.example/\')).toBe(\'/home\');\n+});';
+const reviewFiles = [
+  { filename: 'src/login.js', status: 'modified', additions: 5, deletions: 1, changes: 6, patch: loginPatch },
+  { filename: 'test/login.test.js', status: 'added', additions: 9, deletions: 0, changes: 9, patch: testPatch },
+  { filename: 'assets/logo.png', status: 'modified', additions: 0, deletions: 0, changes: 0 },
+];
+let commentId = 600;
+const reviewComment = (body, author = 'mona') => ({ databaseId: ++commentId, author: { login: author }, body, createdAt: ago(0), url: 'https://github.com/octo/shop/pull/40#discussion_r' + commentId });
+const reviewThreads = [
+  { id: 'PRRT_query', isResolved: false, isOutdated: false, path: 'src/login.js', line: 4, originalLine: 4, diffSide: 'RIGHT', viewerCanResolve: true, viewerCanUnresolve: true,
+    comments: { nodes: [{ databaseId: 501, author: { login: 'octocat' }, body: 'Should this keep the **query string** too?', createdAt: ago(hour), url: 'https://github.com/octo/shop/pull/40#discussion_r501' }] } },
+  { id: 'PRRT_old', isResolved: true, isOutdated: true, path: 'src/login.js', line: null, originalLine: 2, diffSide: 'RIGHT', viewerCanResolve: true, viewerCanUnresolve: true,
+    comments: { nodes: [{ databaseId: 400, author: { login: 'hubot' }, body: 'Typo in the name.', createdAt: ago(9 * hour) }] } },
+];
 const flag = (args, name) => args.find(arg => arg.startsWith('--' + name + '='))?.slice(name.length + 3);
 
 let mode = 'nogh';
@@ -70,6 +86,27 @@ const fake = {
     if (noun === '--version') return { stdout: 'gh version 2.63.0 (2024-11-27)\n', stderr: '' };
     if (noun === 'api') {
       if (mode === 'noauth' || flag(args, 'hostname') !== 'github.com') throw Object.assign(new Error('exit 4'), { stderr: 'You are not logged into any GitHub hosts. To log in, run: gh auth login' });
+      const target = args.find(arg => !arg.startsWith('-') && arg !== 'api') || '';
+      if (target === 'graphql') {
+        const id = flag(args, 'raw-field')?.startsWith('query=mutation') ? args.find(arg => arg.startsWith('--raw-field=id='))?.slice(15) : null;
+        if (id) {
+          reviewThreads.find(thread => thread.id === id).isResolved = args.some(arg => arg.includes('resolveReviewThread') && !arg.includes('unresolve'));
+          return { stdout: '{}', stderr: '' };
+        }
+        return { stdout: JSON.stringify({ data: { repository: { pullRequest: { headRefOid: oid(40), reviewThreads: { nodes: reviewThreads } } } } }), stderr: '' };
+      }
+      if (/\/files\?/.test(target)) return { stdout: JSON.stringify(/page=1$/.test(target) ? reviewFiles : []), stderr: '' };
+      const reply = /\/comments\/(\d+)\/replies$/.exec(target);
+      if (reply) {
+        reviewThreads.find(thread => thread.comments.nodes.some(comment => comment.databaseId === Number(reply[1]))).comments.nodes.push(reviewComment(JSON.parse(options.input).body));
+        return { stdout: '{}', stderr: '' };
+      }
+      if (/\/pulls\/\d+\/comments$/.test(target)) {
+        const request = JSON.parse(options.input);
+        reviewThreads.push({ id: 'PRRT_' + (commentId + 1), isResolved: false, isOutdated: false, path: request.path, line: request.line, originalLine: request.line, diffSide: request.side,
+          viewerCanResolve: true, viewerCanUnresolve: true, comments: { nodes: [reviewComment(request.body)] } });
+        return { stdout: '{}', stderr: '' };
+      }
       return { stdout: 'mona\n', stderr: '' };
     }
     if (noun === 'repo') return { stdout: JSON.stringify({ nameWithOwner: 'octo/shop', url: 'https://github.com/octo/shop', defaultBranchRef: { name: 'main' }, viewerPermission: 'ADMIN', isFork: false, mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false }), stderr: '' };
@@ -265,6 +302,66 @@ function git(cwd, ...args) {
         assert.match(await js('githubPane.querySelector(".github-facts").textContent'), /\+42 −7 · 3 files/);
         await shot('github-pull-details');
 
+        // Files changed: files with their patches, threads under their lines, a line comment, a reply,
+        // Resolve, and a review whose approval confirms first.
+        const review = source => js(`(() => { const view = githubPane.querySelector('.github-review'); return ${source}; })()`);
+        await press('Files Changed');
+        await until(() => review('view && !view.hidden && view.querySelectorAll(".github-review-file").length === 3'));
+        assert.equal(await js('githubPane.querySelector(".github-body").hidden'), true);
+        assert.match(await review('view.querySelector(".github-review-bar").textContent'), /#40 Fix login redirect loop.*\+14 −1 · 3 files/);
+        assert.equal(await review('view.querySelectorAll(".github-review-line[data-kind=add]").length'), 5);
+        assert.match(await review('view.querySelector(".github-thread[open]").textContent'), /octocat.*query string/);
+        assert.match(await review('view.querySelector(".github-review-outdated").textContent'), /earlier versions · 1.*Resolved.*Outdated.*line 2/);
+        assert.equal(await review('view.querySelector(".github-thread[open]").previousElementSibling.querySelector(".github-review-num:nth-child(2)").textContent'), '4');
+        const files = ran.filter(item => item.args[0] === 'api' && /\/files\?/.test(item.args[2] || ''));
+        assert.deepEqual(files.map(item => item.args[2]), ['repos/octo/shop/pulls/40/files?per_page=100&page=1']);
+        // Comment on removed line 2 (the old side), with Ctrl+Enter.
+        await review(`Array.from(view.querySelectorAll('.github-review-line[data-kind=del] .github-review-add'))[0].click()`);
+        await until(() => review('Boolean(view.querySelector(".github-review-composer textarea"))'));
+        await review(`(() => { const box = view.querySelector('.github-review-composer textarea'); box.value = 'Keep a named export?'; box.dispatchEvent(new Event('input'));
+          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); })()`);
+        await until(async () => (await statusText()).includes('Commented on line 2'));
+        const posted = ran.filter(item => item.args.includes('--method=POST')).at(-1);
+        assert.deepEqual(posted.args, ['api', '--hostname=github.com', '--method=POST', 'repos/octo/shop/pulls/40/comments', '--input=-']);
+        assert.deepEqual(JSON.parse(posted.input), { body: 'Keep a named export?', commit_id: oid(40), path: 'src/login.js', line: 2, side: 'LEFT' });
+        await until(() => review('view.querySelectorAll(".github-thread[open]").length === 2 && !view.querySelector(".github-review-composer")'));
+        // Reply and Resolve on the first thread.
+        const threadButton = label => `Array.from(view.querySelectorAll('.github-thread[open] button')).find(node => node.textContent === ${JSON.stringify(label)} && !node.disabled)`;
+        await until(() => review('Boolean(' + threadButton('Reply') + ')'));
+        await review(threadButton('Reply') + '.click()');
+        await review(`(() => { const box = view.querySelector('.github-thread textarea'); box.value = 'Yes, kept now.'; box.dispatchEvent(new Event('input')); })()`);
+        await review(threadButton('Reply') + '.click()');
+        await until(async () => (await statusText()).includes('Replied'));
+        assert.match(ran.filter(item => item.args.includes('--method=POST')).at(-1).args[3], /pulls\/40\/comments\/\d+\/replies$/);
+        await until(() => review('view.querySelector(".github-thread[open]")?.textContent.includes("Yes, kept now.")'));
+        await shot('github-review-dark-wide');
+        await until(() => review('Boolean(' + threadButton('Resolve') + ')'));
+        await review(threadButton('Resolve') + '.click()');
+        await until(async () => (await statusText()).includes('Resolved the thread'));
+        // The new thread on line 2 comes first in the file, so the reply and the resolution went to it.
+        const mine = reviewThreads.find(thread => thread.comments.nodes[0].body === 'Keep a named export?');
+        assert.deepEqual([mine.isResolved, mine.comments.nodes.at(-1).body, reviewThreads[0].isResolved], [true, 'Yes, kept now.', false]);
+        // The binary file has no text diff; Alt+Down moves between files.
+        await review(`view.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }))`);
+        await review(`view.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }))`);
+        await until(() => review('view.querySelector(".github-review-scroll").textContent.includes("No text diff")'));
+        // Approve confirms; Cancel submits nothing.
+        answer = 0;
+        await review(`view.querySelector('.github-review-submit').click()`);
+        await review(`view.querySelector('.github-review-sheet [data-value="approve"]').click()`);
+        await review(`view.querySelector('.github-review-sheet').requestSubmit()`);
+        await until(() => /Approve #40 Fix login redirect loop/.test(prompts.at(-1) || ''));
+        await wait(200);
+        assert.equal(count('pr review'), 0);
+        answer = 1;
+        await review(`view.querySelector('.github-review-sheet').requestSubmit()`);
+        await until(async () => (await statusText()).includes('Approved #40'));
+        assert.deepEqual(last('pr review').args, ['pr', 'review', '40', '--repo=github.com/octo/shop', '--approve', '--body-file=-']);
+        prompts.length = 0;
+        // Escape returns to the details.
+        await review(`view.querySelector('.github-review-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        await until(() => js('!githubPane.querySelector(".github-body").hidden && githubPane.querySelector(".github-review").hidden'));
+
         // Check Out runs in the repository.
         await press('Check Out');
         await until(async () => (await statusText()).includes('Checked out #40 as feature/login'));
@@ -392,6 +489,18 @@ function git(cwd, ...args) {
           win.setSize(700, 560);
           await shot('github-' + name + '-compact');
         }
+        // Files changed in every theme, wide and compact (a file select replaces the list below 720 px).
+        await press('Files Changed');
+        await until(() => js('githubPane.querySelectorAll(".github-review-line").length > 0'));
+        for (const name of ['dark', 'light', 'midnight']) {
+          await theme(name);
+          win.setSize(1280, 800);
+          await shot('github-review-' + name + '-wide');
+          win.setSize(700, 560);
+          await until(() => js('getComputedStyle(githubPane.querySelector(".github-review-select")).display !== "none"'));
+          await shot('github-review-' + name + '-compact');
+        }
+        await js(`githubPane.querySelector('.github-review-bar [data-icon="back"]').click()`);
         await theme('dark');
         win.setSize(1280, 800);
         await js(`githubPane.querySelector('.pane-tools [data-icon="settings"]').click()`);
@@ -418,7 +527,7 @@ function git(cwd, ...args) {
         await wait(300);
         assert.equal(github.stats().operations, 0);
         assert.equal(github.stats().inflight, 0);
-        console.log('PASS github states, lists, filters, details, checkout, comment, merge, close, new pull request, runs, logs, timer, themes');
+        console.log('PASS github states, lists, filters, details, files changed and review, checkout, comment, merge, close, new pull request, runs, logs, timer, themes');
         win.close();
       } catch (error) {
         console.error(error);

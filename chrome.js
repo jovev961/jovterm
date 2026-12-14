@@ -565,6 +565,7 @@ const commands = [
   ['GitHub: Show Issues', 'issue', 'Alt+2 in GitHub', () => githubCommand('issues')],
   ['GitHub: Show Actions Runs', 'workflow', 'Alt+3 in GitHub', () => githubCommand('actions')],
   ['GitHub: New Pull Request…', 'plus', 'Ctrl+Alt+N in GitHub', () => githubCommand('new-pull')],
+  ['GitHub: Show Files Changed', 'compare', 'Ctrl+Alt+F in GitHub', () => githubCommand('files')],
   ['GitHub: Open Repository in Browser', 'external', '', () => githubCommand('open-repository')],
   ['Network: Show Ports', 'network', 'Alt+1 in Network', () => networkCommand('ports')],
   ['Network: Show Connections', 'network', 'Alt+2 in Network', () => networkCommand('connections')],
