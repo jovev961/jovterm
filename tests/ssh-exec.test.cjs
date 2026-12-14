@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto');
 const registerGit = require('../src/main/git');
 const {
   createSshExec, posixQuote, gitCommand, helperCommand, parseProbe, parseRead, parseRemoteRoot, remoteRoot, probeMarker,
+  dockerCommand, dockerProbe, parseToolProbe,
 } = require('../src/main/ssh-exec');
 
 let gitInstalled = true;
@@ -207,4 +208,52 @@ test('the file helper runs in a POSIX shell', { skip: !shInstalled }, async () =
   } finally {
     await fs.rm(base, { recursive: true, force: true });
   }
+});
+
+test('Docker commands and the tool probe', () => {
+  assert.equal(dockerCommand(['logs', '--tail', '300', "a'b"]), "exec 'env' 'LC_ALL=C' 'docker' 'logs' '--tail' '300' 'a'\\''b'");
+  assert.deepEqual(dockerProbe.parse(probeMarker + '\n/home/me\n1000\ndocker\n', 'box'), { home: '/home/me', uid: 1000 });
+  assert.throws(() => dockerProbe.parse(probeMarker + '\n/home/me\n1000\nnone\n', 'box'), /^Error: NODOCKER: .*box/);
+  assert.throws(() => dockerProbe.parse('jovterm-probe\n/\n0\ndocker\n', 'box'), /Docker over SSH needs sh/);
+  assert.deepEqual(parseToolProbe(probeMarker + '\nrelative\nx\n', 'box', 'Docker'), { home: '/', uid: null, tool: '' });
+});
+
+test('a stream holds a host slot until it answers, and stops once', async () => {
+  const { EventEmitter } = require('node:events');
+  const children = [];
+  const launch = args => {
+    const child = new EventEmitter();
+    child.args = args;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = Object.assign(new EventEmitter(), { written: [], write(text) { child.stdin.written.push(text); }, end() {} });
+    child.kill = () => { child.killed = true; setImmediate(() => child.emit('close', null)); };
+    children.push(child);
+    // The probe answers at once.
+    if (!args.at(-1).includes('events')) setImmediate(() => { child.stdout.emit('data', Buffer.from(probeMarker + '\n/home/me\n1000\ndocker\n')); child.emit('close', 0); });
+    return child;
+  };
+  const askpass = { environment: async () => ({ env: {}, release: () => {} }) };
+  const prompts = { ask: async () => '', cancel: () => {} };
+  const sshExec = createSshExec({ askpass, prompts, launch });
+  const lease = randomUUID();
+  const { key } = await sshExec.connect(lease, { host: 'box' }, dockerProbe);
+  const exits = [];
+  const data = [];
+  const reader = sshExec.stream(key, dockerCommand(['events']), { onData: chunk => data.push(String(chunk)), onExit: code => exits.push(code), input: 'hello\n' });
+  await new Promise(resolve => setImmediate(resolve));
+  const child = children.at(-1);
+  assert.equal(child.args.at(-1), "exec 'env' 'LC_ALL=C' 'docker' 'events'");
+  assert.deepEqual(child.stdin.written, ['hello\n']);
+  assert.equal(sshExec.stats().running, 1);
+  child.stdout.emit('data', Buffer.from('container\n'));
+  reader.write('more\n');
+  assert.deepEqual([data, child.stdin.written.at(-1)], [['container\n'], 'more\n']);
+  reader.stop();
+  reader.stop();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(exits, [null]);
+  assert.equal(sshExec.stats().running, 0);
+  sshExec.release(lease);
+  assert.throws(() => sshExec.stream(key, 'x'), /Not connected/);
 });

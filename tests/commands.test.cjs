@@ -114,3 +114,12 @@ test('command blocks keep a valid SSH host and its context', () => {
   assert.deepEqual(plain(validate({ id: 'b', command: 'old', remote }).remote), remote);
   context.savedCommands.length = 0;
 });
+
+test('a container shell on an SSH host runs docker exec there from quoted words', () => {
+  const { remoteContainerLaunch } = registerTerminals;
+  const [exe, args] = remoteContainerLaunch({ host: 'box', user: 'me' }, 'web_1', 'bash');
+  assert.ok(exe.endsWith('ssh.exe'));
+  assert.deepEqual(args, ['-t', '-l', 'me', '--', 'box', "exec 'docker' 'exec' '-it' 'web_1' 'bash'"]);
+  assert.throws(() => remoteContainerLaunch({ host: 'box' }, '-x', 'bash'), /valid container/);
+  assert.throws(() => remoteContainerLaunch({ host: 'box' }, 'web', 'fish'), /valid container/);
+});

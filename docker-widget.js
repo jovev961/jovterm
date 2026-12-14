@@ -1,7 +1,8 @@
 'use strict';
 
-// Docker block: local containers and images through the Docker CLI service in src/main/docker.js.
-// It reads only while visible; one shared `docker events` reader in main refreshes it, and nothing polls.
+// Docker block: containers and images through the Docker CLI service in src/main/docker.js, on this PC or on
+// an SSH host (the CLI there, one ssh process per command). It reads only while visible; one shared
+// `docker events` reader per engine in main refreshes it, and nothing polls.
 const dockerRowHeight = 28;
 const dockerViews = [['containers', 'Containers', 'Containers (Alt+1)'], ['images', 'Images', 'Images (Alt+2)']];
 const dockerLogTails = [100, 300, 1000, 5000];
@@ -9,9 +10,11 @@ const dockerStateOrder = { running: 0, restarting: 1, paused: 2, created: 3, exi
 
 function registerDockerWidget() {
   registerWidget('docker', {
-    label: 'Docker', short: 'docker', icon: 'docker', contexts: ['local'], settings: true,
-    heading: () => ['Docker', 'docker'],
+    label: 'Docker', short: 'docker', icon: 'docker', contexts: ['local', 'ssh'], settings: true,
+    contextFor: fileContext,
+    heading: config => [config.remote ? 'Docker · ' + config.remote.name : 'Docker', 'docker'],
     validate: config => ({
+      ...(sshRemote(config?.remote) ? { remote: sshRemote(config.remote) } : {}),
       view: config?.view === 'images' ? 'images' : 'containers',
       showStopped: config?.showStopped !== false,
       groupCompose: config?.groupCompose !== false,
@@ -23,9 +26,43 @@ function registerDockerWidget() {
   });
 }
 
-function openDockerWidget(tab, view) {
-  const definition = widgetRegistry.get('docker');
-  return addWidget(tab, widgetRecord('docker', definition.validate(view ? { view } : undefined), executionContext('local')));
+function dockerRecord(config) {
+  const validated = widgetRegistry.get('docker').validate(config);
+  return widgetRecord('docker', validated, fileContext(validated));
+}
+
+function openDockerWidget(tab, view, remote) {
+  return addWidget(tab, dockerRecord({ ...(view ? { view } : {}), ...(remote ? { remote } : {}) }));
+}
+
+// The engine a block talks to. On this PC calls go straight to main; on an SSH host each call first opens
+// this block's lease on the host (once), and the lease ends with the block. `key` names the engine in
+// change events: 'local' or the host's key.
+function dockerService(remote, signal) {
+  if (!remote) {
+    return {
+      key: 'local', remote: null, connect: async () => null,
+      containers: () => window.jov.dockerContainers(null), images: () => window.jov.dockerImages(null),
+      action: (action, id) => window.jov.dockerAction(null, action, id), logs: (id, tail) => window.jov.dockerLogs(null, id, tail),
+      subscribe: lease => window.jov.dockerSubscribe(lease, null),
+    };
+  }
+  const lease = crypto.randomUUID();
+  let pending;
+  const service = {
+    key: sshFileKey(remote), remote, info: null,
+    connect() {
+      pending ||= window.jov.dockerSshConnect(lease, remote).then(info => { service.info = info; return info; }, error => { pending = undefined; throw error; });
+      return pending;
+    },
+    containers: async () => { await service.connect(); return window.jov.dockerContainers(lease); },
+    images: async () => { await service.connect(); return window.jov.dockerImages(lease); },
+    action: async (action, id) => { await service.connect(); return window.jov.dockerAction(lease, action, id); },
+    logs: async (id, tail) => { await service.connect(); return window.jov.dockerLogs(lease, id, tail); },
+    subscribe: async subscription => { await service.connect(); return window.jov.dockerSubscribe(subscription, lease); },
+  };
+  signal?.addEventListener('abort', () => { window.jov.dockerSshRelease(lease).catch(() => {}); }, { once: true });
+  return service;
 }
 
 // Palette entries reuse the block in view, or open one.
@@ -45,6 +82,8 @@ function dockerProblem(error) {
 
 function initializeDocker({ tab, pane, record, signal }) {
   const config = record.config;
+  const remote = config.remote;
+  const service = dockerService(remote, signal);
   pane.classList.add('docker-block');
   const host = uiElement('div', 'docker-widget');
   const panel = widgetPanel(pane, 'Docker settings');
@@ -59,9 +98,12 @@ function initializeDocker({ tab, pane, record, signal }) {
   search.spellcheck = false;
   const searchField = uiElement('label', 'pane-search');
   searchField.append(icon('search'), search);
-  pane.querySelector('.pane-title').after(switcher, searchField);
+  // Over SSH a chip names the host; on This PC the connection choice is a plain header tool.
+  const connection = remote ? connectionChip(remote, chip => connectionMenu(chip)) : toolButton('laptop', 'Connection: This PC', () => connectionMenu());
+  if (remote) pane.querySelector('.pane-title').after(connection, switcher, searchField);
+  else pane.querySelector('.pane-title').after(switcher, searchField);
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
-  paneTools(pane).append(refresh, panel.button);
+  paneTools(pane).append(...(remote ? [] : [connection]), refresh, panel.button);
 
   const stoppedSwitch = uiSwitch('Show stopped containers', config.showStopped, value => {
     config.showStopped = value;
@@ -74,6 +116,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     rebuild(false);
   }, 'Containers started by Compose sit under their project.');
   panel.element.append(stoppedSwitch, composeSwitch,
+    uiActions(button('Connection…', () => connectionMenu(panel.button), 'This PC or an SSH profile')),
     uiSetting('Log lines', uiSelect('Log lines', dockerLogTails.map(lines => [lines, 'Last ' + lines]), config.tail, value => {
       config.tail = Number(value);
       layoutChanged();
@@ -129,6 +172,7 @@ function initializeDocker({ tab, pane, record, signal }) {
 
   let visible = false;
   let lease;
+  let notedSecret = false;
   let removeListener;
   let loadToken = 0;
   let logToken = 0;
@@ -215,15 +259,21 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (problem) {
       const retry = button('Retry', () => load(true));
       retry.className = 'primary';
-      if (problem.code === 'NODOCKER') {
+      if (problem.code === 'NODOCKER' && remote) {
+        state.show({ symbol: 'docker', tone: 'error', title: 'Docker CLI not found on ' + remote.name, detail: 'Install Docker on the host, or put docker on the login shell’s PATH, then choose Retry.', actions: [retry] });
+      } else if (problem.code === 'NODOCKER') {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker CLI not found', detail: 'Install Docker Desktop or put docker.exe on PATH, then restart JovTerm.' });
+      } else if (problem.code === 'NODAEMON' && remote) {
+        state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine unavailable on ' + remote.name, detail: 'Start the engine there, or add this user to the docker group, then choose Retry.', actions: [retry] });
       } else if (problem.code === 'NODAEMON') {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine is not running', detail: 'Start Docker Desktop, then choose Retry.', actions: [retry] });
+      } else if (remote && !service.info) {
+        state.show({ symbol: 'warning', tone: 'error', title: 'Could not connect to ' + remote.name, detail: problem.text, actions: [retry] });
       } else {
         state.show({ symbol: 'warning', tone: 'error', title: 'Docker could not list ' + view, detail: problem.text, actions: [retry] });
       }
     } else if (!loaded[view]) {
-      state.show({ symbol: 'docker', tone: 'loading', title: view === 'images' ? 'Reading images…' : 'Reading containers…' });
+      state.show({ symbol: 'docker', tone: 'loading', title: remote && !service.info ? 'Connecting to ' + remote.name + '…' : view === 'images' ? 'Reading images…' : 'Reading containers…' });
     } else if (items.length) {
       state.hide();
     } else if (query) {
@@ -331,7 +381,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     updateDetails();
     if (!action.startsWith('remove')) status.set(verbs[action] + ' ' + name + '…');
     try {
-      const applied = await window.jov.dockerAction(action, id);
+      const applied = await service.action(action, id);
       if (signal.aborted) return;
       if (applied) {
         status.set(done[action] + ' ' + name + '.');
@@ -351,7 +401,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (item?.kind !== 'container' || !live()) return;
     logNote.textContent = 'Reading…';
     try {
-      const result = await window.jov.dockerLogs(item.row.id, config.tail);
+      const result = await service.logs(item.row.id, config.tail);
       if (token !== logToken || !live()) return;
       logText.textContent = result.text || '';
       logNote.textContent = result.text ? (result.truncated ? 'Last 512 KiB' : 'Last ' + config.tail + ' lines') : 'No output yet';
@@ -367,7 +417,16 @@ function initializeDocker({ tab, pane, record, signal }) {
     const item = selectedItem();
     if (item?.kind !== 'container' || item.row.state !== 'running') return;
     layoutChanged();
-    addTerminal(tab, 'horizontal', { profile: 'powershell', container: { id: item.row.id, name: item.row.name || item.row.id.slice(0, 12), shell: config.shell } });
+    addTerminal(tab, 'horizontal', { profile: 'powershell', ...(remote ? { remote } : {}), container: { id: item.row.id, name: item.row.name || item.row.id.slice(0, 12), shell: config.shell } });
+  }
+
+  // This PC or an SSH profile: switching puts a new Docker block in this one's place.
+  function connectionMenu(anchor) {
+    showConnectionMenu(anchor?.isConnected ? anchor : panel.button, remote, choice => {
+      if ((choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
+      const { remote: _, ...settings } = config;
+      replaceWidget(tab, pane, dockerRecord({ ...settings, ...(choice ? { remote: choice } : {}) }));
+    });
   }
 
   // Reads the list for the current view. Replies for an older request or a hidden block are dropped.
@@ -378,14 +437,19 @@ function initializeDocker({ tab, pane, record, signal }) {
     const recovering = Boolean(problem);
     refresh.disabled = true;
     try {
-      const rows = view === 'images' ? await window.jov.dockerImages() : await window.jov.dockerContainers();
+      const rows = view === 'images' ? await service.images() : await service.containers();
       if (token !== loadToken || !live()) return;
       data[view] = rows;
       loaded[view] = true;
       problem = undefined;
       if (manual) status.set('');
+      // main starts no events reader on a host that asks for a password, so it would ask again.
+      if (remote && service.info?.askedSecret && !notedSecret) {
+        notedSecret = true;
+        status.set(remote.name + ' asks for a password, so changes made elsewhere show on Refresh.');
+      }
       // The events reader stops with the engine; take the lease again once Docker answers.
-      if (recovering && lease) window.jov.dockerSubscribe(lease).catch(() => {});
+      if (recovering && lease) service.subscribe(lease).catch(() => {});
     } catch (error) {
       if (token !== loadToken || !live()) return;
       problem = dockerProblem(error);
@@ -539,8 +603,8 @@ function initializeDocker({ tab, pane, record, signal }) {
 
   function subscribe() {
     lease = crypto.randomUUID();
-    removeListener = window.jov.onDockerChanged(() => load(false));
-    window.jov.dockerSubscribe(lease).catch(() => {});
+    removeListener = window.jov.onDockerChanged(key => { if (key === service.key) load(false); });
+    service.subscribe(lease).catch(() => {});
   }
 
   function unsubscribe() {

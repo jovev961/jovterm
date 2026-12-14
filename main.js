@@ -54,7 +54,7 @@ const filesystemGrants = new Grants(path.join(app.getPath('userData'), 'filesyst
 const terminals = registerTerminals({ handle, send });
 const monitoringHelper = createHelper();
 const monitoring = registerMetrics({
-  handle, helper: monitoringHelper, send,
+  handle, helper: monitoringHelper, send, sshExec: () => sshExec,
   getAppPids: () => [
     process.pid, monitoringHelper.pid(), ...app.getAppMetrics().map(entry => entry.pid),
     ...terminals.pids(),
@@ -147,7 +147,7 @@ const git = registerGit({
   },
 });
 
-const docker = registerDocker({ handle, send, confirm });
+const docker = registerDocker({ handle, send, confirm, sshExec });
 registerSshConfig({ handle });
 
 // A second window would share storage and overwrite the saved session, so focus the first one.

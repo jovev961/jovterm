@@ -62,6 +62,14 @@ function errorText(error, fallback) {
   return text.split(/\r?\n/).filter(Boolean).slice(-3).join(' ').slice(0, 600);
 }
 
+// One word for a POSIX shell: single-quoted, so nothing in it expands. Commands sent to an SSH host are one
+// line, so line breaks and NUL are refused.
+function posixQuote(value) {
+  const text = String(value);
+  if (/[\0\r\n]/.test(text)) throw new Error('Text sent to an SSH host cannot contain line breaks.');
+  return "'" + text.replaceAll("'", "'\\''") + "'";
+}
+
 function powershellPath() {
   return path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
@@ -78,4 +86,4 @@ function localChildPath(directory, name) {
   return path.join(directory, name);
 }
 
-module.exports = { system, isId, isLocalPath, localChildPath, run, which, errorText, powershellPath, encodeScript };
+module.exports = { system, isId, isLocalPath, localChildPath, run, which, errorText, powershellPath, encodeScript, posixQuote };

@@ -212,23 +212,110 @@ function createCollector({ provider, send }) {
       if (isId(id) && leases.delete(id)) schedule();
     },
     hasProcesses: id => leases.get(id)?.fields.has('processes'),
+    latest: field => fields.get(field)?.result?.value,
     stopAll() { leases.clear(); schedule(); },
     stats: () => ({ leases: leases.size, timer: Boolean(timer), running, queries: { ...queries } }),
   };
 }
 
-module.exports = function registerMetrics({ handle, send, helper, getAppPids, confirmEnd }) {
+// One collector per context: this PC, and each SSH host with a Monitoring block open on it. A subscription
+// names its context; one on an SSH host also names the block's connection lease from metrics:ssh-connect.
+// `sshExec` may be a function returning it, since main creates it after monitoring.
+module.exports = function registerMetrics({ handle, send, helper, getAppPids, confirmEnd, sshExec: sshSource }) {
+  const { remoteProvider, metricsProbe } = require('./remote-metrics');
+  const ssh = () => (typeof sshSource === 'function' ? sshSource() : sshSource);
   const collector = createCollector({ provider: localProvider(helper, getAppPids), send });
+  // SSH host key → { collector, provider, name }.
+  const remotes = new Map();
+  // A block's connection lease → { key, info }.
+  const remoteBlocks = new Map();
+  // Subscription id → the SSH host key it reads (local subscriptions are not listed).
+  const subscriptions = new Map();
   let confirming = false;
-  handle('metrics:subscribe', (id, context, fields, interval) => {
-    if (context?.kind !== 'local' || context.reference != null) throw new Error('Monitoring is available for the local computer.');
+
+  function remoteFor(target, context) {
+    const block = isId(target) ? remoteBlocks.get(target) : undefined;
+    if (!block || !ssh()?.hasHost(block.key) || context.reference !== block.key) throw new Error('Not connected to this SSH host. Reopen the block to connect again.');
+    let remote = remotes.get(block.key);
+    if (!remote) {
+      const provider = remoteProvider({ sshExec: ssh(), key: block.key, info: block.info });
+      remote = { collector: createCollector({ provider, send }), provider, name: ssh().nameOf(block.key) || block.key, info: block.info };
+      remotes.set(block.key, remote);
+    }
+    return { key: block.key, ...remote };
+  }
+
+  function unsubscribe(id) {
+    const key = subscriptions.get(id);
+    subscriptions.delete(id);
+    if (key) remotes.get(key)?.collector.unsubscribe(id);
+    else collector.unsubscribe(id);
+  }
+
+  // A host's collector goes with the last monitoring block on it (other blocks may keep the host open).
+  function forgetClosedHosts() {
+    const open = new Set([...remoteBlocks.values()].map(block => block.key));
+    for (const [key, remote] of remotes) {
+      if (open.has(key) && ssh()?.hasHost(key)) continue;
+      remote.collector.stopAll();
+      remotes.delete(key);
+      for (const [id, owner] of subscriptions) if (owner === key) subscriptions.delete(id);
+    }
+  }
+
+  handle('metrics:subscribe', (id, context, fields, interval, target) => {
+    if (context?.kind === 'ssh' && typeof context.reference === 'string') {
+      const remote = remoteFor(target, context);
+      if (subscriptions.has(id) && subscriptions.get(id) !== remote.key) unsubscribe(id);
+      else if (!subscriptions.has(id)) collector.unsubscribe(id);
+      remote.collector.subscribe(id, fields, interval);
+      subscriptions.set(id, remote.key);
+      return;
+    }
+    if (context?.kind !== 'local' || context.reference != null) throw new Error('Monitoring is available for this PC and SSH hosts.');
+    if (subscriptions.has(id)) unsubscribe(id);
     collector.subscribe(id, fields, interval);
   });
-  handle('metrics:unsubscribe', collector.unsubscribe);
+  handle('metrics:unsubscribe', unsubscribe);
+  // Leases an SSH host for one monitoring block and checks it is a Linux host with /proc.
+  handle('metrics:ssh-connect', async (lease, profile) => {
+    if (!ssh()) throw new Error('Monitoring over SSH is not available.');
+    const info = await ssh().connect(lease, profile, metricsProbe);
+    remoteBlocks.set(lease, { key: info.key, info });
+    return { key: info.key, askedSecret: info.askedSecret };
+  });
+  handle('metrics:ssh-release', lease => {
+    if (!isId(lease)) return;
+    remoteBlocks.delete(lease);
+    ssh()?.release(lease);
+    forgetClosedHosts();
+  });
+
+  // On an SSH host: the row must be in the latest snapshot and the user's own; the reader checks the start
+  // time again just before kill -TERM.
+  async function endRemote(remote, lease, pid, started) {
+    const allowed = () => remotes.get(remote.key)?.collector === remote.collector && remote.collector.hasProcesses(lease);
+    const row = remote.collector.latest('processes')?.find(item => item.pid === pid && item.started === started);
+    if (!row) throw new Error('The process has already exited or its PID was reused.');
+    if (!row.canEnd) throw new Error('Only your own processes on ' + remote.name + ' can be ended.');
+    if (!await confirmEnd(row.name + ' on ' + remote.name, pid) || !allowed()) return false;
+    const outcome = (await remote.provider.request('end', [pid, started])).trim();
+    if (outcome === 'ok') return true;
+    if (outcome === 'denied') throw new Error(remote.name + ' denied ending this process.');
+    throw new Error('The process has already exited or its PID was reused.');
+  }
+
   handle('process:kill', async (lease, pid, started) => {
-    if (!collector.hasProcesses(lease) || !Number.isInteger(pid) || pid <= 4 || pid > 0x7fffffff ||
+    const key = subscriptions.get(lease);
+    const remote = key ? { key, ...remotes.get(key) } : undefined;
+    const owner = remote?.collector || collector;
+    if (!owner.hasProcesses(lease) || !Number.isInteger(pid) || pid <= (remote ? 1 : 4) || pid > 0x7fffffff ||
         typeof started !== 'string' || !/^\d{1,20}$/.test(started)) throw new Error('Choose an available process to end.');
     if (confirming) return false;
+    if (remote) {
+      confirming = true;
+      try { return await endRemote(remote, lease, pid, started); } finally { confirming = false; }
+    }
     function allowed() {
       return collector.hasProcesses(lease) && !getAppPids().includes(pid);
     }
@@ -248,10 +335,25 @@ module.exports = function registerMetrics({ handle, send, helper, getAppPids, co
       confirming = false;
     }
   });
-  return collector;
+  return {
+    ...collector,
+    stopAll() {
+      collector.stopAll();
+      for (const remote of remotes.values()) remote.collector.stopAll();
+      remotes.clear();
+      subscriptions.clear();
+      for (const lease of remoteBlocks.keys()) ssh()?.release(lease);
+      remoteBlocks.clear();
+    },
+    remoteStats: () => ({
+      hosts: remotes.size, blocks: remoteBlocks.size, subscriptions: subscriptions.size,
+      readers: [...remotes.values()].filter(remote => remote.provider.stats().open).length,
+    }),
+  };
 };
 
 module.exports.createCollector = createCollector;
 module.exports.parseProcesses = parseProcesses;
 module.exports.processRates = processRates;
 module.exports.cpuUsage = cpuUsage;
+module.exports.counterRates = counterRates;

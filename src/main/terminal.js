@@ -3,7 +3,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { isIP } = require('node:net');
 const pty = require('node-pty');
-const { system, isId, which, encodeScript } = require('./util');
+const { system, isId, which, encodeScript, posixQuote } = require('./util');
 
 const outputIntervalMs = 4;
 const outputBatchLimit = 16 * 1024;
@@ -56,6 +56,13 @@ function remoteCommandLaunch(profile, command) {
     throw new Error('Enter a valid one-line command.');
   }
   return [path.join(system, 'System32/OpenSSH/ssh.exe'), ['-t', ...sshArgs(profile), command]];
+}
+
+// A shell in a container on an SSH host: `docker exec -it` there, in a terminal (-t). Only main builds the
+// command line, from a checked container id and a listed shell, every word quoted for the remote shell.
+function remoteContainerLaunch(profile, id, shell) {
+  if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
+  return [path.join(system, 'System32/OpenSSH/ssh.exe'), ['-t', ...sshArgs(profile), 'exec ' + ['docker', 'exec', '-it', id, shell].map(posixQuote).join(' ')]];
 }
 
 function validContainer(value) {
@@ -151,14 +158,15 @@ module.exports = function registerTerminals({ handle, send }) {
       if (options.ssh) return remoteCommandLaunch(options.ssh, options.command);
       return commandLaunch(options.profile, options.command);
     }
-    if (options.ssh) return [path.join(system, 'System32/OpenSSH/ssh.exe'), sshArgs(options.ssh)];
     if (options.container) {
       const { id, shell } = options.container;
       if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
+      if (options.ssh) return remoteContainerLaunch(options.ssh, id, shell);
       const docker = await which('docker');
       if (!docker) throw new Error('Docker CLI was not found on PATH.');
       return [docker, ['exec', '-it', id, shell]];
     }
+    if (options.ssh) return [path.join(system, 'System32/OpenSSH/ssh.exe'), sshArgs(options.ssh)];
     if (!Object.hasOwn(profiles, options.profile)) throw new Error('Unknown shell profile.');
     return profiles[options.profile];
   }
@@ -239,3 +247,4 @@ module.exports = function registerTerminals({ handle, send }) {
 module.exports.sshArgs = sshArgs;
 module.exports.commandLaunch = commandLaunch;
 module.exports.remoteCommandLaunch = remoteCommandLaunch;
+module.exports.remoteContainerLaunch = remoteContainerLaunch;

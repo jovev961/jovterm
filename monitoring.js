@@ -32,26 +32,64 @@ function registerMonitoringWidgets() {
     ['processes', 'Process Manager', 'processes', initializeProcessManager, 'processes'],
   ]) {
     registerWidget(type, {
-      label, short, icon, create, contexts: ['local'], settings: true,
-      heading: () => [label, icon],
+      label, short, icon, create, contexts: ['local', 'ssh'], settings: true,
+      contextFor: fileContext,
+      heading: config => [config.remote ? label + ' · ' + config.remote.name : label, icon],
       validate(value) {
         const interval = intervalOptions.includes(value?.interval) ? value.interval : 2000;
-        if (type === 'processes') return { interval, tree: value?.tree === true };
+        const remote = sshRemote(value?.remote) ? { remote: sshRemote(value.remote) } : {};
+        if (type === 'processes') return { ...remote, interval, tree: value?.tree === true };
         const groups = Object.keys(monitorGroups).filter(group => Array.isArray(value?.groups) && value.groups.includes(group));
         return {
-          interval, groups: groups.length ? groups : [...monitorDefaults],
+          ...remote, interval, groups: groups.length ? groups : [...monitorDefaults],
           history: historyOptions.includes(value?.history) ? value.history : 180,
         };
       },
-      launch: () => addWidget(active, widgetRecord(type, widgetRegistry.get(type).validate(), executionContext('local'))),
+      launch: () => addWidget(active, monitoringRecord(type)),
     });
   }
+}
+
+function monitoringRecord(type, config) {
+  const validated = widgetRegistry.get(type).validate(config);
+  return widgetRecord(type, validated, fileContext(validated));
+}
+
+// On an SSH host a block first opens its own lease on the host (once); main checks for /proc there and runs
+// one reader per host for every block on it. The lease ends with the block.
+function monitoringConnection(remote, signal) {
+  if (!remote) return { connect: async () => null, target: null };
+  const lease = crypto.randomUUID();
+  let pending;
+  const connection = {
+    target: lease, info: null,
+    connect() {
+      pending ||= window.jov.metricsSshConnect(lease, remote).then(info => { connection.info = info; return info; }, error => { pending = undefined; throw error; });
+      return pending;
+    },
+  };
+  signal.addEventListener('abort', () => { window.jov.metricsSshRelease(lease).catch(() => {}); }, { once: true });
+  return connection;
+}
+
+// The host chip (or This PC tool) and Connection… in the gear; switching puts a new block in this one's place.
+function monitoringConnectionControls({ tab, pane, record }, panel) {
+  const remote = record.config.remote;
+  const choose = anchor => showConnectionMenu(anchor?.isConnected ? anchor : panel.button, remote, choice => {
+    if ((choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
+    const { remote: _, ...settings } = record.config;
+    replaceWidget(tab, pane, monitoringRecord(record.type, { ...settings, ...(choice ? { remote: choice } : {}) }));
+  });
+  if (remote) pane.querySelector('.pane-title').after(connectionChip(remote, chip => choose(chip)));
+  else paneTools(pane).prepend(toolButton('laptop', 'Connection: This PC', () => choose()));
+  panel.element.append(uiActions(button('Connection…', () => choose(panel.button), 'This PC or an SSH profile')));
 }
 
 // One renderer listener dispatches batches already scoped to visible leases.
 function monitoringLease({ record, signal }, fields, receive, onError) {
   let id;
   let subscription;
+  const connection = monitoringConnection(record.config.remote, signal);
   function suspend() {
     if (!id) return;
     metricConsumers.delete(id);
@@ -81,7 +119,10 @@ function monitoringLease({ record, signal }, fields, receive, onError) {
     if (subscription === signature) return;
     subscription = signature;
     const token = id;
-    window.jov.subscribeMetrics(id, record.context, keys, record.config.interval).catch(error => {
+    connection.connect().then(() => {
+      if (id !== token || subscription !== signature) return;
+      return window.jov.subscribeMetrics(id, record.context, keys, record.config.interval, connection.target);
+    }).catch(error => {
       if (id !== token || subscription !== signature) return;
       suspend();
       onError(errorText(error));
@@ -96,11 +137,14 @@ function monitoringLease({ record, signal }, fields, receive, onError) {
 
 // Monitors follow the header-first pattern: the gear opens the shared settings panel, the header
 // metadata carries the summary, and the status line appears only for notices and errors.
-function monitorFrame(pane, config, onConfigure, label) {
+function monitorFrame(environment, onConfigure, label) {
+  const { pane, record } = environment;
+  const config = record.config;
   const host = uiElement('div', 'monitor-widget');
   const panel = widgetPanel(pane, label + ' settings');
   const status = widgetStatus();
   paneTools(pane).append(panel.button);
+  monitoringConnectionControls(environment, panel);
   panel.element.append(uiSetting('Refresh', uiSelect('Refresh interval', intervalOptions.map(ms => [ms, 'Every ' + ms / 1000 + ' s']), config.interval, value => {
     config.interval = Number(value);
     onConfigure();
@@ -139,7 +183,7 @@ function initializeSystemMonitor(environment) {
   const sectionByGroup = new Map();
   const history = new Map();
   const latest = new Map();
-  const frame = monitorFrame(pane, config, () => lease.update(), 'System Monitor');
+  const frame = monitorFrame(environment, () => lease.update(), 'System Monitor');
   const sections = uiElement('div', 'monitor-sections');
   sections.tabIndex = 0;
   sections.setAttribute('role', 'group');
@@ -380,7 +424,7 @@ function processHierarchy(rows) {
 function initializeProcessManager(environment) {
   const { pane, record, signal } = environment;
   const config = record.config;
-  const frame = monitorFrame(pane, config, () => lease.update(), 'Process Manager');
+  const frame = monitorFrame(environment, () => lease.update(), 'Process Manager');
   frame.host.classList.add('process-widget');
   pane.classList.add('process-block');
   const search = uiElement('input');
@@ -392,7 +436,7 @@ function initializeProcessManager(environment) {
   search.setAttribute('aria-label', 'Search process name or PID');
   const searchField = uiElement('label', 'pane-search');
   searchField.append(icon('search'), search);
-  pane.querySelector('.pane-title').after(searchField);
+  (pane.querySelector('.connection-chip') || pane.querySelector('.pane-title')).after(searchField);
   const tree = uiSelect('Process view', [['flat', 'List'], ['tree', 'Process tree']], config.tree ? 'tree' : 'flat', value => {
     config.tree = value === 'tree';
     rebuild(true);
@@ -483,12 +527,14 @@ function initializeProcessManager(environment) {
     end.disabled = !row?.canEnd || busy;
     details.hidden = !row;
     if (!row) return;
-    const date = row.started ? new Date(Number((BigInt(row.started) - 116444736000000000n) / 10000n)) : null;
+    // Local rows carry a Windows FILETIME; rows from an SSH host carry the start time in milliseconds.
+    const date = config.remote ? (Number.isFinite(row.startedAt) ? new Date(row.startedAt) : null)
+      : row.started ? new Date(Number((BigInt(row.started) - 116444736000000000n) / 10000n)) : null;
     const parent = rows.find(candidate => candidate.pid === row.parent);
     const parentLabel = parent && (!parent.started || !row.started || BigInt(parent.started) <= BigInt(row.started))
       ? parent.name + ' (' + parent.pid + ')' : row.parent ?? '—';
     description.textContent = row.name + ' · PID ' + row.pid + ' · Parent ' + parentLabel +
-      ' · Private memory ' + formatMetric(row.privateBytes, 'bytes') + ' · Session ' + (row.session ?? '—') +
+      (config.remote ? ' · User ' + (row.user ?? '—') : ' · Private memory ' + formatMetric(row.privateBytes, 'bytes') + ' · Session ' + (row.session ?? '—')) +
       ' · Started ' + (date && Number.isFinite(date.getTime()) ? processDate.format(date) : '—') +
       (row.canEnd ? '' : ' · End unavailable');
   }

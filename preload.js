@@ -126,15 +126,19 @@ contextBridge.exposeInMainWorld('jov', {
     return () => ipcRenderer.removeListener('git:console', listener);
   },
   sshConfigHosts: () => ipcRenderer.invoke('ssh:config-hosts'),
-  dockerInfo: () => ipcRenderer.invoke('docker:info'),
-  dockerContainers: () => ipcRenderer.invoke('docker:containers'),
-  dockerImages: () => ipcRenderer.invoke('docker:images'),
-  dockerAction: (action, id) => ipcRenderer.invoke('docker:action', action, id),
-  dockerLogs: (id, tail) => ipcRenderer.invoke('docker:logs', id, tail),
-  dockerSubscribe: lease => ipcRenderer.invoke('docker:subscribe', lease),
+  // `target` is null for this PC, or a block's lease from dockerSshConnect for an SSH host.
+  dockerInfo: target => ipcRenderer.invoke('docker:info', target ?? null),
+  dockerContainers: target => ipcRenderer.invoke('docker:containers', target ?? null),
+  dockerImages: target => ipcRenderer.invoke('docker:images', target ?? null),
+  dockerAction: (target, action, id) => ipcRenderer.invoke('docker:action', target ?? null, action, id),
+  dockerLogs: (target, id, tail) => ipcRenderer.invoke('docker:logs', target ?? null, id, tail),
+  dockerSubscribe: (lease, target) => ipcRenderer.invoke('docker:subscribe', lease, target ?? null),
   dockerUnsubscribe: lease => ipcRenderer.invoke('docker:unsubscribe', lease),
+  dockerSshConnect: (lease, profile) => ipcRenderer.invoke('docker:ssh-connect', lease, profile),
+  dockerSshRelease: lease => ipcRenderer.invoke('docker:ssh-release', lease),
+  // The callback gets the engine that changed: 'local' or an SSH host's key.
   onDockerChanged: callback => {
-    const listener = () => callback();
+    const listener = (_event, key) => callback(typeof key === 'string' ? key : 'local');
     ipcRenderer.on('docker:changed', listener);
     return () => ipcRenderer.removeListener('docker:changed', listener);
   },
@@ -150,7 +154,10 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('fs:changed', listener);
     return () => ipcRenderer.removeListener('fs:changed', listener);
   },
-  subscribeMetrics: (id, context, fields, interval) => ipcRenderer.invoke('metrics:subscribe', id, context, fields, interval),
+  // `target` is the block's lease from metricsSshConnect when the context is an SSH host.
+  subscribeMetrics: (id, context, fields, interval, target) => ipcRenderer.invoke('metrics:subscribe', id, context, fields, interval, target ?? null),
+  metricsSshConnect: (lease, profile) => ipcRenderer.invoke('metrics:ssh-connect', lease, profile),
+  metricsSshRelease: lease => ipcRenderer.invoke('metrics:ssh-release', lease),
   unsubscribeMetrics: id => ipcRenderer.invoke('metrics:unsubscribe', id),
   endProcess: (id, pid, creation) => ipcRenderer.invoke('process:kill', id, pid, creation),
   onMetrics: callback => {

@@ -1,5 +1,20 @@
 # JovTerm verification
 
+## Docker and monitoring over SSH (2026-12-11)
+
+`npm run check`, `npm test` (155 tests), `npm run verify:remote`, and as regression checks `npm run verify:docker` and `npm run verify:monitoring` passed. Benchmarks were not run (on request only). No ssh process starts until a block on a host is shown.
+
+- `tests/docker.test.cjs`: blocks on a host reach it only through their own lease; listings are kept per engine, so a local id cannot be acted on through the host or the reverse; removals name the host; remote engine failures map to NODAEMON naming the host; one events stream per host, change events carry the engine key, none on password hosts; releasing the last block forgets the engine.
+- `tests/ssh-exec.test.cjs`: quoted Docker commands, the tool probe, and `stream` (slot, input, stop once, release).
+- `tests/remote-metrics.test.cjs`: the reader script in a real `sh` (bad ids and malformed pids never reach `kill`), the /proc probe, CPU, memory, disk (whole disks only), df, network and hardware parsers, process rows with names holding parentheses and the own-process rule, numbered replies and timeouts, per-host collectors, and ending with snapshot, owner and start-time checks.
+- `tests/commands.test.cjs`: the remote container shell's ssh arguments.
+- `scripts/remote-verification.cjs` (`npm run verify:remote`, scripted host inside the process): a local Docker block switching to an SSH profile from its connection tool; remote listing, logs, Stop, an outside change arriving through the one events reader, Remove… with a confirmation naming the host; Open Shell opening "api · build-box" with a container context; System Monitor and Process Manager on the same host sharing one reader; ending a user process and End disabled for root's; layout keeping the host and no lease; closing releasing readers, collectors and the host; and a host without Docker or /proc showing that in the block.
+- I ran the reader script in Git Bash's `sh` against MSYS `/proc` and against a real process: a stale start time answered `stale`, a matching one ended it.
+
+Captures in `screenshots/ssh-remote/`: [Graphite](screenshots/ssh-remote/remote-blocks-graphite.png), [Porcelain](screenshots/ssh-remote/remote-blocks-porcelain.png), [Midnight](screenshots/ssh-remote/remote-blocks-midnight.png), [Docker detail](screenshots/ssh-remote/docker-graphite.png) and [missing tools](screenshots/ssh-remote/remote-missing-tools.png).
+
+Limits: monitoring needs Linux `/proc` and a POSIX login shell, and shows no GPU; a password-only host asks once per ssh process (the monitor reader, each Docker command) and gets no Docker events reader; Docker contexts and TCP engines are not used, only the `docker` CLI on the host.
+
 ## SSH Hosts block (2026-12-11)
 
 `npm run check`, `npm test` (142 tests, including the new `tests/ssh-profiles.test.cjs`), `npm run verify:ssh-hosts`, and, as regression checks for the shared profile helpers, `npm run verify:sftp` and `npm run verify:git-ssh` passed. Benchmarks were not run (on request only). The block starts no process and reads nothing until it is shown; the SSH config is read only when Import is chosen.

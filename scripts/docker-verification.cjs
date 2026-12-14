@@ -117,12 +117,12 @@ require.cache[modulePath].exports = options => {
         win.setSize(1280, 800);
         await until(() => js('activeSession()?.state === "running"'));
         // Nothing runs before a block is shown.
-        assert.deepEqual(docker.stats(), { leases: 0, eventsProcess: false });
+        assert.deepEqual([docker.stats().leases, docker.stats().eventsProcess], [0, false]);
         assert.equal(ran.length, 0);
         await js(`openPalette(); $("command-query").value = "docker show containers"; renderCommands(); $("command-list").querySelector("button").click()`);
         await js('window.dockerPane = active.page.querySelector(".pane.docker-block"); 0');
         await until(() => js('dockerPane.querySelectorAll(".docker-row:not([hidden])").length === 7'));
-        assert.deepEqual(docker.stats(), { leases: 1, eventsProcess: true });
+        assert.deepEqual([docker.stats().leases, docker.stats().eventsProcess], [1, true]);
         const listed = await rows();
         assert.match(listed[0], /shop.*2 of 3 running/);
         assert.match(listed[1], /db/);

@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { system, isId } = require('./util');
+const { system, isId, posixQuote } = require('./util');
 const { sshArgs } = require('./terminal');
 const { promptKind } = require('./ssh-prompt');
 
@@ -35,12 +35,6 @@ const helper = [
   'esac',
 ].join(' ');
 
-function posixQuote(value) {
-  const text = String(value);
-  if (/[\0\r\n]/.test(text)) throw new Error('Text sent to an SSH host cannot contain line breaks.');
-  return "'" + text.replaceAll("'", "'\\''") + "'";
-}
-
 function contextKey(profile) {
   return (profile.user || '') + '@' + profile.host + ':' + (profile.port || 22);
 }
@@ -72,13 +66,22 @@ function remoteRoot(key, target) {
   return 'ssh://' + key + target;
 }
 
-// `exec env K=V… git <args>`, every word quoted for the remote shell.
-function gitCommand(args, env = {}) {
+// `exec env K=V… <tool> <args>`, every word quoted for the remote shell.
+function toolCommand(tool, args, env = {}) {
   const pairs = Object.entries(env).map(([name, value]) => {
     if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) throw new Error('Invalid environment for a remote command.');
     return name + '=' + value;
   });
-  return 'exec ' + ['env', ...pairs, 'git', ...args].map(posixQuote).join(' ');
+  return 'exec ' + ['env', ...pairs, tool, ...args].map(posixQuote).join(' ');
+}
+
+function gitCommand(args, env = {}) {
+  return toolCommand('git', args, env);
+}
+
+// Docker messages are read in English so failures can be told apart.
+function dockerCommand(args) {
+  return toolCommand('docker', args, { LC_ALL: 'C' });
 }
 
 function helperCommand(op, args) {
@@ -102,6 +105,31 @@ function parseProbe(text, name) {
   }
   return { home, version: lines[2].slice(12).trim().slice(0, 40) };
 }
+
+// The probe for blocks other than Git: the marker, the home folder, the user's id and whether a tool is there.
+function toolProbeCommand(check) {
+  return 'printf ' + posixQuote('%s\\n') + ' ' + posixQuote(probeMarker) + ' "$HOME" "$(id -u)"; ' + check;
+}
+
+function parseToolProbe(text, name, feature) {
+  const lines = String(text || '').split(/\r?\n/);
+  if (lines[0] !== probeMarker) throw new Error(name + ' uses a login shell JovTerm cannot quote for. ' + feature + ' over SSH needs sh, bash, zsh, dash or ksh.');
+  const home = isRemotePath(lines[1]) ? lines[1].replace(/(.)\/+$/, '$1') : '/';
+  const uid = /^\d{1,10}$/.test(lines[2] || '') ? Number(lines[2]) : null;
+  return { home, uid, tool: String(lines[3] || '').trim() };
+}
+
+// Docker: the CLI must be on the login shell's PATH. Whether its engine answers shows in the block.
+const dockerProbe = {
+  command: toolProbeCommand('if command -v docker >/dev/null 2>&1; then echo docker; else echo none; fi'),
+  parse(text, name) {
+    const probe = parseToolProbe(text, name, 'Docker');
+    if (probe.tool !== 'docker') throw new Error('NODOCKER: The Docker CLI was not found on ' + name + '.');
+    return { home: probe.home, uid: probe.uid };
+  },
+};
+
+const gitProbe = { command: probeCommand(), parse: parseProbe };
 
 function parseRead(buffer, cap) {
   const end = buffer.indexOf(10);
@@ -187,17 +215,23 @@ function createSshExec({ askpass, prompts, launch }) {
     });
   }
 
-  async function execute(key, command, options = {}) {
-    const host = hosts.get(key);
-    if (!host) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
-    await slot(host);
+  // The askpass owner of one ssh process: prompts name the host, and a password prompt marks it.
+  function promptOwner(host) {
     const owner = {
-      key, name: host.name, closed: false,
+      key: host.key, name: host.name, closed: false,
       ask: text => {
         if (promptKind(text) === 'secret') host.askedSecret = true;
         return prompts.ask(owner, text);
       },
     };
+    return owner;
+  }
+
+  async function execute(key, command, options = {}) {
+    const host = hosts.get(key);
+    if (!host) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
+    await slot(host);
+    const owner = promptOwner(host);
     let release = () => {};
     try {
       const prepared = await askpass.environment(owner);
@@ -220,8 +254,65 @@ function createSshExec({ askpass, prompts, launch }) {
     if (host && !host.leases.size) hosts.delete(key);
   }
 
-  // Leases a host for one block and checks it can run Git: a POSIX login shell and Git 2.26 or later.
-  async function connect(lease, profile) {
+  // A long-lived command whose output arrives as it comes (`docker events`, the metrics reader). It holds a
+  // host slot only until its first output, so its prompts queue with the others; it has no time limit.
+  // `stop()` ends it; `onExit(code, stderr)` runs once, also after stop.
+  function stream(key, command, { onData, onExit, input } = {}) {
+    const host = hosts.get(key);
+    if (!host) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
+    let child;
+    let stopped = false;
+    let holding = true;
+    let release = () => {};
+    let stderr = '';
+    const owner = promptOwner(host);
+    const letGo = () => { if (holding) { holding = false; free(host); } };
+    const finish = code => {
+      if (owner.closed) return;
+      owner.closed = true;
+      prompts.cancel(owner);
+      release();
+      letGo();
+      if (child) host.children.delete(child);
+      onExit?.(code, stderr);
+    };
+    (async () => {
+      await slot(host);
+      if (stopped) { finish(null); return; }
+      try {
+        const prepared = await askpass.environment(owner);
+        release = prepared.release;
+        if (stopped) { finish(null); return; }
+        child = start(sshCommandArgs(host.profile, command), prepared.env);
+      } catch (error) {
+        stderr = String(error?.message || error);
+        finish(null);
+        return;
+      }
+      host.children.add(child);
+      // A reader that stays quiet (`docker events` until something happens) gives its slot back after a few seconds.
+      const quiet = setTimeout(letGo, 5000);
+      child.once('close', () => clearTimeout(quiet));
+      child.stdout.on('data', chunk => { letGo(); if (!stopped) onData?.(chunk); });
+      child.stderr.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-errorLimit); });
+      child.stdin.on('error', () => {});
+      if (input !== undefined) child.stdin.write(input);
+      child.once('error', error => { stderr ||= 'OpenSSH could not start: ' + error.message; });
+      child.once('close', code => finish(code));
+    })();
+    return {
+      write(text) { if (child && !stopped) child.stdin.write(text); },
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        if (child) { try { child.kill(); } catch {} }
+      },
+    };
+  }
+
+  // Leases a host for one block and checks it can run the block's tool. The default probe is Git's:
+  // a POSIX login shell and Git 2.26 or later.
+  async function connect(lease, profile, probe = gitProbe) {
     if (!isId(lease) || !profile || typeof profile !== 'object') throw new Error('Invalid connection request.');
     const clean = { host: profile.host, user: profile.user || '', port: profile.port || null };
     sshArgs(clean);
@@ -229,23 +320,22 @@ function createSshExec({ askpass, prompts, launch }) {
     if (leases.get(lease) !== key) releaseLease(lease);
     let host = hosts.get(key);
     if (!host) {
-      if (hosts.size >= maxHosts) throw new Error('Close Git blocks on other hosts first; at most ' + maxHosts + ' SSH hosts stay connected.');
+      if (hosts.size >= maxHosts) throw new Error('Close blocks on other SSH hosts first; at most ' + maxHosts + ' hosts stay connected.');
       host = { key, profile: clean, name: String(profile.name || profile.host).slice(0, 120), leases: new Set(), active: 0, waiting: [], children: new Set(), askedSecret: false };
       hosts.set(key, host);
     }
     host.leases.add(lease);
     leases.set(lease, key);
     try {
-      let probe;
+      let reply;
       try {
-        probe = await execute(key, probeCommand(), { timeout: 300000 });
+        reply = await execute(key, probe.command, { timeout: 300000 });
       } catch (error) {
         // A missing git exits 127 after printing the marker and home folder.
         if (error.code === 255 || !error.stdout) throw new Error(failureText(error));
-        probe = { stdout: error.stdout };
+        reply = { stdout: error.stdout };
       }
-      const { home, version } = parseProbe(probe.stdout, host.name);
-      return { key, home, version, askedSecret: host.askedSecret };
+      return { key, ...probe.parse(reply.stdout, host.name), askedSecret: host.askedSecret };
     } catch (error) {
       releaseLease(lease);
       throw error;
@@ -262,7 +352,12 @@ function createSshExec({ askpass, prompts, launch }) {
     release: lease => { if (isId(lease)) releaseLease(lease); },
     hasHost: key => hosts.has(key),
     askedSecret: key => Boolean(hosts.get(key)?.askedSecret),
+    keyOf: lease => leases.get(lease),
+    nameOf: key => hosts.get(key)?.name,
     git: (key, args, options = {}) => execute(key, gitCommand(args, options.env), options),
+    docker: (key, args, options = {}) => execute(key, dockerCommand(args), options),
+    run: (key, command, options = {}) => execute(key, command, options),
+    stream,
     async exists(key, paths) {
       if (!paths.length) return [];
       for (const item of paths) if (!isRemotePath(item)) throw new Error('Choose an absolute path on the server.');
@@ -288,6 +383,7 @@ function createSshExec({ askpass, prompts, launch }) {
 }
 
 module.exports = {
-  createSshExec, posixQuote, gitCommand, helperCommand, probeCommand, parseProbe, parseRead, parseRemoteRoot, remoteRoot,
-  isRemoteRoot, isRemotePath, contextKey, helper, probeMarker, maxPerHost,
+  createSshExec, posixQuote, gitCommand, dockerCommand, toolCommand, helperCommand, probeCommand, parseProbe, parseRead,
+  parseRemoteRoot, remoteRoot, isRemoteRoot, isRemotePath, contextKey, helper, probeMarker, maxPerHost,
+  toolProbeCommand, parseToolProbe, dockerProbe, gitProbe,
 };

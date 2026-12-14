@@ -553,8 +553,9 @@ function terminalConfig(value) {
     const port = Number(remote.port);
     config.remote.user ??= '';
     config.remote.port = Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
-  } else if (value?.container && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value.container.id) && containerShells.includes(value.container.shell)) {
-    // A shell inside a local Docker container. Only its id, name and shell are kept.
+  }
+  if (value?.container && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value.container.id) && containerShells.includes(value.container.shell)) {
+    // A shell inside a Docker container, on this PC or (with remote) on an SSH host. Only its id, name and shell are kept.
     const { id, name, shell } = value.container;
     config.container = { id, name: typeof name === 'string' && name ? name.slice(0, 255) : id.slice(0, 12), shell };
   }
@@ -562,6 +563,7 @@ function terminalConfig(value) {
 }
 
 function terminalContext(config) {
+  if (config.container && config.remote) return executionContext('container', (config.remote.host + '/' + config.container.id).slice(0, 255));
   if (config.remote) return executionContext('ssh', config.remote.host);
   return config.container ? executionContext('container', config.container.id) : executionContext('local');
 }
@@ -628,7 +630,7 @@ function registerBuiltInWidgets() {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: terminalContext,
     validate: terminalConfig, create: initializeTerminal,
-    heading: ({ profile, remote, container }) => remote ? [remote.name, 'remote'] : container ? [container.name, 'docker'] : [profileNames[profile], profile],
+    heading: ({ profile, remote, container }) => container ? [container.name + (remote ? ' · ' + remote.name : ''), 'docker'] : remote ? [remote.name, 'remote'] : [profileNames[profile], profile],
     launch: () => splitActive(),
   });
   registerWidget('preview', {

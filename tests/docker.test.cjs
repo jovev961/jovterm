@@ -10,12 +10,13 @@ const lease = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const containerRow = (id, name, state = 'running') => JSON.stringify({ ID: id, Names: name, Image: 'nginx', State: state });
 
 // A service wired to fake handle/send/confirm and a fake Docker CLI.
-function service({ which = async () => 'C:\\docker.exe', confirm = async () => true, outputs = {} } = {}) {
+function service({ which = async () => 'C:\\docker.exe', confirm = async () => true, outputs = {}, sshExec } = {}) {
   const handlers = new Map();
   const sent = [];
   const runs = [];
   const children = [];
   const docker = registerDocker({
+    sshExec,
     handle: (channel, action) => handlers.set(channel, action),
     send: (...args) => sent.push(args),
     confirm: async (...args) => { runs.push(['confirm', ...args]); return confirm(...args); },
@@ -82,22 +83,22 @@ test('actions accept only allowed verbs on listed items, and removals ask first'
     confirm: async () => answer,
     outputs: { ps: containerRow('c1', 'web') + '\n' + containerRow('-x', 'bad'), images: JSON.stringify({ ID: 'i1', Repository: 'nginx', Tag: 'latest' }) },
   });
-  await assert.rejects(call('docker:action', 'start', 'c1'), /Refresh the list/);
+  await assert.rejects(call('docker:action', null, 'start', 'c1'), /Refresh the list/);
   const rows = await call('docker:containers');
   assert.deepEqual(rows.map(row => row.id), ['c1']);
   await call('docker:images');
-  await assert.rejects(call('docker:action', 'exec', 'c1'), /supported Docker action/);
-  await assert.rejects(call('docker:action', '__proto__', 'c1'), /supported Docker action/);
-  await assert.rejects(call('docker:action', 'start', 'nginx:latest'), /Refresh the list/);
-  assert.equal(await call('docker:action', 'start', 'c1'), true);
+  await assert.rejects(call('docker:action', null, 'exec', 'c1'), /supported Docker action/);
+  await assert.rejects(call('docker:action', null, '__proto__', 'c1'), /supported Docker action/);
+  await assert.rejects(call('docker:action', null, 'start', 'nginx:latest'), /Refresh the list/);
+  assert.equal(await call('docker:action', null, 'start', 'c1'), true);
   assert.deepEqual(runs.at(-1), ['start', 'c1']);
-  assert.equal(await call('docker:action', 'remove', 'c1'), false);
+  assert.equal(await call('docker:action', null, 'remove', 'c1'), false);
   assert.deepEqual(runs.at(-1), ['confirm', 'docker-remove', 'web']);
   answer = true;
-  assert.equal(await call('docker:action', 'remove-image', 'nginx:latest'), true);
+  assert.equal(await call('docker:action', null, 'remove-image', 'nginx:latest'), true);
   assert.deepEqual(runs.slice(-2), [['confirm', 'docker-remove-image', 'nginx:latest'], ['rmi', 'nginx:latest']]);
-  await assert.rejects(call('docker:logs', 'nginx:latest', 100), /Refresh the list/);
-  await call('docker:logs', 'c1', 99999);
+  await assert.rejects(call('docker:logs', null, 'nginx:latest', 100), /Refresh the list/);
+  await call('docker:logs', null, 'c1', 99999);
   assert.deepEqual(runs.at(-1), ['logs', '--tail', '5000', '--timestamps', 'c1']);
 });
 
@@ -113,12 +114,12 @@ test('one events reader serves every lease and stops with the last', async () =>
   await call('docker:subscribe', lease(2));
   assert.equal(children.length, 1);
   assert.deepEqual(children[0].args, ['events', '--format', '{{.Type}}']);
-  assert.deepEqual(docker.stats(), { leases: 2, eventsProcess: true });
+  assert.deepEqual([docker.stats().leases, docker.stats().eventsProcess], [2, true]);
   call('docker:unsubscribe', lease(1));
   assert.equal(children[0].killed, false);
   call('docker:unsubscribe', lease(2));
   assert.equal(children[0].killed, true);
-  assert.deepEqual(docker.stats(), { leases: 0, eventsProcess: false });
+  assert.deepEqual([docker.stats().leases, docker.stats().eventsProcess], [0, false]);
   // A reader stopped on purpose starts again at once, as when a hidden block is shown.
   await call('docker:subscribe', lease(3));
   assert.equal(children.length, 2);
@@ -145,7 +146,7 @@ test('events are debounced, and an engine exit is reported once', async t => {
   t.mock.timers.tick(349);
   assert.equal(sent.length, 0);
   t.mock.timers.tick(1);
-  assert.deepEqual(sent, [['docker:changed']]);
+  assert.deepEqual(sent, [['docker:changed', 'local']]);
   children[0].emit('exit', 1);
   t.mock.timers.tick(0);
   assert.equal(sent.length, 2);
@@ -159,4 +160,96 @@ test('events are debounced, and an engine exit is reported once', async t => {
   docker.stopAll();
   assert.equal(children[1].killed, true);
   assert.equal(docker.stats().leases, 0);
+});
+
+// A stand-in for ssh-exec: one host, Docker replies by first argument, and streams recorded.
+function fakeSsh(outputs = {}) {
+  const hosts = new Set();
+  const leases = new Map();
+  const streams = [];
+  const calls = [];
+  return {
+    calls, streams, hosts,
+    async connect(id, profile, probe) {
+      calls.push(['connect', id, probe.command.includes('command -v docker')]);
+      if (profile.host === 'nodocker') throw new Error('NODOCKER: The Docker CLI was not found on nodocker.');
+      const key = (profile.user || '') + '@' + profile.host + ':' + (profile.port || 22);
+      hosts.add(key);
+      leases.set(id, key);
+      return { key, home: '/home/me', uid: 1000, askedSecret: profile.host === 'secret' };
+    },
+    release(id) { const key = leases.get(id); leases.delete(id); if (![...leases.values()].includes(key)) hosts.delete(key); },
+    hasHost: key => hosts.has(key),
+    nameOf: key => key.split('@')[1].split(':')[0],
+    askedSecret: key => key.includes('secret'),
+    async docker(key, args) {
+      calls.push([key, ...args]);
+      const output = outputs[args[0]];
+      if (output instanceof Error) throw output;
+      return { stdout: output ?? '', stderr: '' };
+    },
+    stream(key, command, handlers) {
+      const reader = { key, command, handlers, stopped: false, stop() { reader.stopped = true; handlers.onExit?.(null, ''); } };
+      streams.push(reader);
+      return reader;
+    },
+  };
+}
+
+test('a block on an SSH host reaches that host only through its own lease', async () => {
+  const ssh = fakeSsh({ ps: containerRow('r1', 'api') });
+  const { call, runs, docker } = service({ sshExec: ssh, outputs: { ps: containerRow('c1', 'web') } });
+  await assert.rejects(call('docker:containers', lease(9)), /Not connected/);
+  assert.deepEqual(await call('docker:ssh-connect', lease(9), { host: 'box', user: 'me' }), { key: 'me@box:22', askedSecret: false });
+  assert.deepEqual(ssh.calls[0], ['connect', lease(9), true]);
+  assert.deepEqual((await call('docker:containers', lease(9))).map(row => row.id), ['r1']);
+  assert.deepEqual((await call('docker:containers', null)).map(row => row.id), ['c1']);
+  // Listings are kept per engine: a local container cannot be acted on through the host, nor the reverse.
+  await assert.rejects(call('docker:action', lease(9), 'start', 'c1'), /Refresh the list/);
+  await assert.rejects(call('docker:action', null, 'start', 'r1'), /Refresh the list/);
+  assert.equal(await call('docker:action', lease(9), 'remove', 'r1'), true);
+  assert.deepEqual(runs.at(-1), ['confirm', 'docker-remove', 'api on box']);
+  assert.deepEqual(ssh.calls.at(-1), ['me@box:22', 'rm', '-f', 'r1']);
+  await assert.rejects(call('docker:containers', 'not-a-lease'), /Not connected/);
+  call('docker:ssh-release', lease(9));
+  await assert.rejects(call('docker:containers', lease(9)), /Not connected/);
+  assert.equal(docker.stats().remoteBlocks, 0);
+  await assert.rejects(call('docker:ssh-connect', lease(8), { host: 'nodocker' }), /^Error: NODOCKER: /);
+});
+
+test('remote engine failures name the host', async () => {
+  const ssh = fakeSsh({ ps: Object.assign(new Error('failed'), { stderr: 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock' }) });
+  const { call } = service({ sshExec: ssh });
+  await call('docker:ssh-connect', lease(1), { host: 'box' });
+  await assert.rejects(call('docker:containers', lease(1)), /NODAEMON: The Docker engine on box is not running, or this user cannot reach it/);
+});
+
+test('one events stream per host, scoped change events, none on password hosts', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const ssh = fakeSsh();
+  const { call, sent, children, docker } = service({ sshExec: ssh });
+  await call('docker:ssh-connect', lease(1), { host: 'box' });
+  await call('docker:ssh-connect', lease(2), { host: 'box' });
+  await call('docker:subscribe', lease(11), lease(1));
+  await call('docker:subscribe', lease(12), lease(2));
+  await call('docker:subscribe', lease(13), null);
+  assert.equal(ssh.streams.length, 1);
+  assert.equal(children.length, 1);
+  assert.equal(ssh.streams[0].command, "exec 'env' 'LC_ALL=C' 'docker' 'events' '--format' '{{.Type}}'");
+  ssh.streams[0].handlers.onData('container\n');
+  t.mock.timers.tick(350);
+  assert.deepEqual(sent, [['docker:changed', '@box:22']]);
+  call('docker:unsubscribe', lease(11));
+  assert.equal(ssh.streams[0].stopped, false);
+  call('docker:unsubscribe', lease(12));
+  assert.equal(ssh.streams[0].stopped, true);
+  // Releasing the last block lease forgets the host's engine.
+  call('docker:ssh-release', lease(1));
+  call('docker:ssh-release', lease(2));
+  assert.equal(docker.stats().engines, 1);
+  await call('docker:ssh-connect', lease(3), { host: 'secret' });
+  await call('docker:subscribe', lease(14), lease(3));
+  assert.equal(ssh.streams.length, 1);
+  docker.stopAll();
+  assert.equal(ssh.hosts.size, 0);
 });
