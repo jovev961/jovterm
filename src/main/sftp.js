@@ -708,6 +708,44 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     }
   }
 
+  // Streams an item from one server to another through this PC, one 1 MiB chunk at a time.
+  async function relayTree(from, to, source, target, budget) {
+    const attrs = await from.stat(source, false);
+    const kind = kindOf(attrs);
+    if (kind.link) return;
+    if (kind.directory) {
+      spend(budget);
+      await to.mkdir(target);
+      budget.created.push(target);
+      const { entries, truncated } = await from.readdir(source, copyEntryLimit);
+      if (truncated) throw new Error('Copies are limited to ' + copyEntryLimit + ' items.');
+      for (const entry of entries) await relayTree(from, to, path.posix.join(source, entry.name), childPath(target, entry.name), budget);
+      return;
+    }
+    if (!kind.file) return;
+    spend(budget, attrs.size ?? 0);
+    const input = await from.openFile(source, pflags.READ);
+    try {
+      const output = await to.openFile(target, pflags.WRITE | pflags.CREAT | pflags.EXCL, { permissions: (attrs.permissions ?? 0o644) & 0o7777 });
+      budget.created.push(target);
+      try {
+        const buffer = Buffer.alloc(1024 * 1024);
+        for (let position = 0; ;) {
+          checkCancel(budget);
+          const count = await from.read(input, buffer, position);
+          if (!count) break;
+          await to.writeAll(output, buffer.subarray(0, count), position);
+          position += count;
+          if (count < buffer.length) break;
+        }
+      } finally {
+        await to.closeHandle(output);
+      }
+    } finally {
+      await from.closeHandle(input);
+    }
+  }
+
   async function localVacant(target) {
     try {
       await fs.lstat(target);
@@ -836,6 +874,45 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     }
     return target;
   }));
+  // Copies from the server of `sourceLease` to the server of `lease`. The copy is registered under both
+  // leases, so sftp:cancel on the destination block, or releasing either lease, stops it. It waits for the
+  // file operations already queued on both connections and holds both queues while it runs.
+  handle('sftp:relay', async (lease, sourceLease, filename, directory, move) => {
+    if (!isId(lease) || !isId(sourceLease) || lease === sourceLease) throw new Error('Invalid copy request.');
+    if (copies.has(lease) || copies.has(sourceLease)) throw new Error('A copy is already running in this block.');
+    const budget = { entries: 0, bytes: 0, created: [], cancelled: false };
+    copies.set(lease, budget);
+    copies.set(sourceLease, budget);
+    try {
+      const [from, to] = await Promise.all([client(sourceLease), client(lease)]);
+      if (from === to) throw new Error('Both blocks are on the same server; paste there instead.');
+      if (from.queued >= 32 || to.queued >= 32) throw new Error('File operations are busy. Try again shortly.');
+      const source = movable(filename);
+      const name = path.posix.basename(source);
+      const target = childPath(directory, name);
+      from.queued++;
+      to.queued++;
+      const result = Promise.all([from.queue, to.queue]).then(async () => {
+        checkCancel(budget);
+        if (move === true && !await confirm('relay-move', name)) return null;
+        await ensureVacant(to.client, target);
+        try {
+          await relayTree(from.client, to.client, source, target, budget);
+        } catch (error) {
+          await rollback(budget.created, item => to.client.remove(item).catch(() => to.client.rmdir(item)));
+          throw error;
+        }
+        if (move === true) {
+          try { await removeTree(from.client, source); } catch (error) { throw new Error('Copied to ' + to.name + ', but ' + name + ' could not be removed from ' + from.name + ': ' + error.message); }
+        }
+        return target;
+      }).finally(() => { from.queued--; to.queued--; });
+      from.queue = to.queue = result.catch(() => {});
+      return await result;
+    } finally {
+      for (const key of [lease, sourceLease]) if (copies.get(key) === budget) copies.delete(key);
+    }
+  });
   handle('sftp:cancel', lease => {
     const budget = isId(lease) ? copies.get(lease) : undefined;
     if (budget) budget.cancelled = true;

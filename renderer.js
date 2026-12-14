@@ -635,6 +635,7 @@ function registerBuiltInWidgets() {
   registerSerialWidget();
   registerBrowserWidget();
   registerNetworkWidget();
+  registerGithubWidget();
   registerWidget('terminal', {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: terminalContext,

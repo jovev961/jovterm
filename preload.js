@@ -32,7 +32,8 @@ contextBridge.exposeInMainWorld('jov', {
   sftpDelete: (lease, path) => ipcRenderer.invoke('sftp:delete', lease, path),
   sftpUpload: (lease, path, directory, move) => ipcRenderer.invoke('sftp:upload', lease, path, directory, move),
   sftpDownload: (lease, path, directory, move) => ipcRenderer.invoke('sftp:download', lease, path, directory, move),
-  sftpCancel: lease => ipcRenderer.invoke('sftp:cancel', lease),
+  sftpRelay: (lease, sourceLease, path, directory, move) => ipcRenderer.invoke('sftp:relay', lease, sourceLease, path, directory, move),
+  sftpCancel: lease =>ipcRenderer.invoke('sftp:cancel', lease),
   sshAnswer: (id, answer) => ipcRenderer.invoke('ssh:answer', id, answer),
   onSshPrompt: callback => {
     const listener = (_, id, request) => callback(id, request);
@@ -136,6 +137,22 @@ contextBridge.exposeInMainWorld('jov', {
   dockerUnsubscribe: lease => ipcRenderer.invoke('docker:unsubscribe', lease),
   dockerSshConnect: (lease, profile) => ipcRenderer.invoke('docker:ssh-connect', lease, profile),
   dockerSshRelease: lease => ipcRenderer.invoke('docker:ssh-release', lease),
+  githubStatus: (directory, options) => ipcRenderer.invoke('github:status', directory, options ?? null),
+  githubPullRequests: (directory, filter) => ipcRenderer.invoke('github:pulls', directory, filter),
+  githubIssues: (directory, filter) => ipcRenderer.invoke('github:issues', directory, filter),
+  githubRuns: (directory, filter) => ipcRenderer.invoke('github:runs', directory, filter),
+  githubPullRequest: (directory, number) => ipcRenderer.invoke('github:pull', directory, number),
+  githubIssue: (directory, number) => ipcRenderer.invoke('github:issue', directory, number),
+  githubRun: (directory, id) => ipcRenderer.invoke('github:run', directory, id),
+  githubRunLog: (requestId, directory, id, options) => ipcRenderer.invoke('github:run-log', requestId, directory, id, options ?? null),
+  githubCancel: requestId => ipcRenderer.invoke('github:cancel', requestId),
+  githubCheckout: (directory, number) => ipcRenderer.invoke('github:checkout', directory, number),
+  githubRunAction: (directory, id, action) => ipcRenderer.invoke('github:run-action', directory, id, action),
+  githubPrDefaults: directory => ipcRenderer.invoke('github:pr-defaults', directory),
+  githubCreatePullRequest: (directory, request) => ipcRenderer.invoke('github:create-pull', directory, request),
+  githubComment: (directory, kind, number, body) => ipcRenderer.invoke('github:comment', directory, kind, number, body),
+  githubMerge: (directory, number, request) => ipcRenderer.invoke('github:merge', directory, number, request),
+  githubSetState: (directory, kind, number, action) => ipcRenderer.invoke('github:set-state', directory, kind, number, action),
   // The callback gets the engine that changed: 'local' or an SSH host's key.
   onDockerChanged: callback => {
     const listener = (_event, key) => callback(typeof key === 'string' ? key : 'local');

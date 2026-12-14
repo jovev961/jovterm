@@ -69,6 +69,13 @@ const glyphs = {
   globe: '<circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2 2 2.8 4.4 2.8 7s-.8 5-2.8 7c-2-2-2.8-4.4-2.8-7s.8-5 2.8-7Z"/>',
   forward: '<path d="m8 5 5 5-5 5"/>',
   external: '<path d="M11 4h5v5m0-5-7 7"/><path d="M14 12v4H4V6h4"/>',
+  // GitHub block: a branch merging back (pull request), an open ring with a dot (issue), and a run of
+  // linked steps (workflow). Original outlines, not the GitHub mark.
+  pullRequest: '<circle cx="5.5" cy="4.5" r="1.8"/><circle cx="5.5" cy="15.5" r="1.8"/><circle cx="14.5" cy="15.5" r="1.8"/><path d="M5.5 6.3v7.4M14.5 13.7V8.5a2.5 2.5 0 0 0-2.5-2.5H9m1.8-2L9 6l1.8 2"/>',
+  issue: '<circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="1.2"/>',
+  workflow: '<rect x="2.5" y="3" width="5" height="4.5" rx="1"/><rect x="12.5" y="7.75" width="5" height="4.5" rx="1"/><rect x="2.5" y="12.5" width="5" height="4.5" rx="1"/><path d="M7.5 5.25h2.5a1.5 1.5 0 0 1 1.5 1.5V10h1M7.5 14.75h2.5a1.5 1.5 0 0 0 1.5-1.5V10"/>',
+  check: '<path d="m4.5 10.5 3.5 3.5 7.5-8"/>',
+  cross: '<path d="m5.5 5.5 9 9m0-9-9 9"/>',
 };
 const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
 // Shells a container terminal may start; src/main/terminal.js accepts the same list.
@@ -554,6 +561,11 @@ const commands = [
   ['Git: Create Repository', 'plus', '', () => gitCommand('init')],
   ['Docker: Show Containers', 'docker', 'Alt+1 in Docker', () => dockerCommand('containers')],
   ['Docker: Show Images', 'docker', 'Alt+2 in Docker', () => dockerCommand('images')],
+  ['GitHub: Show Pull Requests', 'pullRequest', 'Alt+1 in GitHub', () => githubCommand('pulls')],
+  ['GitHub: Show Issues', 'issue', 'Alt+2 in GitHub', () => githubCommand('issues')],
+  ['GitHub: Show Actions Runs', 'workflow', 'Alt+3 in GitHub', () => githubCommand('actions')],
+  ['GitHub: New Pull Request…', 'plus', 'Ctrl+Alt+N in GitHub', () => githubCommand('new-pull')],
+  ['GitHub: Open Repository in Browser', 'external', '', () => githubCommand('open-repository')],
   ['Network: Show Ports', 'network', 'Alt+1 in Network', () => networkCommand('ports')],
   ['Network: Show Connections', 'network', 'Alt+2 in Network', () => networkCommand('connections')],
   ['Network: Show Interfaces', 'network', 'Alt+3 in Network', () => networkCommand('interfaces')],

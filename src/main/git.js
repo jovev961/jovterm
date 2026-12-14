@@ -2515,7 +2515,25 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     }
   }
 
+  // For the GitHub service: a granted local folder's repository root, read-only Git commands in it (the
+  // hardened `git` with repository programs off), and the repository's job queue for gh commands that
+  // change it. Roots on SSH hosts are refused.
+  const local = {
+    async repository(directory) {
+      if (isRemoteRoot(directory)) throw new Error('Choose a local folder.');
+      return repository(directory);
+    },
+    read(root, args, options = {}) {
+      if (isRemoteRoot(root) || !isLocalPath(root)) return Promise.reject(new Error('Choose a local folder.'));
+      return read(root, args, { timeout: options.timeout });
+    },
+    exclusive(root, action) {
+      return exclusive(root, action);
+    },
+  };
+
   return {
+    local,
     stopAll() {
       for (const lease of [...leases.keys()]) release(lease);
       for (const entry of operations.values()) cancel(Object.assign(entry, { cancellable: true }));

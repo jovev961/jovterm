@@ -192,6 +192,57 @@ test('without posix-rename, a save rewrites the file in place', async () => {
   }
 });
 
+test('copies and moves between two servers through this PC, refuses misuse and rolls back a cancel', async () => {
+  const other = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-sftp-other-')));
+  await fs.mkdir(path.join(other, 'srv'), { recursive: true });
+  const roots = {};
+  const { root, sftp, handlers, lease, asked, launched } = await service({
+    launch: args => fakeChild(roots[args.at(-2)], {}),
+  });
+  roots.alpha = root;
+  roots.beta = other;
+  const second = randomUUID();
+  const relay = (...args) => handlers['sftp:relay'](second, lease, ...args);
+  const atBeta = (...parts) => path.join(other, 'srv', ...parts);
+  try {
+    await handlers['sftp:connect'](lease, { host: 'alpha', user: '', port: null });
+    await handlers['sftp:connect'](second, { host: 'beta', user: '', port: null });
+    assert.equal(launched.length, 2);
+    const big = Buffer.alloc(2.5 * 1024 * 1024);
+    for (let index = 0; index < big.length; index++) big[index] = index % 241;
+    await fs.writeFile(path.join(root, 'home', 'user', 'docs', 'big.bin'), big);
+    assert.equal(await relay('/home/user/docs', '/srv', false), '/srv/docs');
+    assert.equal(await fs.readFile(atBeta('docs', 'inner.md'), 'utf8'), '# inner\n');
+    assert.ok((await fs.readFile(atBeta('docs', 'big.bin'))).equals(big));
+    await assert.rejects(relay('/home/user/docs', '/srv', false), /already exists/);
+    // A move asks, copies, then deletes the source; a declined move changes nothing.
+    assert.equal(await relay('/home/user/notes.txt', '/srv', true), '/srv/notes.txt');
+    assert.equal(await fs.readFile(atBeta('notes.txt'), 'utf8'), 'one\ntwo\n');
+    await assert.rejects(fs.access(path.join(root, 'home', 'user', 'notes.txt')));
+    assert.deepEqual(asked.map(([kind]) => kind), ['relay-move']);
+    // Misuse: the same lease twice, an unconnected lease, a bad path, the root.
+    await assert.rejects(handlers['sftp:relay'](lease, lease, '/home/user/docs', '/srv', false), /Invalid copy/);
+    await assert.rejects(handlers['sftp:relay'](second, randomUUID(), '/home/user/docs', '/srv', false), /Not connected/);
+    await assert.rejects(relay('/home/../etc', '/srv', false), /absolute path/);
+    await assert.rejects(relay('/', '/srv', false), /inside a folder/);
+    // Cancel on the destination block stops the copy and removes what it wrote.
+    await fs.rm(atBeta('docs'), { recursive: true });
+    const copy = relay('/home/user/docs', '/srv', false);
+    assert.equal(await handlers['sftp:cancel'](second), true);
+    await assert.rejects(copy, /cancelled/);
+    await assert.rejects(fs.access(atBeta('docs')));
+    // Releasing the source lease mid-copy cancels too.
+    const again = relay('/home/user/docs', '/srv', false);
+    await handlers['sftp:release'](lease);
+    await assert.rejects(again, /cancelled|Not connected/);
+    await assert.rejects(fs.access(atBeta('docs')));
+  } finally {
+    sftp.stopAll();
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(other, { recursive: true, force: true });
+  }
+});
+
 test('copies between this PC and the server both ways, in place, and rolls back a failure', async () => {
   const { root, local, trashed, sftp, call, asked, handlers, lease } = await service();
   const remote = (...parts) => path.join(root, 'home', 'user', ...parts);

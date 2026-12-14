@@ -20,6 +20,7 @@ const registerSshConfig = require('./src/main/ssh-config');
 const registerSerial = require('./src/main/serial');
 const registerBrowser = require('./src/main/browser');
 const registerNetwork = require('./src/main/network');
+const registerGithub = require('./src/main/github');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -150,6 +151,8 @@ const git = registerGit({
 });
 
 const docker = registerDocker({ handle, send, confirm, sshExec });
+// GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
+const github = registerGithub({ handle, confirm, git: git.local });
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
 const serial = registerSerial({ handle, send, helper: monitoringHelper });
@@ -196,6 +199,7 @@ app.whenReady().then(async () => {
       git.stopAll();
       sshExec.stopAll();
       docker.stopAll();
+      github.stopAll();
       serial.stopAll();
       network.stopAll();
       browser.stopAll();
@@ -204,7 +208,7 @@ app.whenReady().then(async () => {
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); github.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -223,6 +227,7 @@ app.whenReady().then(async () => {
     git.stopAll();
     sshExec.stopAll();
     docker.stopAll();
+    github.stopAll();
     serial.stopAll();
     network.stopAll();
     browser.stopAll();

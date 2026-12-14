@@ -87,9 +87,21 @@ const kinds = {
     title: 'Remove image', message: 'Remove the image ' + name + '?',
     detail: 'An image with several tags loses only this tag. Docker refuses images that containers still use.', action: 'Remove',
   }),
+  'github-merge': name => ({
+    title: 'Merge pull request', message: 'Merge ' + name + '?',
+    detail: 'The change lands on the base branch on GitHub for everyone. It is refused if the branch moved since the list was read.', action: 'Merge',
+  }),
+  'github-close-pr': name => ({ title: 'Close pull request', message: 'Close the pull request ' + name + '?', detail: 'It can be reopened later. Its branch is kept.', action: 'Close' }),
+  'github-close-issue': name => ({ title: 'Close issue', message: 'Close the issue ' + name + '?', detail: 'It can be reopened later.', action: 'Close' }),
+  'github-rerun': name => ({ title: 'Re-run workflow', message: 'Run ' + name + ' again?', detail: 'Every job of the run starts again on GitHub.', action: 'Re-run' }),
+  'github-rerun-failed': name => ({ title: 'Re-run failed jobs', message: 'Run the failed jobs of ' + name + ' again?', detail: 'Jobs that passed keep their results.', action: 'Re-run' }),
+  'github-cancel-run': name => ({ title: 'Cancel workflow run', message: 'Cancel ' + name + '?', detail: 'Jobs still running stop and the run ends as cancelled.', action: 'Cancel Run' }),
   'remote-move': name => ({ title: 'Move item', message: 'Move ' + name + ' on the server?', action: 'Move Item' }),
   'upload-move': name => ({
     title: 'Move to server', message: 'Move ' + name + ' to the server?', detail: 'It is copied to the server, then moved to the Recycle Bin on this PC.', action: 'Move Item',
+  }),
+  'relay-move': name => ({
+    title: 'Move to another server', message: 'Move ' + name + ' to the other server?', detail: 'It is copied through this PC, then permanently deleted from the server it came from. SFTP has no Recycle Bin.', action: 'Move Item',
   }),
   'download-move': name => ({
     title: 'Move to this PC', message: 'Move ' + name + ' to this PC?', detail: 'It is copied to this PC, then permanently deleted from the server. SFTP has no Recycle Bin.', action: 'Move Item',

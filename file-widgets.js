@@ -35,6 +35,9 @@ function remoteFileService(remote, signal) {
     // Copies between this PC and this host, which cancelCopy stops.
     fsUpload: (localPath, directory, move) => window.jov.sftpUpload(lease, localPath, directory, move),
     fsDownload: (filename, localDirectory, move) => window.jov.sftpDownload(lease, filename, localDirectory, move),
+    // Copies an item from another host's service (connected) into this host through this PC.
+    fsRelay: (source, filename, directory, move) => window.jov.sftpRelay(lease, source.relayLease(), filename, directory, move),
+    relayLease: () => lease,
     cancelCopy: () => window.jov.sftpCancel(lease),
     fsConfirmDiscard: () => window.jov.fsConfirmDiscard(),
     writeClipboard: text => window.jov.writeClipboard(text),
@@ -356,6 +359,14 @@ function fileIcon(entry) {
   const symbol = icon(badge ? 'fileBadge' : 'fileSolid');
   if (badge) symbol.querySelector('text').textContent = badge;
   return symbol;
+}
+
+// Server Explorers have no filesystem events, so a copy that moves an item away from a server refreshes the
+// other open Explorers on that server. Keys are Explorer context keys; each block removes itself on close.
+const explorerRefreshers = new Map();
+
+function refreshExplorers(context, except) {
+  for (const reload of explorerRefreshers.get(context) || []) if (reload !== except) reload();
 }
 
 function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
@@ -772,44 +783,61 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     }
   }
 
+  function reloadShown() {
+    if (!visible) return;
+    if (listing) queued.add(listing.directory);
+    for (const path of expanded.keys()) queued.add(path);
+    refresh();
+  }
+  if (!explorerRefreshers.has(contextKey)) explorerRefreshers.set(contextKey, new Set());
+  explorerRefreshers.get(contextKey).add(reloadShown);
+  signal.addEventListener('abort', () => {
+    const set = explorerRefreshers.get(contextKey);
+    set?.delete(reloadShown);
+    if (set && !set.size) explorerRefreshers.delete(contextKey);
+  }, { once: true });
+
   async function operation(action) {
     try {
-      const result = await action();
-      if (result && visible) {
-        if (listing) queued.add(listing.directory);
-        for (const path of expanded.keys()) queued.add(path);
-        refresh();
-      }
+      if (await action()) reloadShown();
     } catch (error) { if (visible) setStatus(errorText(error)); }
   }
 
-  // Copies between this PC and a server through the server side's SFTP lease. A local block borrows a lease
-  // for the copy; connections are shared per host, so an open block's connection on that host is reused.
+  // Copies between this PC and a server, or between two servers, through SFTP leases. The block borrows a
+  // lease on the source server for the copy (and a local block one on the destination); connections are
+  // shared per host, so an open block's connection on that host is reused. Between servers the data passes
+  // through this PC, and the destination block's Cancel stops it.
   let copying;
   async function crossTransfer(source, directory, move) {
     if (copying) throw new Error('A copy is already running in this block.');
-    if (source.context !== 'local' && contextKey !== 'local') throw new Error('Copying between two servers is not available yet.');
     const upload = source.context === 'local';
+    const relay = !upload && contextKey !== 'local';
     const name = upload ? source.path.split(/[\\/]/).pop() : source.path.split('/').pop();
     const host = upload ? remote : source.remote;
     if (!host) throw new Error('The server for this item is no longer known. Copy it again.');
     const borrowed = new AbortController();
     const stop = () => borrowed.abort();
-    const service = upload ? fileApi : remoteFileService(host, borrowed.signal);
+    const origin = upload ? undefined : remoteFileService(host, borrowed.signal);
+    const service = relay || upload ? fileApi : origin;
     copying = service;
     signal.addEventListener('abort', stop, { once: true });
-    status.set((move ? 'Moving ' : 'Copying ') + name + (upload ? ' to ' + host.name + '…' : ' to this PC…'), 'notice',
-      ['Cancel', () => service.cancelCopy().catch(() => {})]);
+    const destination = relay ? ' from ' + host.name + ' to ' + remote.name : upload ? ' to ' + host.name : ' to this PC';
+    status.set((move ? 'Moving ' : 'Copying ') + name + destination + '…', 'notice',
+      // Releasing the borrowed lease also cancels, including while its connection is still opening.
+      ['Cancel', () => { service.cancelCopy().catch(() => {}); borrowed.abort(); }]);
     try {
-      if (!upload) await service.connect();
-      const result = upload ? await service.fsUpload(source.path, directory, move) : await service.fsDownload(source.path, directory, move);
+      if (origin) await origin.connect();
+      if (borrowed.signal.aborted) throw new Error('The copy was cancelled.');
+      const result = relay ? await fileApi.fsRelay(origin, source.path, directory, move)
+        : upload ? await service.fsUpload(source.path, directory, move) : await service.fsDownload(source.path, directory, move);
       // The refreshed listing shows the new item; a declined move just clears the progress line.
       if (!result && visible) setStatus('');
+      if (result && move && !upload) refreshExplorers(source.context, reloadShown);
       return result;
     } finally {
       copying = undefined;
       signal.removeEventListener('abort', stop);
-      if (!upload) borrowed.abort();
+      borrowed.abort();
     }
   }
 

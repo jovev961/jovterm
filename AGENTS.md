@@ -68,7 +68,7 @@ These come from the project owner and apply on every machine:
 - **Node.js:** use Node.js 22. On the Windows machine it is the nvm install under `%LOCALAPPDATA%\Author Software
 vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
 - **Editing files on Windows:** never rewrite source files with PowerShell `Get-Content`/`Set-Content` (encoding and line endings change); use the editor tools or a script that writes UTF-8 without changing line endings.
-- **Plans:** multi-step work is tracked in plan files in the repository (`GIT-PLAN.md`, `MACOS-PLAN.md`) so it can continue on another machine. Update their status tables as steps land.
+- **Plans:** multi-step work is tracked in plan files in the repository (`GIT-PLAN.md`, `GITHUB-PLAN.md`, `MACOS-PLAN.md`) so it can continue on another machine. Update their status tables as steps land.
 
 ## Project documentation
 
@@ -78,7 +78,7 @@ vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
 - `ARCHITECTURE.md` describes application architecture and technical decisions.
 - `PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
 - `ROADMAP.md` records implementation priorities and acceptance criteria.
-- `GIT-PLAN.md` tracks the Git integration slices and phases; `MACOS-PLAN.md` tracks the macOS port.
+- `GIT-PLAN.md` tracks the Git integration slices and phases; `GITHUB-PLAN.md` the GitHub block; `MACOS-PLAN.md` the macOS port.
 - `VERIFICATION.md` records verification runs, harnesses and screenshots.
 
 Keep these documents synchronized with the implementation. Clearly label planned functionality and describe it as complete only after it is implemented.

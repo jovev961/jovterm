@@ -47,8 +47,10 @@ function run(file, args, options = {}) {
 }
 
 const located = new Map();
-// Resolves an executable on PATH once. Returns null when it is not installed.
-function which(name) {
+// Resolves an executable on PATH once. Returns null when it is not installed. `fresh` looks again, for a
+// Retry after the program was installed.
+function which(name, fresh = false) {
+  if (fresh) located.delete(name);
   if (!located.has(name)) {
     located.set(name, run(path.join(system, 'System32', 'where.exe'), [name], { timeout: 5000 })
       .then(({ stdout }) => stdout.split(/\r?\n/).map(line => line.trim()).find(line => /\.(exe|cmd|bat)$/i.test(line)) || null)

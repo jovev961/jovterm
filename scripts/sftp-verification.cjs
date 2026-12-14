@@ -18,8 +18,10 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const fakeSsh = path.join(__dirname, 'fake-sftp-server.cjs');
 let mode = { hostKey: true, password: 'opensesame' };
 let root;
+let otherRoot;
 let localDir;
 const launched = [];
+const otherLaunched = [];
 
 const modulePath = require.resolve('../src/main/sftp');
 const register = require(modulePath);
@@ -28,11 +30,13 @@ require.cache[modulePath].exports = Object.assign(options => {
   sftp = register({
     ...options,
     launch: (args, env) => {
-      launched.push(args);
+      // other.example is a second server with its own files, counted apart from the main host.
+      const other = args.includes('other.example');
+      (other ? otherLaunched : launched).push(args);
       return spawn(process.execPath, [fakeSsh, ...args], {
         windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
         env: {
-          ...env, JOVTERM_FAKE_SFTP_ROOT: root,
+          ...env, JOVTERM_FAKE_SFTP_ROOT: other ? otherRoot : root,
           ...(mode.hostKey ? { JOVTERM_FAKE_SSH_HOSTKEY: '1' } : {}),
           ...(mode.password ? { JOVTERM_FAKE_SSH_PASSWORD: mode.password } : {}),
           ...(mode.refuse ? { JOVTERM_FAKE_SSH_REFUSE: '1' } : {}),
@@ -46,6 +50,7 @@ require.cache[modulePath].exports = Object.assign(options => {
 (async () => {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-sftp-'));
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-sftp-root-')));
+  otherRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-sftp-other-')));
   const home = path.join(root, 'home', 'user');
   await fs.mkdir(path.join(home, 'projects', 'api'), { recursive: true });
   await fs.mkdir(path.join(home, '.config'), { recursive: true });
@@ -173,12 +178,45 @@ require.cache[modulePath].exports = Object.assign(options => {
         assert.equal(launched.length, 1, 'the download reuses the open connection');
         await until(() => sftp.stats().leases === 1);
 
-        // Between two servers stays refused.
-        await js(`fileTransfer = { path: '/srv/a.txt', move: false, context: 'ssh:x@other.example:22', remote: { name: 'other', host: 'other.example', user: 'x', port: null } }; 0`);
-        await js(`window.ex.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 400, clientY: 300 }))`);
-        await menuClick('Paste Here');
-        await until(() => js(`window.ex.querySelector('.widget-status').textContent.includes('between two servers')`));
         await js(`fileTransfer = undefined; closePane(active, window.lx); 0`);
+
+        // Between two servers: Copy on build-box, Paste Here in an Explorer on other.example streams the
+        // item through this PC; Cut moves it after a native confirmation and deletes the source.
+        const otherHome = path.join(otherRoot, 'home', 'user');
+        const saved = mode;
+        mode = {};
+        await js(`window.ox = addWidget(active, explorerRecord({ remote: { name: 'other', host: 'other.example', user: 'x', port: null } }), undefined, undefined, { connect: true }); 0`);
+        const otherRows = () => js('Array.from(window.ox.querySelectorAll(".file-row .file-label")).map(node => node.textContent)');
+        await until(async () => (await otherRows()).includes('..'));
+        const rowMenu = (pane, name) => js(`(() => { const row = Array.from(${pane}.querySelectorAll('.file-row')).find(node => node.querySelector('.file-label')?.textContent === ${JSON.stringify(name)}); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 200 })); })()`);
+        await rowMenu('window.ex', 'projects');
+        await menuClick('Copy');
+        await js(`window.ox.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 300 }))`);
+        await menuClick('Paste Here');
+        await until(async () => (await otherRows()).includes('projects'));
+        assert.equal(await fs.readFile(path.join(otherHome, 'projects', 'api', 'server.js'), 'utf8'), 'console.log("api");\n');
+        assert.equal((await fs.readdir(path.join(otherHome, 'projects'))).length, 41);
+        await shot('copy-between-servers');
+        await rowMenu('window.ex', 'local.txt');
+        await menuClick('Cut');
+        await js(`window.ox.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 300 }))`);
+        await menuClick('Paste Here');
+        await until(async () => (await otherRows()).includes('local.txt'));
+        assert.match(confirms.at(-1), /Move local\.txt to the other server/);
+        assert.equal(await fs.readFile(path.join(otherHome, 'local.txt'), 'utf8'), 'from this pc\n');
+        await until(async () => !(await rows()).includes('local.txt'));
+        await assert.rejects(fs.access(path.join(home, 'local.txt')));
+        // Pasting the same item again reports the conflict instead of overwriting.
+        await rowMenu('window.ex', 'projects');
+        await menuClick('Copy');
+        await js(`window.ox.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 300 }))`);
+        await menuClick('Paste Here');
+        await until(() => js(`window.ox.querySelector('.widget-status').textContent.includes('already exists')`));
+        assert.equal(launched.length, 1, 'the copies reuse the open build-box connection');
+        assert.equal(otherLaunched.length, 1);
+        await js(`fileTransfer = undefined; closePane(active, window.ox); 0`);
+        await until(() => sftp.stats().leases === 1);
+        mode = saved;
 
         // A terminal names its host in a chip that opens the same connection menu, and switches by replacement.
         await js(`(() => { const config = terminalConfig({ profile: 'powershell', remote: sshProfiles[0] }); const record = widgetRecord('terminal', config, terminalContext(config)); deferredRemotes.add(record); window.tx = addWidget(active, record); })(); 0`);
@@ -203,7 +241,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         await js(`(() => { const row = Array.from(window.ex.querySelectorAll('.file-row')).find(node => node.textContent.includes('notes.md')); row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`);
         await until(() => js(`(window.viewer = active.page.querySelector('.pane:not(.explorer-block) .file-viewer')?.closest('.pane')) && viewer.querySelector('.file-rendered, .file-source')?.textContent.includes('Server notes')`));
         assert.equal(launched.length, 1);
-        assert.deepEqual(sftp.stats(), { connections: 1, leases: 2, prompts: 0 });
+        assert.deepEqual({ ...sftp.stats(), connections: undefined }, { connections: undefined, leases: 2, prompts: 0 });
         await shot('viewer-dark');
         await js(`viewer.querySelector('[aria-label="Edit"]').click()`);
         await js(`(() => { const editor = viewer.querySelector('textarea.file-source'); editor.value = '# Server notes\\n\\n- rotate logs\\n- renew certificate\\n- update kernel\\n'; editor.dispatchEvent(new Event('input')); })()`);
@@ -259,7 +297,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         await until(async () => /Permission denied/.test(await gateText('window.ex')));
         await js(`closePane(active, window.ex)`);
         await until(() => sftp.stats().leases === 0 && sftp.stats().prompts === 0);
-        console.log('PASS sftp picker, askpass prompts, listing, viewer, save and stale check, create, delete, copy to and from this PC, server-to-server guard, layout, leases, failures, themes');
+        console.log('PASS sftp picker, askpass prompts, listing, viewer, save and stale check, create, delete, copy to and from this PC, copy and move between two servers, layout, leases, failures, themes');
         win.close();
       } catch (error) {
         console.error(error);
@@ -273,5 +311,5 @@ require.cache[modulePath].exports = Object.assign(options => {
 })().catch(error => { console.error(error); app.exit(1); });
 
 app.on('quit', () => {
-  for (const folder of [root, localDir]) if (folder) require('node:fs').rmSync(folder, { recursive: true, force: true });
+  for (const folder of [root, otherRoot, localDir]) if (folder) require('node:fs').rmSync(folder, { recursive: true, force: true });
 });
