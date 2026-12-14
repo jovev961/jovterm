@@ -160,6 +160,8 @@ contextBridge.exposeInMainWorld('jov', {
   githubNotifications: (directory, filter) => ipcRenderer.invoke('github:notifications', directory ?? null, filter),
   githubNotificationRead: (directory, id) => ipcRenderer.invoke('github:notification-read', directory ?? null, id),
   githubNotificationsReadAll: directory => ipcRenderer.invoke('github:notifications-read-all', directory ?? null),
+  githubSshConnect: (lease, profile) => ipcRenderer.invoke('github:ssh-connect', lease, profile),
+  githubSshRelease: lease => ipcRenderer.invoke('github:ssh-release', lease),
   githubReviewSubmit: (directory, number, request) => ipcRenderer.invoke('github:review-submit', directory, number, request),
   // The callback gets the engine that changed: 'local' or an SSH host's key.
   onDockerChanged: callback => {

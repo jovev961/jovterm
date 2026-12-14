@@ -186,6 +186,84 @@ const fake = {
   },
 };
 
+// GitHub over SSH: the real ssh-exec with a scripted launch. Git commands go to scripts/fake-ssh-git.cjs, which
+// maps the host's /srv to a temporary folder; gh commands and the gh probe are read here the way a POSIX shell
+// reads them (quoted words, `cd <dir> &&`) and answered by the same scripted gh, so quoting, the working folder,
+// leases and log streams run through the real code.
+const { spawn } = require('node:child_process');
+const sshPath = require.resolve('../src/main/ssh-exec');
+const sshModule = require(sshPath);
+let sshExec;
+let sshBase;
+const ghOverSsh = [];
+function shellWords(text) {
+  const words = [];
+  let word = null;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (char === "'") {
+      const end = text.indexOf("'", index + 1);
+      word = (word ?? '') + text.slice(index + 1, end);
+      index = end;
+    } else if (char === '\\') word = (word ?? '') + text[++index];
+    else if (char === ' ') {
+      if (word !== null) words.push(word);
+      word = null;
+    } else word = (word ?? '') + char;
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+function ghChild(command) {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  let input = '';
+  let started = false;
+  const close = code => setImmediate(() => child.emit('close', code));
+  const answer = () => {
+    if (started) return;
+    started = true;
+    if (command.includes('command -v gh')) {
+      child.stdout.emit('data', Buffer.from(sshModule.probeMarker + '\n/srv/home\n1000\ngh\n'));
+      return close(0);
+    }
+    const words = shellWords(command);
+    const cwd = words[0] === 'cd' ? words[1] : undefined;
+    const env = words.indexOf('env');
+    assert.deepEqual(words.slice(env + 1, env + 5), ['-u', 'GH_REPO', '-u', 'GH_HOST']);
+    const args = words.slice(words.indexOf('gh', env) + 1);
+    ghOverSsh.push({ args, cwd });
+    if (args.includes('--log') || args.includes('--log-failed')) {
+      const inner = fake.spawn('gh', args);
+      inner.stdout.on('data', chunk => child.stdout.emit('data', chunk));
+      inner.on('close', code => child.emit('close', code));
+      child.kill = () => inner.kill();
+      return;
+    }
+    fake.run('gh', args, { cwd, input }).then(({ stdout }) => {
+      child.stdout.emit('data', Buffer.from(stdout));
+      close(0);
+    }, error => {
+      child.stderr.emit('data', Buffer.from(error.stderr || error.message));
+      close(1);
+    });
+  };
+  child.stdin = { on() {}, write(text) { input += text; }, end(text) { if (text != null) input += text; answer(); } };
+  child.kill = () => close(null);
+  // A stream (a log) never ends its input.
+  if (/--log/.test(command)) setImmediate(answer);
+  return child;
+}
+require.cache[sshPath].exports = {
+  ...sshModule,
+  createSshExec: options => (sshExec = sshModule.createSshExec({
+    ...options,
+    launch: (args, env) => (/'gh'|command -v gh/.test(args.at(-1)) ? ghChild(args.at(-1))
+      : spawn(process.execPath, [path.join(__dirname, 'fake-ssh-git.cjs'), ...args], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ELECTRON_RUN_AS_NODE: '1', JOVTERM_FAKE_GIT_ROOT: sshBase } })),
+  })),
+};
+
 const modulePath = require.resolve('../src/main/github');
 const register = require(modulePath);
 let github;
@@ -215,6 +293,16 @@ function git(cwd, ...args) {
   git(repo, 'update-ref', 'refs/remotes/origin/feature/login', 'feature/login');
   git(repo, 'config', 'branch.feature/login.remote', 'origin');
   git(repo, 'config', 'branch.feature/login.merge', 'refs/heads/feature/login');
+
+  // The repository on the SSH host: /srv/repo, with a GitHub origin in scp form.
+  sshBase = fsSync.realpathSync.native(await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-github-ssh-')));
+  const hostRepo = path.join(sshBase, 'repo');
+  await fs.mkdir(hostRepo);
+  git(hostRepo, 'init', '-q', '-b', 'main');
+  await fs.writeFile(path.join(hostRepo, 'README.md'), '# shop on the build host\n');
+  git(hostRepo, 'add', '.');
+  git(hostRepo, 'commit', '-q', '-m', 'First commit');
+  git(hostRepo, 'remote', 'add', 'origin', 'git@github.com:octo/shop.git');
 
   const shots = path.join(__dirname, '..', 'screenshots', 'github');
   await fs.mkdir(shots, { recursive: true });
@@ -463,8 +551,11 @@ function git(cwd, ...args) {
         assert.deepEqual(last('run rerun').args, ['run', 'rerun', '9005', '--repo=github.com/octo/shop', '--failed']);
         // A job's log that is still being read can be cancelled.
         logs.hold = true;
+        const readsBefore = logs.children.length;
         await js(`githubPane.querySelector('.github-job-name').click()`);
         await until(() => js('Array.from(githubPane.querySelectorAll(".github-logs-head button")).some(node => node.textContent === "Cancel")'));
+        // The block shows Cancel at once; main starts gh a moment later.
+        await until(() => logs.children.length > readsBefore && github.stats().operations === 1);
         assert.deepEqual(logs.children.at(-1).args.slice(-2), ['--log', '--job=90050']);
         assert.equal(github.stats().operations, 1);
         await js(`Array.from(githubPane.querySelectorAll('.github-logs-head button')).find(node => node.textContent === 'Cancel').click()`);
@@ -594,6 +685,38 @@ function git(cwd, ...args) {
         await js(`githubPane.querySelector('.pane-tools [data-icon="refresh"]').click()`);
         await until(async () => (await rows()).length === 4);
 
+        // GitHub over SSH: a block on a host reads /srv/repo there with the host's gh, shows the host in a chip,
+        // checks out in the folder on the host, and releases its lease when closed. Nothing runs gh on this PC.
+        const localCalls = ran.length;
+        await js(`window.sshPane = openGithubWidget(active, '/srv/repo', 'pulls', { name: 'build', host: 'build.example', user: 'me' }); 0`);
+        const sshRows = () => js('Array.from(sshPane.querySelectorAll(".github-row:not([hidden])")).map(row => row.textContent)');
+        await until(async () => (await sshRows()).length === 4);
+        assert.equal(await js('sshPane.querySelector(".connection-chip")?.textContent'), 'build');
+        assert.equal(await js('sshPane.querySelector(".pane-meta").textContent'), 'octo/shop');
+        assert.ok(ghOverSsh.some(call => call.args.slice(0, 2).join(' ') === 'pr list' && call.cwd === undefined));
+        // The block's status and list reads all ran with the host's gh (the local block may still be reading).
+        assert.deepEqual(['--version', 'api user', 'repo view', 'pr list'].map(verb => ghOverSsh.some(call => [call.args[0], call.args.slice(0, 2).join(' ')].includes(verb))), [true, true, true, true]);
+        assert.ok(ran.length > localCalls);
+        await js(`Array.from(sshPane.querySelectorAll('.github-row')).find(row => row.textContent.includes('Add dark mode')).click()`);
+        await until(() => js(`Array.from(sshPane.querySelectorAll('.github-details button')).some(node => node.textContent === 'Check Out' && !node.disabled)`));
+        await js(`Array.from(sshPane.querySelectorAll('.github-details button')).find(node => node.textContent === 'Check Out').click()`);
+        await until(() => js('sshPane.querySelector(".widget-status")?.textContent.includes("Checked out #41")'));
+        assert.deepEqual([ghOverSsh.at(-1).args, ghOverSsh.at(-1).cwd], [['pr', 'checkout', '41', '--repo=github.com/octo/shop'], '/srv/repo']);
+        await shot('github-ssh');
+        // Inbox and a run log over SSH.
+        await js(`sshPane.dispatchEvent(new KeyboardEvent('keydown', { key: '4', altKey: true, bubbles: true }))`);
+        await until(async () => (await sshRows()).length === 1);
+        assert.deepEqual(ghOverSsh.at(-1).args, ['api', '--hostname=github.com', 'notifications?per_page=50&all=false']);
+        await js(`sshPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', altKey: true, bubbles: true }))`);
+        await until(async () => (await sshRows()).length === 6);
+        await js(`Array.from(sshPane.querySelectorAll('.github-row')).find(row => row.textContent.includes('#127')).click()`);
+        await until(() => js('sshPane.querySelector(".github-logs-note")?.textContent === "Failed steps · last 512 KiB"'));
+        assert.deepEqual(await js('workspaceWidgets.get(sshPane).serialize().config.remote'), { name: 'build', host: 'build.example', user: 'me', port: null });
+        assert.equal(await js('workspaceWidgets.get(sshPane).serialize().config.directory'), '/srv/repo');
+        assert.equal(sshExec.stats().leases, 1);
+        await js('closePane(active, sshPane)');
+        await until(() => sshExec.stats().leases === 0 && sshExec.stats().hosts === 0);
+
         // Close, and repeated open/close (some before the first reply) leave nothing running.
         await js('closePane(active, githubPane)');
         for (let round = 0; round < 6; round++) {
@@ -604,11 +727,12 @@ function git(cwd, ...args) {
         await wait(300);
         assert.equal(github.stats().operations, 0);
         assert.equal(github.stats().inflight, 0);
-        console.log('PASS github states, lists, filters, details, files changed and review, inbox and notify while hidden, checkout, comment, merge, close, new pull request, runs, logs, timer, themes');
+        console.log('PASS github states, lists, filters, details, files changed and review, inbox and notify while hidden, GitHub over SSH, checkout, comment, merge, close, new pull request, runs, logs, timer, themes');
         win.close();
       } catch (error) {
         console.error(error);
         console.error('block:', await js('window.githubPane ? [githubPane.querySelector(".widget-state")?.textContent, githubPane.querySelector(".widget-status")?.textContent, githubPane.querySelectorAll(".github-row:not([hidden])").length, workspaceWidgets.get(githubPane)?.serialize().config.view] : "none"').catch(String));
+        console.error('log reads:', logs.children.map(child => child.args.slice(2).join(' ') + (child.killed ? ' (killed)' : '')));
         console.error('gh calls:', ran.slice(-12).map(item => item.args.join(' ')));
         app.exit(1);
       }
@@ -616,3 +740,8 @@ function git(cwd, ...args) {
   });
   require('../main.js');
 })().catch(error => { console.error(error); app.exit(1); });
+
+// A git process on the scripted host can still hold the folder for a moment; a leftover temporary folder is harmless.
+app.on('quit', () => {
+  try { if (sshBase) fsSync.rmSync(sshBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+});

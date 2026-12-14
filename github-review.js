@@ -29,7 +29,7 @@ function githubPatchRows(patch) {
   return rows;
 }
 
-function githubReview({ signal, status, openUrl, markdown, onClose }) {
+function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
   const element = uiElement('section', 'github-review');
   element.setAttribute('aria-label', 'Files changed');
   element.hidden = true;
@@ -120,10 +120,10 @@ function githubReview({ signal, status, openUrl, markdown, onClose }) {
     reload.disabled = true;
     if (!files.length) render();
     try {
-      let result = await window.jov.githubPullReview(info.root, pull.number, { files: withFiles || !files.length });
+      let result = await api.githubPullReview(info.root, pull.number, { files: withFiles || !files.length });
       if (request !== token || !live()) return;
       // A push since the files were read moves the lines: read them again.
-      if (!result.files && result.headOid !== headOid) result = await window.jov.githubPullReview(info.root, pull.number, { files: true });
+      if (!result.files && result.headOid !== headOid) result = await api.githubPullReview(info.root, pull.number, { files: true });
       if (request !== token || !live()) return;
       if (result.files) {
         const path = file()?.path;
@@ -388,7 +388,7 @@ function githubReview({ signal, status, openUrl, markdown, onClose }) {
   }
 
   async function postComment(path, side, line, text, key) {
-    if (await change(() => window.jov.githubReviewComment(info.root, pull.number, { path, side, line, body: text }), 'Commented on line ' + line + '.')) {
+    if (await change(() => api.githubReviewComment(info.root, pull.number, { path, side, line, body: text }), 'Commented on line ' + line + '.')) {
       drafts.delete(key);
       if (composer?.path === path && composer.line === line) composer = undefined;
       render();
@@ -397,7 +397,7 @@ function githubReview({ signal, status, openUrl, markdown, onClose }) {
 
   async function reply(thread, commentId) {
     const key = 'reply:' + thread.id;
-    if (await change(() => window.jov.githubReviewReply(info.root, pull.number, commentId, drafts.get(key) || ''), 'Replied.')) {
+    if (await change(() => api.githubReviewReply(info.root, pull.number, commentId, drafts.get(key) || ''), 'Replied.')) {
       drafts.delete(key);
       replying.delete(thread.id);
       render();
@@ -406,7 +406,7 @@ function githubReview({ signal, status, openUrl, markdown, onClose }) {
 
   function resolveThread(thread, resolved) {
     collapsed.delete(thread.id);
-    change(() => window.jov.githubReviewResolve(info.root, pull.number, thread.id, resolved), resolved ? 'Resolved the thread.' : 'Opened the thread again.');
+    change(() => api.githubReviewResolve(info.root, pull.number, thread.id, resolved), resolved ? 'Resolved the thread.' : 'Opened the thread again.');
   }
 
   // ---- Submit review ----
@@ -440,7 +440,7 @@ function githubReview({ signal, status, openUrl, markdown, onClose }) {
     event.preventDefault();
     const box = sheet.querySelector('textarea');
     const done = { comment: 'Submitted the review.', approve: 'Approved #' + pull.number + '.', 'request-changes': 'Requested changes on #' + pull.number + '.' }[sheetEvent];
-    if (await change(() => window.jov.githubReviewSubmit(info.root, pull.number, { event: sheetEvent, body: box?.value || '' }), done)) {
+    if (await change(() => api.githubReviewSubmit(info.root, pull.number, { event: sheetEvent, body: box?.value || '' }), done)) {
       drafts.delete('summary');
       closeSheet();
     }

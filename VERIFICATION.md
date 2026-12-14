@@ -1,5 +1,17 @@
 # JovTerm verification
 
+## GitHub over SSH (2026-12-14)
+
+`npm run check`, `npm test` (216 tests: 212 pass, 4 skipped, none failed), `npm run verify:github` (three consecutive passes), `npm run verify:git-ssh` and `npm run verify:remote` passed. Benchmarks were not run (on request only).
+
+- `tests/github.test.cjs`: `ghCommand` quoting (a quote inside an argument, `env -u GH_REPO -u GH_HOST`, `LC_ALL=C`), `cd <path> &&` for a working folder and relative or `..` paths refused, `ghProbe` (gh found, `NOGH` naming the host), `gh: not found` mapped to `NOGH`; a repository at `ssh://me@build.example:22/srv/shop` reading status, pull requests and runs on the host, Check Out in `/srv/shop`, a run log streamed over SSH, the Inbox for a host folder outside a repository reading github.com with the host's gh, nothing run on this PC, a host without a lease refused, and `github:ssh-connect` using `ghProbe`.
+- `scripts/github-verification.cjs`: the real `ssh-exec.js` with a scripted launch (Git commands through `scripts/fake-ssh-git.cjs` on a temporary repository shown as `/srv/repo`; gh commands parsed as a POSIX shell would and answered by the scripted gh). A GitHub block on `build` shows the host chip and `octo/shop`, reads status and lists with the host's gh, checks out #41 in `/srv/repo`, reads the Inbox and a failed run's log over SSH, saves the profile copy and the host path, and releases its lease and host when closed.
+- The harness's job-log step waited for the block's Cancel button, which appears before main starts gh; it now also waits for the read to start, which removes an intermittent failure. Its temporary host folder is removed on quit without failing when a process still holds it.
+
+Capture: [GitHub on an SSH host](screenshots/github/github-ssh.png).
+
+Limits: no real SSH host or real gh was used. In a narrow block the host chip shows only its icon (the name is in its tooltip and label).
+
 ## GitHub Inbox and notifications (2026-12-14)
 
 `npm run check`, `npm test` and `npm run verify:github` passed. Benchmarks were not run (on request only).

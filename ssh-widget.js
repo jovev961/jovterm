@@ -4,7 +4,7 @@
 // host, and the blocks already open on it. Profiles stay in localStorage `sshProfiles` in their
 // existing format; every change goes through saveSshProfile / deleteSshProfile in renderer.js.
 // Nothing connects until the user opens something, and nothing polls.
-const sshWidgetTypes = { terminal: ['Terminal', 'terminal'], explorer: ['File Explorer', 'folder'], preview: ['File Viewer', 'file'], git: ['Git', 'branch'], command: ['Command', 'run'] };
+const sshWidgetTypes = { terminal: ['Terminal', 'terminal'], explorer: ['File Explorer', 'folder'], preview: ['File Viewer', 'file'], git: ['Git', 'branch'], github: ['GitHub', 'pullRequest'], command: ['Command', 'run'] };
 
 function registerSshWidget() {
   registerWidget('ssh', {
@@ -299,6 +299,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
       openButton('Terminal', 'terminal', 'Open a shell on this host beside the block (Enter)', remote => openOnHost('terminal', remote), true),
       openButton('Files', 'folder', 'Browse this host in File Explorer', remote => openOnHost('files', remote)),
       openButton('Git', 'branch', 'Open a Git block on this host and choose a repository', remote => openOnHost('git', remote)),
+      openButton('GitHub', 'pullRequest', 'Open a GitHub block that runs gh on this host', remote => openOnHost('github', remote)),
     );
 
     const parts = [head, form, uiElement('h3', 'ssh-section', 'Open'), openRow];
@@ -379,6 +380,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
     if (kind === 'terminal') addTerminal(tab, undefined, { remote, profile: 'powershell' });
     if (kind === 'files') addWidget(tab, explorerRecord({ remote }), undefined, undefined, { connect: true });
     if (kind === 'git') openGitWidget(tab, undefined, true, remote);
+    if (kind === 'github') openGithubWidget(tab, undefined, undefined, remote);
   }
 
   function rowMenu(entry, x, y) {
@@ -388,6 +390,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
       actionRow('terminal', 'Open Terminal', () => openOnHost('terminal', remote)),
       actionRow('folder', 'Open Files', () => openOnHost('files', remote)),
       actionRow('branch', 'Open Git…', () => openOnHost('git', remote)),
+      actionRow('pullRequest', 'Open GitHub…', () => openOnHost('github', remote)),
       actionRow('edit', 'Edit', () => { select(entry.id); details.querySelector('[name="ssh-host-name"]')?.focus(); }, 'F2'),
       actionRow('stack', 'Duplicate', () => duplicate(entry)),
       actionRow('source', 'Copy ssh Command', () => copyCommand(remote)),

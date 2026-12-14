@@ -84,6 +84,21 @@ function dockerCommand(args) {
   return toolCommand('docker', args, { LC_ALL: 'C' });
 }
 
+// The GitHub CLI without prompts, pager, colors or update checks, and without GH_REPO and GH_HOST, so a
+// repository is named only by --repo. `cwd`, an absolute path, is where it runs (Check Out, Create).
+const ghEnv = {
+  GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1', GH_SPINNER_DISABLED: '1',
+  NO_COLOR: '1', CLICOLOR: '0', GH_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C',
+};
+
+function ghCommand(args, cwd) {
+  const pairs = Object.entries(ghEnv).map(([name, value]) => name + '=' + value);
+  const command = 'exec ' + ['env', '-u', 'GH_REPO', '-u', 'GH_HOST', ...pairs, 'gh', ...args].map(posixQuote).join(' ');
+  if (cwd == null) return command;
+  if (!isRemotePath(cwd)) throw new Error('Choose an absolute path on the server.');
+  return 'cd ' + posixQuote(cwd) + ' && ' + command;
+}
+
 function helperCommand(op, args) {
   return 'exec sh -c ' + posixQuote(helper) + ' jovterm ' + [op, ...args].map(posixQuote).join(' ');
 }
@@ -130,6 +145,16 @@ const dockerProbe = {
 };
 
 const gitProbe = { command: probeCommand(), parse: parseProbe };
+
+// GitHub: gh must be on the login shell's PATH; whether it is signed in shows in the block.
+const ghProbe = {
+  command: toolProbeCommand('if command -v gh >/dev/null 2>&1; then echo gh; else echo none; fi'),
+  parse(text, name) {
+    const probe = parseToolProbe(text, name, 'GitHub');
+    if (probe.tool !== 'gh') throw new Error('NOGH: The GitHub CLI (gh) was not found on ' + name + '.');
+    return { home: probe.home };
+  },
+};
 
 function parseRead(buffer, cap) {
   const end = buffer.indexOf(10);
@@ -356,6 +381,7 @@ function createSshExec({ askpass, prompts, launch }) {
     nameOf: key => hosts.get(key)?.name,
     git: (key, args, options = {}) => execute(key, gitCommand(args, options.env), options),
     docker: (key, args, options = {}) => execute(key, dockerCommand(args), options),
+    gh: (key, args, options = {}) => execute(key, ghCommand(args, options.cwd), options),
     run: (key, command, options = {}) => execute(key, command, options),
     stream,
     async exists(key, paths) {
@@ -385,5 +411,5 @@ function createSshExec({ askpass, prompts, launch }) {
 module.exports = {
   createSshExec, posixQuote, gitCommand, dockerCommand, toolCommand, helperCommand, probeCommand, parseProbe, parseRead,
   parseRemoteRoot, remoteRoot, isRemoteRoot, isRemotePath, contextKey, helper, probeMarker, maxPerHost,
-  toolProbeCommand, parseToolProbe, dockerProbe, gitProbe,
+  toolProbeCommand, parseToolProbe, dockerProbe, gitProbe, ghProbe, ghCommand,
 };

@@ -1,7 +1,7 @@
 'use strict';
 
-// GitHub block: pull requests, issues and Actions runs for the GitHub repository of a local folder,
-// through the GitHub CLI service in src/main/github.js. gh keeps the sign-in; the block stores only its
+// GitHub block: pull requests, issues and Actions runs for the GitHub repository of a folder on this PC or
+// on an SSH host, through the GitHub CLI service in src/main/github.js (gh on the host over SSH). gh keeps the sign-in; the block stores only its
 // folder and view choices. It reads when shown, on Refresh, after its own changes and when Git reports a
 // change in the repository; the only timer re-reads running Actions and pending checks while visible.
 const githubRowHeight = 40;
@@ -36,11 +36,12 @@ let githubWatchMs = 300000;
 
 function registerGithubWidget() {
   registerWidget('github', {
-    label: 'GitHub', short: 'github', icon: 'pullRequest', contexts: ['local'], settings: true,
-    contextFor: () => executionContext('local'),
-    heading: () => ['GitHub', 'pullRequest'],
+    label: 'GitHub', short: 'github', icon: 'pullRequest', contexts: ['local', 'ssh'], settings: true,
+    contextFor: fileContext,
+    heading: config => [config.remote ? 'GitHub · ' + config.remote.name : 'GitHub', 'pullRequest'],
     validate: config => ({
-      ...(savedFilePath(config?.directory) ? { directory: savedFilePath(config.directory) } : {}),
+      ...(sshRemote(config?.remote) ? { remote: sshRemote(config.remote) } : {}),
+      ...((sshRemote(config?.remote) ? savedRemotePath(config?.directory) : savedFilePath(config?.directory)) ? { directory: sshRemote(config?.remote) ? savedRemotePath(config.directory) : savedFilePath(config.directory) } : {}),
       view: githubViews.some(([view]) => view === config?.view) ? config.view : 'pulls',
       prFilter: githubFilters.pulls.some(([value]) => value === config?.prFilter) ? config.prFilter : 'open',
       issueFilter: githubFilters.issues.some(([value]) => value === config?.issueFilter) ? config.issueFilter : 'open',
@@ -59,22 +60,46 @@ function registerGithubWidget() {
 
 function githubRecord(config) {
   const validated = widgetRegistry.get('github').validate(config);
-  return widgetRecord('github', validated, executionContext('local'));
+  return widgetRecord('github', validated, fileContext(validated));
 }
 
-// Reuses a GitHub block in the tab that shows the folder's repository, or opens one.
-function openGithubWidget(tab = active, directory, view) {
+// Reuses a GitHub block in the tab on the same connection that shows the folder's repository, or opens one.
+// Over SSH, `directory` is a path on the host.
+function openGithubWidget(tab = active, directory, view, remote) {
+  remote = sshRemote(remote);
+  const key = remote ? sshFileKey(remote) : '';
   const existing = [...tab.page.querySelectorAll('.pane')].find(pane => {
     const record = workspaceWidgets.get(pane)?.record;
-    if (record?.type !== 'github') return false;
+    if (record?.type !== 'github' || (record.config.remote ? sshFileKey(record.config.remote) : '') !== key) return false;
     const root = record.config.directory;
-    return !directory || !root || gitPathInside(directory, root);
+    return !directory || !root || gitPathInside(directory, root, remote);
   });
   if (existing) {
     focusPane(tab, existing);
     return existing;
   }
-  return addWidget(tab, githubRecord({ ...(directory ? { directory } : {}), ...(view ? { view } : {}) }));
+  return addWidget(tab, githubRecord({ ...(directory ? { directory } : {}), ...(view ? { view } : {}), ...(remote ? { remote } : {}) }));
+}
+
+// The GitHub service a block calls. On an SSH host every call first opens this block's lease on the host
+// (once, checking for gh there); the lease ends with the block. Folder ids there are `ssh://<key><path>`.
+function githubService(remote, signal) {
+  const calls = Object.entries(window.jov).filter(([name, action]) => /^github[A-Z]/.test(name) && !/^githubSsh/.test(name) && typeof action === 'function');
+  if (!remote) return { remote: null, info: null, connect: async () => null, ...Object.fromEntries(calls) };
+  const lease = crypto.randomUUID();
+  let pending;
+  const service = {
+    remote, info: null,
+    connect() {
+      pending ||= window.jov.githubSshConnect(lease, remote).then(info => { service.info = info; return info; }, error => { pending = undefined; throw error; });
+      return pending;
+    },
+  };
+  for (const [name, action] of calls) {
+    service[name] = name === 'githubCancel' ? action : async (...args) => { await service.connect(); return action(...args); };
+  }
+  signal?.addEventListener('abort', () => { window.jov.githubSshRelease(lease).catch(() => {}); }, { once: true });
+  return service;
 }
 
 // Palette entries reuse the block in view, or open one for the tab's terminal folder.
@@ -113,6 +138,11 @@ function githubDuration(start, end) {
 
 function initializeGithub({ tab, pane, record, signal }) {
   const config = record.config;
+  const remote = config.remote;
+  const api = githubService(remote, signal);
+  const remotePrefix = remote ? 'ssh://' + sshFileKey(remote) : '';
+  const locate = directory => (remote && directory ? remotePrefix + directory : directory);
+  const serverPath = id => (remote && id?.startsWith(remotePrefix) ? id.slice(remotePrefix.length) || '/' : id);
   pane.classList.add('github-block');
   const host = uiElement('div', 'github-widget');
   const panel = widgetPanel(pane, 'GitHub settings');
@@ -136,13 +166,16 @@ function initializeGithub({ tab, pane, record, signal }) {
   search.spellcheck = false;
   const searchField = uiElement('label', 'pane-search');
   searchField.append(icon('search'), search);
-  pane.querySelector('.pane-title').after(switcher, filter, searchField);
+  // Over SSH a chip names the host; on This PC the connection choice is a plain header tool.
+  const connection = remote ? connectionChip(remote, chip => connectionMenu(chip)) : toolButton('laptop', 'Connection: This PC', () => connectionMenu());
+  if (remote) pane.querySelector('.pane-title').after(connection, switcher, filter, searchField);
+  else pane.querySelector('.pane-title').after(switcher, filter, searchField);
   const newPull = toolButton('plus', 'New Pull Request (Ctrl+Alt+N)', () => openForm());
   const readAll = toolButton('check', 'Mark All as Read', () => markAllRead());
   const inboxButton = switcher.querySelector('[data-value="inbox"]');
   const openRepository = toolButton('external', 'Open Repository in Browser', () => openUrl(info?.url));
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
-  paneTools(pane).append(newPull, readAll, openRepository, refresh, panel.button);
+  paneTools(pane).append(newPull, readAll, openRepository, ...(remote ? [] : [connection]), refresh, panel.button);
 
   // Settings: the GitHub remote when there are several, merge choices, the log and the folder.
   const remoteSelect = uiSelect('GitHub remote', [['', 'Automatic']], config.githubRemote, value => {
@@ -183,7 +216,7 @@ function initializeGithub({ tab, pane, record, signal }) {
   body.append(list, details, form);
   // Files changed for one pull request: fills the block in place of the list until Back.
   const review = githubReview({
-    signal, status, openUrl: url => openUrl(url), markdown: (text, empty) => markdown(text, empty),
+    api, signal, status, openUrl: url => openUrl(url), markdown: (text, empty) => markdown(text, empty),
     onClose: () => {
       body.hidden = false;
       renderDetails();
@@ -228,7 +261,29 @@ function initializeGithub({ tab, pane, record, signal }) {
   const selectedItem = () => items.find(row => keyOf(config.view, row) === selected[config.view]);
 
   function directoryToOpen() {
+    if (remote) return locate(config.directory);
     return config.directory || localTerminalDirectory(tab) || currentProject()?.directory;
+  }
+
+  // Over SSH without a folder yet: the home folder on the host (reached once the lease is open).
+  async function folderToRead() {
+    const directory = directoryToOpen();
+    if (directory || !remote) return directory;
+    return locate((await api.connect()).home || '/');
+  }
+
+  // The folder the Inbox names its host by: the repository, else the folder on the host, else none (github.com).
+  function inboxDirectory() {
+    return info?.root ?? (remote ? locate(config.directory || api.info?.home || '/') : null);
+  }
+
+  function connectionMenu(anchor) {
+    showConnectionMenu(anchor?.isConnected ? anchor : panel.button, remote, choice => {
+      if ((choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
+      // Folders do not carry over between machines.
+      const { remote: _, directory: __, ...settings } = config;
+      replaceWidget(tab, pane, githubRecord({ ...settings, ...(choice ? { remote: choice } : {}) }));
+    });
   }
 
   function setFilterOptions() {
@@ -303,12 +358,16 @@ function initializeGithub({ tab, pane, record, signal }) {
         state.show({ symbol: 'folderSolid', title: 'Choose the repository folder', detail: 'Allow JovTerm to open ' + directoryToOpen() + '.', actions: [Object.assign(choose, { className: 'primary' })] });
       } else if (code === 'NOTREPO') {
         state.show({ symbol: 'branch', title: 'Not a Git repository', detail: (directoryToOpen() || 'This folder') + ' is not inside a Git repository.', actions: [Object.assign(choose, { className: 'primary' })] });
+      } else if (code === 'NOGH' && remote) {
+        state.show({ symbol: 'pullRequest', tone: 'error', title: 'GitHub CLI not found on ' + remote.name,
+          detail: 'Install gh on the host (see cli.github.com) so the login shell finds it, then choose Retry.', actions: [retry, button('Open Install Guide', () => openUrl('https://github.com/cli/cli#installation'))] });
       } else if (code === 'NOGH') {
         state.show({ symbol: 'pullRequest', tone: 'error', title: 'GitHub CLI not found', detail: 'Install it with ' + githubInstall + ', then choose Retry.',
           actions: [retry, button('Copy Install Command', () => copyValue(githubInstall, 'install command'))] });
       } else if (code === 'NOAUTH') {
         const host = info?.host || 'github.com';
-        state.show({ symbol: 'pullRequest', tone: 'error', title: 'Sign in to the GitHub CLI', detail: 'gh is not signed in to ' + host + '. Sign in in a terminal, then choose Retry.',
+        state.show({ symbol: 'pullRequest', tone: 'error', title: 'Sign in to the GitHub CLI',
+          detail: 'gh ' + (remote ? 'on ' + remote.name + ' ' : '') + 'is not signed in to ' + host + '. Sign in in a terminal, then choose Retry.',
           actions: [Object.assign(button('Sign In in Terminal', () => signIn(), 'Run gh auth login in a new terminal block'), { className: 'primary' }), button('Retry', () => load(true))] });
       } else if (code === 'NOTGITHUB') {
         state.show({ symbol: 'remote', tone: 'error', title: 'No GitHub remote', detail,
@@ -465,26 +524,27 @@ function initializeGithub({ tab, pane, record, signal }) {
     const token = ++loadToken;
     const view = config.view;
     const filterValue = config[githubFilterKey[view]];
-    const directory = directoryToOpen();
     clearTimeout(timer);
-    if (!directory && view !== 'inbox') {
+    if (!directoryToOpen() && !remote && view !== 'inbox') {
       problem = { code: 'NOFOLDER' };
       rebuild(false);
       return;
     }
     refresh.disabled = true;
     try {
+      const directory = await folderToRead();
+      if (token !== loadToken || !live()) return;
       const next = directory ? await readStatus(directory, manual, view === 'inbox') : undefined;
       if (token !== loadToken || !live()) return;
       info = next;
-      if (next && config.directory !== next.root) {
-        config.directory = next.root;
+      if (next && config.directory !== serverPath(next.root)) {
+        config.directory = serverPath(next.root);
         layoutChanged();
       }
       updateSettings();
-      const rows = view === 'inbox' ? await window.jov.githubNotifications(next?.root ?? null, filterValue)
-        : view === 'actions' ? await window.jov.githubRuns(next.root, filterValue)
-        : view === 'issues' ? await window.jov.githubIssues(next.root, filterValue) : await window.jov.githubPullRequests(next.root, filterValue);
+      const rows = view === 'inbox' ? await api.githubNotifications(next?.root ?? (remote ? directory : null), filterValue)
+        : view === 'actions' ? await api.githubRuns(next.root, filterValue)
+        : view === 'issues' ? await api.githubIssues(next.root, filterValue) : await api.githubPullRequests(next.root, filterValue);
       if (token !== loadToken || !live()) return;
       if (view === 'inbox') noteInbox(rows, filterValue);
       data[view] = rows;
@@ -509,7 +569,7 @@ function initializeGithub({ tab, pane, record, signal }) {
   // The Inbox needs no repository: without one, or outside a GitHub repository, it reads github.com.
   async function readStatus(directory, manual, optional) {
     try {
-      return await window.jov.githubStatus(directory, { refresh: manual === true, remote: config.githubRemote });
+      return await api.githubStatus(directory, { refresh: manual === true, remote: config.githubRemote });
     } catch (error) {
       if (optional && ['NOTREPO', 'NOACCESS', 'NOTGITHUB', 'NOTFOUND'].includes(githubProblem(error).code)) return undefined;
       throw error;
@@ -538,8 +598,8 @@ function initializeGithub({ tab, pane, record, signal }) {
     const view = config.view;
     const key = view + ':' + keyOf(view, row);
     try {
-      const detail = view === 'actions' ? await window.jov.githubRun(info.root, row.id)
-        : view === 'issues' ? await window.jov.githubIssue(info.root, row.number) : await window.jov.githubPullRequest(info.root, row.number);
+      const detail = view === 'actions' ? await api.githubRun(info.root, row.id)
+        : view === 'issues' ? await api.githubIssue(info.root, row.number) : await api.githubPullRequest(info.root, row.number);
       if (token !== detailToken || !live()) return;
       cache.delete(key);
       cache.set(key, detail);
@@ -792,7 +852,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     logState = { key, text: logState.key === key ? logState.text : '', note: 'Reading…', reading: true, job: job || null };
     renderDetails();
     try {
-      const result = await window.jov.githubRunLog(request, info.root, row.id, { mode: config.logMode, ...(job ? { job } : {}) });
+      const result = await api.githubRunLog(request, info.root, row.id, { mode: config.logMode, ...(job ? { job } : {}) });
       if (logRequest !== request || !live()) return;
       const scope = job ? 'This job' : config.logMode === 'full' ? 'Full log' : 'Failed steps';
       logState = {
@@ -810,7 +870,7 @@ function initializeGithub({ tab, pane, record, signal }) {
 
   function cancelLog(quiet) {
     if (!logRequest) return;
-    window.jov.githubCancel(logRequest).catch(() => {});
+    api.githubCancel(logRequest).catch(() => {});
     logRequest = undefined;
     logState = { ...logState, reading: false, note: quiet ? logState.note : 'Stopped.' };
     if (!quiet && live()) renderDetails();
@@ -857,30 +917,30 @@ function initializeGithub({ tab, pane, record, signal }) {
 
   function checkout(item) {
     status.set('Checking out #' + item.number + '…');
-    change('pulls:' + item.number, () => window.jov.githubCheckout(info.root, item.number), result => 'Checked out #' + item.number + (result?.branch ? ' as ' + result.branch : '') + '.');
+    change('pulls:' + item.number, () => api.githubCheckout(info.root, item.number), result => 'Checked out #' + item.number + (result?.branch ? ' as ' + result.branch : '') + '.');
   }
 
   function merge(item) {
-    change('pulls:' + item.number, () => window.jov.githubMerge(info.root, item.number, { method: config.mergeMethod, deleteBranch: config.deleteBranch }), 'Merged #' + item.number + '.');
+    change('pulls:' + item.number, () => api.githubMerge(info.root, item.number, { method: config.mergeMethod, deleteBranch: config.deleteBranch }), 'Merged #' + item.number + '.');
   }
 
   function setState(kind, item, verb) {
     const view = kind === 'pr' ? 'pulls' : 'issues';
-    change(view + ':' + item.number, () => window.jov.githubSetState(info.root, kind, item.number, verb), (verb === 'close' ? 'Closed #' : 'Reopened #') + item.number + '.');
+    change(view + ':' + item.number, () => api.githubSetState(info.root, kind, item.number, verb), (verb === 'close' ? 'Closed #' : 'Reopened #') + item.number + '.');
   }
 
   function comment(kind, item, box) {
     const view = kind === 'pr' ? 'pulls' : 'issues';
     const text = box.value;
     change(view + ':' + item.number, async () => {
-      await window.jov.githubComment(info.root, kind, item.number, text);
+      await api.githubComment(info.root, kind, item.number, text);
       draft[view].delete(item.number);
       return true;
     }, 'Commented on #' + item.number + '.');
   }
 
   function runAction(item, verb) {
-    change('actions:' + item.id, () => window.jov.githubRunAction(info.root, item.id, verb),
+    change('actions:' + item.id, () => api.githubRunAction(info.root, item.id, verb),
       { cancel: 'Cancelling the run…', rerun: 'Started the run again.', 'rerun-failed': 'Started the failed jobs again.' }[verb]);
   }
 
@@ -911,14 +971,14 @@ function initializeGithub({ tab, pane, record, signal }) {
 
   function markRead(row, quiet) {
     return change('inbox:' + row.id, async () => {
-      await window.jov.githubNotificationRead(info?.root ?? null, row.id);
+      await api.githubNotificationRead(inboxDirectory(), row.id);
       row.unread = false;
       return true;
     }, quiet ? '' : 'Marked as read.');
   }
 
   function markAllRead() {
-    change('inbox:*', () => window.jov.githubNotificationsReadAll(info?.root ?? null), 'Marked all notifications as read.');
+    change('inbox:*', () => api.githubNotificationsReadAll(inboxDirectory()), 'Marked all notifications as read.');
   }
 
   // Counts unread notifications on the Inbox button and raises attention for new review requests,
@@ -948,7 +1008,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     watchTimer = setTimeout(async () => {
       watchTimer = undefined;
       try {
-        const rows = await window.jov.githubNotifications(info?.root ?? config.directory ?? null, 'unread');
+        const rows = await api.githubNotifications(remote ? inboxDirectory() : info?.root ?? config.directory ?? null, 'unread');
         if (!disposed) noteInbox(rows, 'unread');
       } catch {
         // Signed out or offline: try again next time.
@@ -972,17 +1032,19 @@ function initializeGithub({ tab, pane, record, signal }) {
   function signIn() {
     const host = info?.host || 'github.com';
     if (!/^[a-z0-9.-]+(?::\d{1,5})?$/.test(host)) return;
-    launchCommand({ name: 'GitHub sign-in', command: 'gh auth login --hostname ' + host, profile: 'powershell', directory: root() });
+    if (remote) launchCommand({ name: 'GitHub sign-in on ' + remote.name, command: 'gh auth login --hostname ' + host, remote });
+    else launchCommand({ name: 'GitHub sign-in', command: 'gh auth login --hostname ' + host, profile: 'powershell', directory: root() });
   }
 
   // Git actions for this repository run in its Git block.
   function gitAction(action) {
-    const directory = root() || directoryToOpen();
-    const target = openGitWidget(tab, directory, true);
+    const directory = serverPath(root() || directoryToOpen());
+    const target = openGitWidget(tab, directory, true, remote);
     requestAnimationFrame(() => target.dispatchEvent(new CustomEvent('git-command', { detail: action })));
   }
 
   async function chooseFolder() {
+    if (remote) return chooseRemoteFolder();
     try {
       const listing = await window.jov.fsChooseFolder(root() || localTerminalDirectory(tab));
       if (!listing || disposed) return;
@@ -996,6 +1058,34 @@ function initializeGithub({ tab, pane, record, signal }) {
     } catch (error) {
       status.set(errorText(error), 'error');
     }
+  }
+
+  // Choose Repository over SSH: a folder path on the host, starting from the current one or home.
+  async function chooseRemoteFolder() {
+    const start = config.directory || (await api.connect().then(connected => connected.home, () => '')) || '/';
+    if (disposed) return;
+    review.close();
+    const chooser = gitForm({
+      id: pane.dataset.id + '-github-folder', title: 'Choose Repository on ' + remote.name,
+      detail: 'A folder inside a Git repository with a GitHub remote on this host.', label: 'Folder', value: start, placeholder: '/home/user/project', submit: 'Open',
+      check: value => (savedRemotePath(value.replace(/(.)\/+$/, '$1')) ? '' : 'Enter an absolute path, such as /home/user/project.'),
+      action: value => {
+        config.directory = savedRemotePath(value.replace(/(.)\/+$/, '$1'));
+        info = undefined;
+        cache.clear();
+        data = { pulls: [], issues: [], actions: [], inbox: [] };
+        loaded = { pulls: null, issues: null, actions: null, inbox: null };
+        layoutChanged();
+      },
+      onCancel: () => closeForm(),
+      onDone: () => { closeForm(); load(true); },
+    });
+    status.set('');
+    form.hidden = false;
+    details.hidden = true;
+    body.classList.add('with-details');
+    form.replaceChildren(chooser.element);
+    chooser.focus();
   }
 
   function updateSettings() {
@@ -1020,7 +1110,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     body.classList.add('with-details');
     form.replaceChildren(uiElement('p', 'github-muted', 'Reading the branch…'));
     try {
-      const defaults = await window.jov.githubPrDefaults(info.root);
+      const defaults = await api.githubPrDefaults(info.root);
       if (form.hidden || !live()) return;
       buildForm(defaults);
     } catch (error) {
@@ -1085,7 +1175,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     error.hidden = true;
     status.set('Creating the pull request…');
     try {
-      const created = await window.jov.githubCreatePullRequest(info.root, { title: titleInput.value, body: text.value, base: base.value, draft: draftSwitch.input.checked });
+      const created = await api.githubCreatePullRequest(info.root, { title: titleInput.value, body: text.value, base: base.value, draft: draftSwitch.input.checked });
       if (signal.aborted) return;
       closeForm();
       status.set('Created #' + created.number + '.', 'notice', created.url ? ['Open', () => openUrl(created.url)] : undefined);

@@ -10,12 +10,13 @@ const {
 } = registerGithub;
 
 const root = 'C:\\work\\shop';
+const remoteRoot = 'ssh://me@build.example:22/srv/shop';
 const requestId = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const oid = 'a'.repeat(40);
 
 // A service wired to a fake Git service and a scripted gh. `outputs` maps the gh verb ("pr list") to stdout
 // or an Error; `config` is the repository's Git config.
-function service({ which = async () => 'C:\\gh.exe', exists = async () => false, confirm = async () => true, outputs = {}, config = {}, branch = 'feature/login', env } = {}) {
+function service({ which = async () => 'C:\\gh.exe', exists = async () => false, confirm = async () => true, outputs = {}, config = {}, branch = 'feature/login', env, sshExec } = {}) {
   const handlers = new Map();
   const runs = [];
   const prompts = [];
@@ -26,6 +27,10 @@ function service({ which = async () => 'C:\\gh.exe', exists = async () => false,
   };
   const git = {
     repository: async directory => {
+      if (directory.startsWith('ssh://')) {
+        if (!directory.startsWith(remoteRoot)) throw new Error('NOTREPO: This folder is not inside a Git repository.');
+        return remoteRoot;
+      }
       if (!directory.toLowerCase().startsWith(root.toLowerCase())) throw new Error('NOTREPO: This folder is not inside a Git repository.');
       return root;
     },
@@ -48,6 +53,7 @@ function service({ which = async () => 'C:\\gh.exe', exists = async () => false,
     exclusive: (repo, action) => action(),
   };
   const github = registerGithub({
+    sshExec,
     handle: (channel, action) => handlers.set(channel, action),
     confirm: async (...args) => { prompts.push(args); return confirm(...args); },
     git,
@@ -201,7 +207,7 @@ test('gh runs with a fixed environment, from the home folder, with --repo', asyn
   await call('github:runs', root, 'branch');
   assert.equal(runs.at(-1).args.at(-1), '--branch=feature/login');
   await assert.rejects(call('github:pulls', root, '__proto__'), /valid filter/);
-  await assert.rejects(call('github:pulls', 'relative\\dir', 'open'), /local folder/);
+  await assert.rejects(call('github:pulls', 'relative\\dir', 'open'), /Choose a folder/);
 });
 
 test('the status is cached for a minute and Retry looks for gh again', async () => {
@@ -558,4 +564,70 @@ test('the inbox reads github.com without a folder, and marks only listed notific
   assert.deepEqual(runs.at(-1).args, ['api', '--hostname=github.com', '--method=PUT', 'notifications', '--input=-']);
   assert.equal(JSON.parse(runs.at(-1).input).read, true);
   assert.ok(confirmation('github-read-all', 'github.com'));
+});
+
+// ---- GitHub over SSH ----
+
+const sshExecModule = require('../src/main/ssh-exec');
+
+test('gh on an SSH host: one quoted command, no GH_REPO or GH_HOST, Check Out in the repository folder', () => {
+  const { ghCommand, ghProbe } = sshExecModule;
+  const command = ghCommand(['pr', 'comment', '7', "--body-file=-", "--repo=github.com/o'k/x"]);
+  assert.match(command, /^exec 'env' '-u' 'GH_REPO' '-u' 'GH_HOST' 'GH_PROMPT_DISABLED=1' .*'LC_ALL=C' 'gh' 'pr' 'comment' '7' '--body-file=-' '--repo=github.com\/o'\\''k\/x'$/);
+  assert.match(ghCommand(['pr', 'checkout', '7'], '/srv/my shop'), /^cd '\/srv\/my shop' && exec 'env' /);
+  assert.throws(() => ghCommand(['pr', 'list'], 'relative'), /absolute path/);
+  assert.throws(() => ghCommand(['pr', 'list'], '/srv/../etc'), /absolute path/);
+  const marker = sshExecModule.probeMarker;
+  assert.deepEqual(ghProbe.parse(marker + '\n/home/me\n1000\ngh\n', 'build'), { home: '/home/me' });
+  assert.throws(() => ghProbe.parse(marker + '\n/home/me\n1000\nnone\n', 'build'), /^Error: NOGH: The GitHub CLI \(gh\) was not found on build\./);
+  assert.match(ghError({ stderr: "sh: 1: exec: gh: not found" }).message, /^NOGH: /);
+});
+
+test('a repository on an SSH host runs gh there, never on this PC', async () => {
+  const sent = [];
+  const streams = [];
+  const sshExec = {
+    hasHost: key => key === 'me@build.example:22',
+    connect: async (lease, profile, probe) => ({ key: 'me@build.example:22', probe }),
+    release: () => {},
+    gh: async (key, args, options) => {
+      sent.push({ key, args, options });
+      const verb = args.slice(0, 2).join(' ');
+      if (verb === 'api user') return { stdout: 'mona\n' };
+      if (verb === 'repo view') return { stdout: JSON.stringify({ url: 'https://github.com/octo/shop', defaultBranchRef: { name: 'main' }, viewerPermission: 'WRITE' }) };
+      if (verb === 'pr list') return { stdout: JSON.stringify([{ number: 12, title: 'Fix login', state: 'OPEN', headRefOid: oid }]) };
+      if (verb === 'run list') return { stdout: JSON.stringify([{ databaseId: 9001, status: 'completed', conclusion: 'failure' }]) };
+      if (args[0] === 'api' && args[2]?.startsWith('notifications?')) return { stdout: '[]' };
+      if (verb === '--version') return { stdout: 'gh version 2.40.1\n' };
+      return { stdout: '' };
+    },
+    stream: (key, command, { onData, onExit }) => {
+      const reader = { key, command, stopped: false, stop() { reader.stopped = true; setImmediate(() => onExit(null, '')); } };
+      streams.push(reader);
+      setImmediate(() => { onData(Buffer.from('build\tok\n')); onExit(0, ''); });
+      return reader;
+    },
+  };
+  const { call, runs } = service({ sshExec, which: async () => null });
+  const info = await call('github:status', remoteRoot);
+  assert.equal(info.root, remoteRoot);
+  assert.equal(info.login, 'mona');
+  await call('github:pulls', remoteRoot, 'open');
+  await call('github:checkout', remoteRoot, 12);
+  const checkout = sent.find(item => item.args[1] === 'checkout');
+  assert.deepEqual([checkout.key, checkout.args, checkout.options.cwd], ['me@build.example:22', ['pr', 'checkout', '12', '--repo=github.com/octo/shop'], '/srv/shop']);
+  assert.equal(sent.find(item => item.args[1] === 'list').options.cwd, undefined);
+  await call('github:runs', remoteRoot, 'all');
+  const log = await call('github:run-log', requestId(41), remoteRoot, '9001', { mode: 'failed' });
+  assert.equal(log.text, 'build\tok\n');
+  assert.match(streams[0].command, /'gh' 'run' 'view' '9001' '--repo=github\.com\/octo\/shop' '--log-failed'$/);
+  // The Inbox on a host folder outside any repository reads github.com with the host's gh.
+  await call('github:notifications', 'ssh://me@build.example:22/home/me', 'unread');
+  assert.equal(sent.at(-1).key, 'me@build.example:22');
+  assert.deepEqual(sent.at(-1).args, ['api', '--hostname=github.com', 'notifications?per_page=50&all=false']);
+  assert.equal(runs.length, 0, 'nothing ran on this PC');
+  // A host without a lease is refused before gh runs.
+  sshExec.hasHost = () => false;
+  await assert.rejects(call('github:pull', remoteRoot, 12), /Not connected to this SSH host/);
+  assert.equal((await call('github:ssh-connect', requestId(1), { host: 'build.example' })).probe, sshExecModule.ghProbe);
 });

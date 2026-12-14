@@ -1,16 +1,20 @@
 'use strict';
 const childProcess = require('node:child_process');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const util = require('./util');
 const { webUrl } = require('./browser');
 const { branchName, remoteName, redact } = require('./git');
+const { isRemoteRoot, parseRemoteRoot, ghCommand, ghProbe } = require('./ssh-exec');
 
 // The GitHub block talks to GitHub through the GitHub CLI (`gh`), which owns sign-in and tokens; JovTerm
 // stores none. The repository comes from the Git service (a granted folder, `rev-parse`) and its GitHub
 // remote from the Git config. Reads run from the home folder with `--repo=HOST/OWNER/NAME`, so gh never
 // reads the repository's own configuration; only Check Out and Create Pull Request run in the repository.
+// A repository on an SSH host (`ssh://<key><path>`, while a block holds the host's lease) runs gh on that
+// host, one ssh process per call, with the same arguments; the host's gh keeps its own sign-in.
 // Nothing runs until a block asks. Mutations accept only items from the latest listing, and merge, close,
 // rerun and cancel confirm in a native dialog worded here from those listings.
 const readTimeout = 30000;
@@ -110,6 +114,7 @@ function chooseRemote(remotes, { preferred, tracked } = {}) {
 function ghError(error, fallback) {
   const message = redact(util.errorText(error, fallback || 'The GitHub CLI could not complete the operation.'));
   if (/^(NOGH|NOAUTH|NOTGITHUB|NOTFOUND|RATELIMIT|OFFLINE|PENDINGLOG|NOPUSH|NOTREPO): /.test(message)) return new Error(message);
+  if (/\bgh: (?:command )?not found|env: .?gh.?: No such file or directory/i.test(message)) return new Error('NOGH: The GitHub CLI (gh) was not found on the SSH host.');
   if (/not logged in|gh auth login|authentication required|HTTP 401|bad credentials|to get started with github cli|no oauth token|token .* (?:invalid|expired)/i.test(message)) {
     return new Error('NOAUTH: ' + message);
   }
@@ -419,7 +424,7 @@ function ghEnvironment(env) {
 
 const refuse = () => new Error('Refresh the list, then choose the item again.');
 
-module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
+module.exports = function registerGithub({ handle, confirm, git, sshExec, tools = {} }) {
   const which = tools.which || util.which;
   const run = tools.run || util.run;
   const spawn = tools.spawn || childProcess.spawn;
@@ -449,7 +454,18 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     return file;
   }
 
-  async function gh(args, options = {}) {
+  // Runs gh for a repository entry or an Inbox target: on this PC, or on the SSH host the target names.
+  async function gh(target, args, options = {}) {
+    if (target?.ssh) {
+      if (!sshExec?.hasHost(target.ssh)) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
+      const cwd = options.cwd == null ? undefined : parseRemoteRoot(options.cwd)?.path;
+      if (options.cwd != null && !cwd) throw new Error('Choose a folder on the SSH host.');
+      try {
+        return await sshExec.gh(target.ssh, args, { cwd, input: options.input, timeout: options.timeout ?? readTimeout, maxBuffer: options.maxBuffer ?? outputLimit });
+      } catch (error) {
+        throw ghError(error, options.fallback);
+      }
+    }
     const file = await locate();
     try {
       return await run(file, args, {
@@ -459,6 +475,22 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     } catch (error) {
       throw ghError(error, options.fallback);
     }
+  }
+
+  // A log read on an SSH host as a child-like emitter: the stream's output, its exit, and kill to stop it.
+  function remoteChild(key, args) {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    const reader = sshExec.stream(key, ghCommand(args), {
+      onData: chunk => child.stdout.emit('data', chunk),
+      onExit: (code, stderr) => {
+        if (stderr) child.stderr.emit('data', stderr);
+        child.emit('close', code);
+      },
+    });
+    child.kill = () => reader.stop();
+    return child;
   }
 
   // Identical reads in flight share one gh process.
@@ -476,9 +508,10 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
 
   // A granted local folder → its repository entry. Remotes are read again on a refresh or a new choice.
   async function resolve(directory, { refresh = false, remote } = {}) {
-    if (!util.isLocalPath(directory)) throw new Error('Choose a local folder.');
+    if (!util.isLocalPath(directory) && !isRemoteRoot(directory)) throw new Error('Choose a folder.');
     const root = await git.repository(directory);
-    const key = root.toLowerCase();
+    // Local paths compare without case, as Windows does; paths on an SSH host keep theirs.
+    const key = isRemoteRoot(root) ? root : root.toLowerCase();
     let entry = repos.get(key);
     if (entry && !refresh && remote === undefined) {
       entry.used = now();
@@ -501,7 +534,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const slug = host + '/' + owner + '/' + name;
     const known = entry?.slug === slug ? entry.known : { pulls: new Map(), issues: new Map(), runs: new Map(), reviews: new Map() };
     entry = {
-      root, key, preferred, remote: chosen.name, remotes: parsed.map(item => item.name), host, owner, name, slug, branch,
+      root, key, ssh: isRemoteRoot(root) ? parseRemoteRoot(root)?.key || null : null, preferred, remote: chosen.name, remotes: parsed.map(item => item.name), host, owner, name, slug, branch,
       known, status: entry?.slug === slug ? entry.status : null, statusAt: entry?.slug === slug ? entry.statusAt : 0, used: now(),
       // Remote branches and the branch's upstream, for New Pull Request.
       parsed,
@@ -553,20 +586,20 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const remote = typeof options?.remote === 'string' && (options.remote === '' || remoteName(options.remote)) ? options.remote : undefined;
     // The branch can change between loads; remotes and sign-in are kept for a minute.
     const entry = await resolve(directory, { refresh: true, remote });
-    await locate(refresh);
+    if (!entry.ssh) await locate(refresh);
     if (!refresh && entry.status && now() - entry.statusAt < statusAge) return view(entry);
     return shared(entry.key + '\0status', async () => {
-      const version = /gh version (\S+)/.exec((await gh(['--version'], { timeout: 10000 })).stdout)?.[1] || '';
+      const version = /gh version (\S+)/.exec((await gh(entry, ['--version'], { timeout: 10000 })).stdout)?.[1] || '';
       let user;
       try {
-        user = (await gh(['api', 'user', '--hostname=' + entry.host, '--jq=.login'], { timeout: 15000 })).stdout.trim();
+        user = (await gh(entry, ['api', 'user', '--hostname=' + entry.host, '--jq=.login'], { timeout: 15000 })).stdout.trim();
       } catch (error) {
         if (!isGithubHost(entry.host) && !/^(OFFLINE|RATELIMIT): /.test(error.message)) {
           throw new Error('NOTGITHUB: ' + entry.remote + ' points to ' + entry.host + ', which is not a GitHub host gh is signed in to.');
         }
         throw error;
       }
-      const repo = parseJson((await gh(['repo', 'view', entry.slug, '--json=nameWithOwner,url,defaultBranchRef,viewerPermission,isFork,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'])).stdout);
+      const repo = parseJson((await gh(entry, ['repo', 'view', entry.slug, '--json=nameWithOwner,url,defaultBranchRef,viewerPermission,isFork,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'])).stdout);
       const methods = [['merge', repo.mergeCommitAllowed], ['squash', repo.squashMergeAllowed], ['rebase', repo.rebaseMergeAllowed]].filter(([, allowed]) => allowed !== false).map(([method]) => method);
       entry.status = {
         version: text(version, 40), login: text(user, 100), defaultBranch: branchName(repo.defaultBranchRef?.name) ? repo.defaultBranchRef.name : '',
@@ -582,7 +615,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     if (typeof filter !== 'string' || !Object.hasOwn(filters, filter)) throw new Error('Choose a valid filter.');
     const entry = await resolve(directory);
     const args = build(entry);
-    return { entry, stdout: (await shared(entry.key + '\0' + args.join('\0'), () => gh(args))).stdout };
+    return { entry, stdout: (await shared(entry.key + '\0' + args.join('\0'), () => gh(entry, args))).stdout };
   }
 
   handle('github:pulls', async (directory, filter) => {
@@ -613,7 +646,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const value = itemNumber(number);
     if (!value) throw new Error('Choose a pull request.');
     const entry = await resolve(directory);
-    const row = pullDetail(parseJson((await gh(['pr', 'view', String(value), '--repo=' + entry.slug, '--json=' + pullDetailFields])).stdout));
+    const row = pullDetail(parseJson((await gh(entry, ['pr', 'view', String(value), '--repo=' + entry.slug, '--json=' + pullDetailFields])).stdout));
     if (!row) throw new Error('The GitHub CLI returned an unexpected answer.');
     remember(entry.known.pulls, row.number, row);
     return row;
@@ -623,7 +656,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const value = itemNumber(number);
     if (!value) throw new Error('Choose an issue.');
     const entry = await resolve(directory);
-    const row = issueDetail(parseJson((await gh(['issue', 'view', String(value), '--repo=' + entry.slug, '--json=' + issueDetailFields])).stdout));
+    const row = issueDetail(parseJson((await gh(entry, ['issue', 'view', String(value), '--repo=' + entry.slug, '--json=' + issueDetailFields])).stdout));
     if (!row) throw new Error('The GitHub CLI returned an unexpected answer.');
     remember(entry.known.issues, row.number, row);
     return row;
@@ -633,7 +666,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const value = runId(id);
     if (!value) throw new Error('Choose a workflow run.');
     const entry = await resolve(directory);
-    const row = runDetail(parseJson((await gh(['run', 'view', value, '--repo=' + entry.slug, '--json=' + runDetailFields])).stdout));
+    const row = runDetail(parseJson((await gh(entry, ['run', 'view', value, '--repo=' + entry.slug, '--json=' + runDetailFields])).stdout));
     if (!row) throw new Error('The GitHub CLI returned an unexpected answer.');
     remember(entry.known.runs, row.id, row);
     return row;
@@ -648,12 +681,13 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     if (!value || (options?.job != null && !job)) throw new Error('Choose a workflow run.');
     const entry = await resolve(directory);
     if (!entry.known.runs.has(value)) throw refuse();
-    const file = await locate();
+    if (entry.ssh && !sshExec?.hasHost(entry.ssh)) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
+    const file = entry.ssh ? null : await locate();
     const args = ['run', 'view', value, '--repo=' + entry.slug, ...(job ? ['--log', '--job=' + job] : [options?.mode === 'full' ? '--log' : '--log-failed'])];
     return new Promise((resolvePromise, reject) => {
       let child;
       try {
-        child = spawn(file, args, { cwd: home, env: ghEnvironment(env), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        child = entry.ssh ? remoteChild(entry.ssh, args) : spawn(file, args, { cwd: home, env: ghEnvironment(env), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (error) {
         reject(ghError(error));
         return;
@@ -704,7 +738,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const entry = await resolve(directory);
     const pull = value && entry.known.pulls.get(value);
     if (!pull) throw refuse();
-    await queued(entry, () => gh(['pr', 'checkout', String(value), '--repo=' + entry.slug], { cwd: entry.root, timeout: checkoutTimeout, fallback: 'Check Out did not complete.' }), true);
+    await queued(entry, () => gh(entry, ['pr', 'checkout', String(value), '--repo=' + entry.slug], { cwd: entry.root, timeout: checkoutTimeout, fallback: 'Check Out did not complete.' }), true);
     entry.branch = await branchOf(entry.root);
     return { branch: entry.branch };
   });
@@ -718,7 +752,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const name = (item.title || item.workflow || 'the run') + (item.number ? ' (#' + item.number + ')' : '');
     if (!(await ask({ rerun: 'github-rerun', 'rerun-failed': 'github-rerun-failed', cancel: 'github-cancel-run' }[action], name))) return false;
     const args = action === 'cancel' ? ['run', 'cancel', value, '--repo=' + entry.slug] : ['run', 'rerun', value, '--repo=' + entry.slug, ...(action === 'rerun-failed' ? ['--failed'] : [])];
-    await queued(entry, () => gh(args, { timeout: writeTimeout }));
+    await queued(entry, () => gh(entry, args, { timeout: writeTimeout }));
     return true;
   });
 
@@ -765,7 +799,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const bases = await baseBranches(entry);
     if (!bases.includes(request.base) && request.base !== entry.status?.defaultBranch) throw new Error('Choose a base branch of ' + entry.remote + '.');
     const args = ['pr', 'create', '--repo=' + entry.slug, '--title=' + heading, '--body-file=-', '--base=' + request.base, '--head=' + head, ...(request.draft === true ? ['--draft'] : [])];
-    const { stdout } = await queued(entry, () => gh(args, { cwd: entry.root, input: body, timeout: writeTimeout }), true);
+    const { stdout } = await queued(entry, () => gh(entry, args, { cwd: entry.root, input: body, timeout: writeTimeout }), true);
     const url = link(String(stdout).trim().split(/\s+/).pop());
     return { number: Number(/\/pull\/(\d+)/.exec(url)?.[1]) || null, url };
   });
@@ -777,7 +811,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     if (message == null) throw new Error('Write a comment of up to 65,536 characters.');
     const entry = await resolve(directory);
     if (!(kind === 'pr' ? entry.known.pulls : entry.known.issues).has(value)) throw refuse();
-    await queued(entry, () => gh([kinds[kind], 'comment', String(value), '--repo=' + entry.slug, '--body-file=-'], { input: message, timeout: writeTimeout }));
+    await queued(entry, () => gh(entry, [kinds[kind], 'comment', String(value), '--repo=' + entry.slug, '--body-file=-'], { input: message, timeout: writeTimeout }));
     return true;
   });
 
@@ -792,7 +826,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const name = '#' + value + ' ' + pull.title + ' into ' + (pull.base || 'its base branch') + ' (' + mergeMethods[method].toLowerCase() + ')';
     if (!(await ask('github-merge', name))) return false;
     const args = ['pr', 'merge', String(value), '--repo=' + entry.slug, '--' + method, '--match-head-commit=' + pull.headOid, ...(request.deleteBranch === true ? ['--delete-branch'] : [])];
-    await queued(entry, () => gh(args, { timeout: writeTimeout }));
+    await queued(entry, () => gh(entry, args, { timeout: writeTimeout }));
     pull.state = 'merged';
     return true;
   });
@@ -804,7 +838,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const item = (kind === 'pr' ? entry.known.pulls : entry.known.issues).get(value);
     if (!item || (action === 'close') !== (item.state === 'open')) throw refuse();
     if (action === 'close' && !(await ask(kind === 'pr' ? 'github-close-pr' : 'github-close-issue', '#' + value + ' ' + item.title))) return false;
-    await queued(entry, () => gh([kinds[kind], action, String(value), '--repo=' + entry.slug], { timeout: writeTimeout }));
+    await queued(entry, () => gh(entry, [kinds[kind], action, String(value), '--repo=' + entry.slug], { timeout: writeTimeout }));
     item.state = action === 'close' ? 'closed' : 'open';
     return true;
   });
@@ -818,7 +852,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const files = [];
     let more = false;
     for (let page = 1; ; page++) {
-      const rows = listOf((await gh([...api(entry), pullPath(entry, number) + '/files?per_page=' + filePage + '&page=' + page], { maxBuffer: 4 * outputLimit })).stdout);
+      const rows = listOf((await gh(entry, [...api(entry), pullPath(entry, number) + '/files?per_page=' + filePage + '&page=' + page], { maxBuffer: 4 * outputLimit })).stdout);
       files.push(...rows.map(pullFile).filter(Boolean));
       if (rows.length < filePage) break;
       if (files.length >= fileLimit) { more = true; break; }
@@ -828,7 +862,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
 
   async function reviewThreads(entry, number) {
     const args = [...api(entry), 'graphql', '--raw-field=query=' + threadsQuery, '--raw-field=owner=' + entry.owner, '--raw-field=name=' + entry.name, '--field=number=' + number];
-    const pull = parseJson((await gh(args)).stdout)?.data?.repository?.pullRequest;
+    const pull = parseJson((await gh(entry, args)).stdout)?.data?.repository?.pullRequest;
     if (!pull) throw new Error('NOTFOUND: GitHub did not return pull request #' + number + '.');
     const threads = (Array.isArray(pull.reviewThreads?.nodes) ? pull.reviewThreads.nodes : []).slice(0, 100).map(reviewThread).filter(Boolean);
     return { headOid: /^[0-9a-f]{40}$/.test(pull.headRefOid) ? pull.headRefOid : '', threads };
@@ -872,7 +906,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const review = reviewOf(entry, value);
     if (!review.files.get(request.path)?.[side].has(line)) throw refuse();
     const payload = JSON.stringify({ body: message, commit_id: review.headOid, path: request.path, line, side });
-    await queued(entry, () => gh([...api(entry), '--method=POST', pullPath(entry, value) + '/comments', '--input=-'], { input: payload, timeout: writeTimeout }));
+    await queued(entry, () => gh(entry, [...api(entry), '--method=POST', pullPath(entry, value) + '/comments', '--input=-'], { input: payload, timeout: writeTimeout }));
     return true;
   });
 
@@ -883,7 +917,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     if (message == null) throw new Error('Write a reply of up to 65,536 characters.');
     const entry = await resolve(directory);
     if (!reviewOf(entry, value).comments.has(commentId)) throw refuse();
-    await queued(entry, () => gh([...api(entry), '--method=POST', pullPath(entry, value) + '/comments/' + commentId + '/replies', '--input=-'], {
+    await queued(entry, () => gh(entry, [...api(entry), '--method=POST', pullPath(entry, value) + '/comments/' + commentId + '/replies', '--input=-'], {
       input: JSON.stringify({ body: message }), timeout: writeTimeout,
     }));
     return true;
@@ -895,7 +929,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const entry = await resolve(directory);
     const thread = reviewOf(entry, value).threads.get(id);
     if (!thread || thread.resolved === resolved) throw refuse();
-    await queued(entry, () => gh([...api(entry), 'graphql', '--raw-field=query=' + (resolved ? resolveQuery : unresolveQuery), '--raw-field=id=' + id], { timeout: writeTimeout }));
+    await queued(entry, () => gh(entry, [...api(entry), 'graphql', '--raw-field=query=' + (resolved ? resolveQuery : unresolveQuery), '--raw-field=id=' + id], { timeout: writeTimeout }));
     thread.resolved = resolved;
     return true;
   });
@@ -911,7 +945,7 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
     const pull = entry.known.pulls.get(value);
     if (!pull || pull.state !== 'open') throw refuse();
     if (event !== 'comment' && !(await ask(event === 'approve' ? 'github-approve' : 'github-request-changes', '#' + value + ' ' + pull.title))) return false;
-    await queued(entry, () => gh(['pr', 'review', String(value), '--repo=' + entry.slug, reviewEvents[event], '--body-file=-'], { input: message, timeout: writeTimeout }));
+    await queued(entry, () => gh(entry, ['pr', 'review', String(value), '--repo=' + entry.slug, reviewEvents[event], '--body-file=-'], { input: message, timeout: writeTimeout }));
     return true;
   });
 
@@ -920,40 +954,59 @@ module.exports = function registerGithub({ handle, confirm, git, tools = {} }) {
   const inbox = new Map();
   const inboxFilters = { unread: false, all: true };
 
-  async function inboxHost(directory) {
-    if (directory == null) return 'github.com';
-    return (await resolve(directory)).host;
+  // The host and the machine gh runs on: the repository's, or github.com on this PC without a folder. A folder
+  // on an SSH host that is not a GitHub repository still reads github.com there, with that host's gh.
+  async function inboxTarget(directory) {
+    if (directory == null) return { host: 'github.com', ssh: null, key: '\0github.com' };
+    try {
+      const entry = await resolve(directory);
+      return { host: entry.host, ssh: entry.ssh, key: (entry.ssh || '') + '\0' + entry.host };
+    } catch (error) {
+      const remote = isRemoteRoot(directory) ? parseRemoteRoot(directory) : null;
+      if (remote && /^(NOTREPO|NOTGITHUB): /.test(error.message)) return { host: 'github.com', ssh: remote.key, key: remote.key + '\0github.com' };
+      throw error;
+    }
   }
 
   handle('github:notifications', async (directory, filter) => {
     if (typeof filter !== 'string' || !Object.hasOwn(inboxFilters, filter)) throw new Error('Choose a valid filter.');
-    const host = await inboxHost(directory);
-    const target = 'notifications?per_page=50&all=' + inboxFilters[filter];
-    const { stdout } = await shared(host + '\0' + target, () => gh(['api', '--hostname=' + host, target]));
-    const rows = listOf(stdout).slice(0, 50).map(row => notification(row, host)).filter(Boolean);
-    if (!inbox.has(host)) inbox.set(host, new Map());
-    for (const row of rows) remember(inbox.get(host), row.id, row);
+    const target = await inboxTarget(directory);
+    const path = 'notifications?per_page=50&all=' + inboxFilters[filter];
+    const { stdout } = await shared(target.key + '\0' + path, () => gh(target, ['api', '--hostname=' + target.host, path]));
+    const rows = listOf(stdout).slice(0, 50).map(row => notification(row, target.host)).filter(Boolean);
+    if (!inbox.has(target.key)) inbox.set(target.key, new Map());
+    for (const row of rows) remember(inbox.get(target.key), row.id, row);
     return rows;
   });
 
   handle('github:notification-read', async (directory, id) => {
-    const host = await inboxHost(directory);
-    const row = typeof id === 'string' && inbox.get(host)?.get(id);
+    const target = await inboxTarget(directory);
+    const row = typeof id === 'string' && inbox.get(target.key)?.get(id);
     if (!row) throw refuse();
-    await gh(['api', '--hostname=' + host, '--method=PATCH', 'notifications/threads/' + id], { timeout: writeTimeout });
+    await gh(target, ['api', '--hostname=' + target.host, '--method=PATCH', 'notifications/threads/' + id], { timeout: writeTimeout });
     row.unread = false;
     return true;
   });
 
   // Marks everything read up to now on the host; confirms first.
   handle('github:notifications-read-all', async directory => {
-    const host = await inboxHost(directory);
-    if (!inbox.has(host)) throw refuse();
-    if (!(await ask('github-read-all', host))) return false;
-    await gh(['api', '--hostname=' + host, '--method=PUT', 'notifications', '--input=-'], { input: JSON.stringify({ last_read_at: new Date(now()).toISOString(), read: true }), timeout: writeTimeout });
-    for (const row of inbox.get(host).values()) row.unread = false;
+    const target = await inboxTarget(directory);
+    if (!inbox.has(target.key)) throw refuse();
+    if (!(await ask('github-read-all', target.host))) return false;
+    await gh(target, ['api', '--hostname=' + target.host, '--method=PUT', 'notifications', '--input=-'], {
+      input: JSON.stringify({ last_read_at: new Date(now()).toISOString(), read: true }), timeout: writeTimeout,
+    });
+    for (const row of inbox.get(target.key).values()) row.unread = false;
     return true;
   });
+
+  // ---- SSH hosts: a block leases its host; the probe checks for a POSIX shell and gh ----
+
+  handle('github:ssh-connect', async (lease, profile) => {
+    if (!sshExec) throw new Error('GitHub over SSH is unavailable.');
+    return sshExec.connect(lease, profile, ghProbe);
+  });
+  handle('github:ssh-release', lease => sshExec?.release(lease));
 
   return {
     stopAll() {

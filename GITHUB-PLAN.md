@@ -7,7 +7,7 @@ The GitHub block is the first developer service (roadmap phase 6). It shows pull
 - Sign-in belongs to `gh`: JovTerm runs it with argument arrays and stores no tokens. Without gh the block shows how to install it; signed out, it opens `gh auth login` in a terminal.
 - The repository comes from the Git service (granted folder, `rev-parse`), and its GitHub remote from the Git config: the remote chosen in the block, then the one `gh repo set-default` marked, then the branch's remote, `origin`, or the only remote. `github.com` and `*.ghe.com` are GitHub; another host counts when gh is signed in to it.
 - Reads run with `-R HOST/OWNER/NAME` from the home folder, so gh never reads the repository's configuration. Only Check Out and Create Pull Request run in the repository.
-- This PC only so far. Review comments on diffs (P6), notifications (P7) and GitHub over SSH (P8) follow; Jira is planned.
+- On this PC and on SSH hosts (gh on the host, P8). Jira is planned.
 
 ## Status
 
@@ -20,7 +20,7 @@ The GitHub block is the first developer service (roadmap phase 6). It shows pull
 | P5 | Verification harness, screenshots and docs | Done |
 | P6 | Files changed: patches, review threads, line comments, replies, Resolve, Submit Review | Done |
 | P7 | Notifications: an Inbox view, mark as read, opt-in alerts while hidden | Done |
-| P8 | GitHub over SSH: gh on the host, connection chip | Planned |
+| P8 | GitHub over SSH: gh on the host, connection chip | Done |
 
 Verified on 2026-12-14 against a scripted gh (see `VERIFICATION.md`); a run against a real gh sign-in is still to do.
 

@@ -152,7 +152,7 @@ const git = registerGit({
 
 const docker = registerDocker({ handle, send, confirm, sshExec });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
-const github = registerGithub({ handle, confirm, git: git.local });
+const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
 const serial = registerSerial({ handle, send, helper: monitoringHelper });
