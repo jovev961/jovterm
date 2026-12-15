@@ -1,5 +1,17 @@
 # JovTerm verification
 
+## Jira board and work item redesign (2026-12-15)
+
+`npm run check`, `npm test` (239 tests, all pass) and `npm run verify:jira` passed. Benchmarks were not run (on request only).
+
+- `tests/jira.test.cjs` (23 tests) adds: the rich text tree (marks, links limited to http(s), unknown nodes flattened, bounds), board, sprint and attachment parsers from anonymised real output (`boards.json`, `sprints.json`, `sprint-items.json`, `view-rich.json`), multiple JSON values in one output, exact arguments for boards, sprints and board items and the board-without-sprints answer, and previews against a fake session: unknown ids and non-images refused, off-site and login redirects, 401/403/406 and HTML as `NOSESSION`, size limits, magic bytes, and the request carrying cookies.
+- `scripts/jira-verification.cjs` adds: the board chooser and picker, the active sprint in columns, the sprint picker, drag to another column (accepted, and refused with the card moving back), keyboard moves, the people filter and Only mine, a board without sprints, the project chooser and picker, the rich work item view (markup stays literal), attachments with previews, the image viewer, the preview sign-in notice, and captures in all three themes, wide and compact.
+- Against the real site through the real acli (read-only): boards, sprints (one board with an active sprint, three without, which caught acli's message on standard output), sprint items, a project board, and details with five attachments whose comment media matched by name. Signed out of Atlassian in the Browser partition, the real site answered previews with 406, now treated as a missing sign-in. Previews with a real Atlassian sign-in were not tried.
+
+Captures: [board](screenshots/jira/jira-board.png), [board with details](screenshots/jira/jira-board-details.png), [Graphite board](screenshots/jira/jira-dark-board.png), [Porcelain board](screenshots/jira/jira-light-board.png), [Midnight board](screenshots/jira/jira-midnight-board.png) with their `-compact` versions, [details](screenshots/jira/jira-details.png), [image viewer](screenshots/jira/jira-lightbox.png), [preview sign-in](screenshots/jira/jira-previews-signin.png), [projects](screenshots/jira/jira-projects.png), [project picker](screenshots/jira/jira-project-picker.png), [boards](screenshots/jira/jira-boards.png), [sprints](screenshots/jira/jira-sprints.png).
+
+Limits: board columns are the statuses seen in the items and the project, not the board's own column configuration (acli cannot read it). Drag changes status only, not rank. Board moves and previews with a signed-in session were verified against fakes only.
+
 ## Jira block (2026-12-14)
 
 `npm run check`, `npm test` (233 tests: 229 pass, 4 skipped, none failed) and `npm run verify:jira` (three consecutive passes) passed. Benchmarks were not run (on request only).
