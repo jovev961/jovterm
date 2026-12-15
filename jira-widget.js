@@ -13,7 +13,7 @@ const jiraViews = [
   ['project', 'Project', 'A project (Alt+4)'], ['jql', 'JQL', 'Search with JQL (Alt+5)'],
 ];
 const jiraStates = { new: 'To do', indeterminate: 'In progress', done: 'Done' };
-const jiraInstall = 'https://developer.atlassian.com/cloud/acli/guides/install-windows/';
+const jiraInstall = 'https://developer.atlassian.com/cloud/acli/guides/install-' + (platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : 'linux') + '/';
 const jiraProjectTypes = { software: 'Software', business: 'Business', service_desk: 'Service', product_discovery: 'Discovery' };
 const jiraBoardTypes = { scrum: 'Scrum', kanban: 'Kanban', simple: 'Team' };
 
@@ -948,14 +948,14 @@ function initializeJira({ tab, pane, record, signal }) {
       grow();
     });
     box.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && event.ctrlKey) {
+      if (event.key === 'Enter' && primaryKey(event)) {
         event.preventDefault();
         event.stopPropagation();
         if (!post.disabled) post.click();
       }
     });
     const foot = uiElement('div', 'jira-composer-foot');
-    foot.append(uiElement('span', 'jira-hint', 'Ctrl+Enter to post · plain text'), post);
+    foot.append(uiElement('span', 'jira-hint', shortcutLabel('Ctrl+Enter') + ' to post · plain text'), post);
     const field = uiElement('div', 'jira-composer-field');
     field.append(box, foot);
     node.append(jiraAvatar(info?.email ? info.email.split('@')[0].replace(/[._-]+/g, ' ') : ''), field);
@@ -1072,7 +1072,7 @@ function initializeJira({ tab, pane, record, signal }) {
 
   // Sign-in belongs to acli: a command block runs it once (never again on restore). It asks for the site.
   function signIn() {
-    launchCommand({ name: 'Jira sign-in', command: 'acli jira auth login --web', profile: 'powershell' });
+    launchCommand({ name: 'Jira sign-in', command: 'acli jira auth login --web', profile: defaultShellProfile });
   }
 
   // ---- New work item ----
@@ -1190,7 +1190,7 @@ function initializeJira({ tab, pane, record, signal }) {
       event.stopPropagation();
       closeForm();
       (boardMode() ? board : list).focus({ preventScroll: true });
-    } else if (event.key === 'Enter' && event.ctrlKey) {
+    } else if (event.key === 'Enter' && primaryKey(event)) {
       event.preventDefault();
       form.requestSubmit();
     }
@@ -1244,12 +1244,12 @@ function initializeJira({ tab, pane, record, signal }) {
     if (focusIndex < 0) choose(0, true);
   });
   pane.addEventListener('keydown', event => {
-    if (event.altKey && !event.ctrlKey && !event.shiftKey) {
-      const view = { 1: 'board', 2: 'assigned', 3: 'reported', 4: 'project', 5: 'jql' }[event.key];
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const view = { 1: 'board', 2: 'assigned', 3: 'reported', 4: 'project', 5: 'jql' }[chordKey(event)];
       if (!view) return;
       event.preventDefault();
       setView(view);
-    } else if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
+    } else if (primaryKey(event) && event.altKey && !event.shiftKey && chordKey(event) === 'n') {
       event.preventDefault();
       openForm();
     }

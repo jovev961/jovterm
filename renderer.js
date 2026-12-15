@@ -175,7 +175,7 @@ function button(label, action, title = label) {
   const el = document.createElement('button');
   el.textContent = label;
   if (!label) el.setAttribute('aria-label', title);
-  else if (title !== label) el.setAttribute('aria-description', title);
+  else if (title !== label) el.setAttribute('aria-description', shortcutLabel(title));
   if (title && title !== label) el.dataset.tooltip = title;
   el.type = 'button';
   el.onclick = action;
@@ -952,7 +952,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       session.state = 'Ready';
       offerStart();
       term.writeln(command);
-      term.writeln('Reopened with the workspace. Choose Run or press Ctrl+Shift+R to start it.');
+      term.writeln('Reopened with the workspace. Choose Run or press ' + shortcutLabel('Ctrl+Shift+R') + ' to start it.');
       if (session.directory) pane.querySelector('.pane-title').title = command + '\n' + session.directory;
       return describe();
     }

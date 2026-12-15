@@ -262,7 +262,7 @@ function initializeDocker({ tab, pane, record, signal }) {
       if (problem.code === 'NODOCKER' && remote) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker CLI not found on ' + remote.name, detail: 'Install Docker on the host, or put docker on the login shell’s PATH, then choose Retry.', actions: [retry] });
       } else if (problem.code === 'NODOCKER') {
-        state.show({ symbol: 'docker', tone: 'error', title: 'Docker CLI not found', detail: 'Install Docker Desktop or put docker.exe on PATH, then restart JovTerm.' });
+        state.show({ symbol: 'docker', tone: 'error', title: 'Docker CLI not found', detail: 'Install Docker Desktop or put ' + (platform === 'win32' ? 'docker.exe' : 'docker') + ' on PATH, then restart JovTerm.' });
       } else if (problem.code === 'NODAEMON' && remote) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine unavailable on ' + remote.name, detail: 'Start the engine there, or add this user to the docker group, then choose Retry.', actions: [retry] });
       } else if (problem.code === 'NODAEMON') {
@@ -590,8 +590,8 @@ function initializeDocker({ tab, pane, record, signal }) {
     }
   });
   pane.addEventListener('keydown', event => {
-    if (!event.altKey || event.ctrlKey || event.shiftKey) return;
-    const view = { 1: 'containers', 2: 'images' }[event.key];
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const view = { 1: 'containers', 2: 'images' }[chordKey(event)];
     if (!view) return;
     event.preventDefault();
     setView(view);

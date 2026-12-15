@@ -983,7 +983,7 @@ let gitService;
         }
         await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
         win.setSize(1280, 800);
-        await js(`gitPane.querySelector('.git-rebase').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`);
+        await js(`gitPane.querySelector('.git-rebase').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ${primary}: true, bubbles: true }))`);
         await until(`gitPane.querySelector('.widget-status').textContent.startsWith('Rebased develop')`, 'rebased');
         assert.equal(await js(`gitPane.querySelector('.git-rebase').hidden && !gitPane.querySelector('.git-log').hidden`), true, 'back to the Log');
         assert.equal(await js('dirtyFilePanes.has(gitPane)'), false);

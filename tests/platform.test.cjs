@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { Readable } = require('node:stream');
 const { execFile } = require('node:child_process');
 const { isLocalPath, pathKey, findExecutable, mergePath, sshProgram, posixToolDirectories } = require('../src/main/util');
@@ -272,5 +273,48 @@ test('POSIX askpass answers only the connection that asked and cleans up', { ski
     assert.equal(fs.existsSync(folder), false);
   } finally {
     askpass.stop();
+  }
+});
+
+// chrome.js is a classic renderer script; its platform block is read on its own for each system.
+function rendererPlatform(platform) {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'chrome.js'), 'utf8');
+  const start = source.indexOf('const platform = window.jov?.platform');
+  const end = source.indexOf('// Paths join with the platform separator');
+  assert.ok(start > 0 && end > start);
+  const context = vm.createContext({ window: { jov: { platform } }, document: { documentElement: { dataset: {} } } });
+  vm.runInContext(source.slice(start, end) + '\nthis.api = { primaryKey, chordKey, shortcutLabel, defaultShellProfile };', context);
+  return context.api;
+}
+
+test('app shortcuts use Cmd on macOS and Ctrl elsewhere', () => {
+  const ctrl = { ctrlKey: true, metaKey: false };
+  const cmd = { ctrlKey: false, metaKey: true };
+  const mac = rendererPlatform('darwin');
+  assert.equal(mac.primaryKey(cmd), true);
+  assert.equal(mac.primaryKey(ctrl), false);
+  assert.equal(mac.shortcutLabel('Post (Ctrl+Enter)'), 'Post (⌘Enter)');
+  assert.equal(mac.defaultShellProfile, 'shell');
+  for (const platform of ['win32', 'linux']) {
+    const api = rendererPlatform(platform);
+    assert.equal(api.primaryKey(ctrl), true, platform);
+    assert.equal(api.primaryKey(cmd), false, platform);
+    assert.equal(api.shortcutLabel('Post (Ctrl+Enter)'), 'Post (Ctrl+Enter)');
+  }
+  assert.equal(rendererPlatform('win32').defaultShellProfile, 'powershell');
+});
+
+test('Option chords on macOS read the physical key, AltGr on Windows keeps its character', () => {
+  const mac = rendererPlatform('darwin');
+  assert.equal(mac.chordKey({ key: '¡', code: 'Digit1', altKey: true }), '1');
+  assert.equal(mac.chordKey({ key: 'Dead', code: 'KeyN', altKey: true }), 'n');
+  assert.equal(mac.chordKey({ key: 'N', code: 'KeyN', altKey: false }), 'n');
+  assert.equal(rendererPlatform('win32').chordKey({ key: 'ń', code: 'KeyN', altKey: true }), 'ń');
+});
+
+test('blocks leave the shortcut modifier to primaryKey', () => {
+  for (const file of fs.readdirSync(path.join(__dirname, '..')).filter(name => name.endsWith('.js') && name !== 'chrome.js')) {
+    const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    assert.doesNotMatch(source, /'Enter' && event\.ctrlKey|event\.ctrlKey && event\.altKey/, file);
   }
 });

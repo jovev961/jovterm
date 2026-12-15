@@ -821,7 +821,7 @@ function gitLogView(host) {
     else if (key === 'Home') choose(0, true);
     else if (key === 'End') choose(commits.length - 1, true);
     else if (key === 'Enter') { if (!files.hidden) changed.focus(); }
-    else if (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyC' && commits[selected]) copy(commits[selected].hash, 'hash');
+    else if (primaryKey(event) && !event.shiftKey && !event.altKey && event.code === 'KeyC' && commits[selected]) copy(commits[selected].hash, 'hash');
     else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {
       const box = (canvas.querySelector('.selected') || viewport).getBoundingClientRect();
       actions(box.left + 24, Math.min(box.bottom, innerHeight), commits[selected]);

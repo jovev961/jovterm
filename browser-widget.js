@@ -408,7 +408,7 @@ function initializeBrowser({ pane, record, tab }) {
   });
   // F5, Ctrl+R and Alt+arrows when the header has focus; the page handles its own in main.
   host.addEventListener('keydown', event => {
-    if (event.key === 'F5' || (event.ctrlKey && !event.shiftKey && event.code === 'KeyR')) { event.preventDefault(); reload(); }
+    if (event.key === 'F5' || (primaryKey(event) && !event.shiftKey && event.code === 'KeyR')) { event.preventDefault(); reload(); }
   });
   pane.querySelector('.pane-bar').addEventListener('keydown', event => {
     if (event.target === address) return;

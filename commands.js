@@ -20,7 +20,7 @@ function commandConfig(value) {
     name: plainLine(value?.name, 48) || 'Command',
     icon: Object.hasOwn(commandIcons, value?.icon) ? value.icon : 'run',
     command: plainLine(value?.command, 2000),
-    profile: Object.hasOwn(profileNames, value?.profile) ? value.profile : 'powershell',
+    profile: Object.hasOwn(profileNames, value?.profile) ? value.profile : defaultShellProfile,
   };
   const directory = plainLine(value?.directory, 32767);
   if (directory) config.directory = directory;

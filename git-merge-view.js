@@ -463,7 +463,7 @@ function gitMergeView({ onApply, onCancel, onAccept, onDirty = () => {} }) {
 
   element.addEventListener('keydown', event => {
     if (event.key === 'F7' && !event.ctrlKey && !event.altKey) step(event.shiftKey ? -1 : 1);
-    else if (event.key === 'Enter' && event.ctrlKey && !event.altKey && !event.shiftKey) apply();
+    else if (event.key === 'Enter' && primaryKey(event) && !event.altKey && !event.shiftKey) apply();
     else if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey) onCancel();
     else return;
     event.preventDefault();

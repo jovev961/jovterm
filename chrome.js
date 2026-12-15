@@ -150,6 +150,12 @@ function fillProfileSelect(select) {
 function primaryKey(event) {
   return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
+// The letter or digit of a chord, in lower case. Option on macOS types another character (Option+1 is ¡), so
+// there the physical key decides; elsewhere the layout does, which keeps AltGr characters out of Ctrl+Alt chords.
+function chordKey(event) {
+  const physical = mac && event.altKey ? /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] : undefined;
+  return (physical || event.key).toLowerCase();
+}
 // Shortcut text is written with Ctrl; macOS shows the Cmd symbols. Ctrl+Tab stays Ctrl on every platform.
 function shortcutLabel(text) {
   if (!mac || typeof text !== 'string') return text;

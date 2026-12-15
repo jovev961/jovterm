@@ -11,6 +11,7 @@ const { commandLaunch, remoteCommandLaunch } = registerTerminals;
 // commands.js and projects.js are classic renderer scripts, so their few globals are supplied here.
 const context = vm.createContext({
   profileNames: { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' },
+  defaultShellProfile: 'powershell',
   spaceIcons: { stack: 'Layers', folder: 'Folder' }, spaceColors: { accent: 'Accent', teal: 'Teal' },
   savedFilePath: value => /^[a-z]:[\\/]/i.test(value) ? value : undefined,
   savedCommands: [], snippets: [], projects: [], sshProfiles: [], space: undefined, registered: {},
