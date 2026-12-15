@@ -217,6 +217,20 @@ contextBridge.exposeInMainWorld('jov', {
   browserSnapshot: id => ipcRenderer.invoke('browser:snapshot', id),
   browserClearData: () => ipcRenderer.invoke('browser:clear-data'),
   browserClose: id => ipcRenderer.invoke('browser:close', id),
+  browserFind: (id, text, options) => ipcRenderer.invoke('browser:find', id, text, options),
+  browserFindStop: id => ipcRenderer.invoke('browser:find-stop', id),
+  browserDownloadCancel: (id, download) => ipcRenderer.invoke('browser:download-cancel', id, download),
+  browserDownloadShow: (id, download) => ipcRenderer.invoke('browser:download-show', id, download),
+  onBrowserFound: callback => {
+    const listener = (_event, id, result) => callback(id, result);
+    ipcRenderer.on('browser:found', listener);
+    return () => ipcRenderer.removeListener('browser:found', listener);
+  },
+  onBrowserDownload: callback => {
+    const listener = (_event, id, download) => callback(id, download);
+    ipcRenderer.on('browser:download', listener);
+    return () => ipcRenderer.removeListener('browser:download', listener);
+  },
   onBrowserState: callback => {
     const listener = (_event, id, state) => callback(id, state);
     ipcRenderer.on('browser:state', listener);

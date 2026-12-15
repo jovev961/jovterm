@@ -1975,6 +1975,13 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .browser-snapshot { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left top; }
 .browser-body > .widget-state { position: absolute; inset: 0; background: var(--bg); }
 .browser-note { margin: var(--s1) 0 0; color: var(--muted); }
+/* Find in page: one compact row between the header and the page; the page's area shrinks under it. */
+.browser-find { display: flex; align-items: center; gap: 1px; padding: 3px var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); color: var(--muted); }
+.browser-find > .icon { flex: none; width: 14px; height: 14px; margin-inline-end: var(--s1); }
+.browser-find .icon { width: 15px; height: 15px; }
+.browser-find-input { flex: 0 1 260px; width: 0; min-width: 60px; min-height: 22px; padding: 0 6px; border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.browser-find-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.browser-find-result { flex: 1 0 auto; padding-inline: var(--s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 @container (max-width: 420px) {
   .browser-block .pane-title > span:first-of-type, .browser-block .pane-tools [data-icon="source"] { display: none; }
 }

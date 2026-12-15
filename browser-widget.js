@@ -81,6 +81,8 @@ function registerBrowserWidget() {
   window.jov.onBrowserState((id, state) => browserBlocks.get(id)?.state(state));
   window.jov.onBrowserFocus(id => browserBlocks.get(id)?.focused());
   window.jov.onBrowserKey((id, code, shift) => browserBlocks.get(id)?.key(code, shift));
+  window.jov.onBrowserFound((id, result) => browserBlocks.get(id)?.found(result));
+  window.jov.onBrowserDownload((id, download) => browserBlocks.get(id)?.download(download));
   // Dialogs and popovers both fire toggle when they open or close.
   document.addEventListener('toggle', () => requestAnimationFrame(checkBrowserCovers), true);
   // Select pickers fire no toggle event; check after the interactions that open and close them.
@@ -166,8 +168,40 @@ function initializeBrowser({ pane, record, tab }) {
   panel.element.append(
     uiSetting('Zoom', zoomSelect),
     uiActions(clearButton),
-    uiElement('p', 'browser-note', 'Pages run in a separate process with their own cookies and storage, shared by every Browser block. Downloads and pop-up windows are not supported.'),
+    uiElement('p', 'browser-note', 'Pages run in a separate process with their own cookies and storage, shared by every Browser block. Downloads ask where to save and keep running after the block closes. Sign-in pop-ups open in a small window that closes with the block.'),
   );
+
+  // Find in page: a row above the page, so the page's area shrinks to make room for it.
+  const findRow = uiElement('div', 'browser-find');
+  findRow.setAttribute('role', 'search');
+  findRow.hidden = true;
+  const findInput = uiElement('input', 'browser-find-input');
+  findInput.type = 'search';
+  findInput.name = 'browser-find';
+  findInput.maxLength = 256;
+  findInput.spellcheck = false;
+  findInput.autocomplete = 'off';
+  findInput.placeholder = 'Find in page';
+  findInput.setAttribute('aria-label', 'Find in page');
+  const findResult = uiElement('span', 'browser-find-result');
+  findResult.setAttribute('role', 'status');
+  findRow.append(
+    icon('search'), findInput, findResult,
+    toolButton('up', 'Previous match (Shift+Enter)', () => find(false)),
+    toolButton('down', 'Next match (Enter)', () => find(true)),
+    toolButton('close', 'Close (Escape)', () => closeFind()),
+  );
+  findInput.addEventListener('input', () => find(true));
+  findInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      find(!event.shiftKey);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeFind();
+    }
+  });
 
   const surface = uiElement('div', 'browser-surface');
   const snapshot = uiElement('img', 'browser-snapshot');
@@ -176,7 +210,7 @@ function initializeBrowser({ pane, record, tab }) {
   surface.append(snapshot);
   const body = uiElement('div', 'browser-body');
   body.append(surface, state.element);
-  host.append(panel.element, body, status.element);
+  host.append(panel.element, findRow, body, status.element);
   pane.append(host);
 
   let viewId;
@@ -190,12 +224,22 @@ function initializeBrowser({ pane, record, tab }) {
   let disposed = false;
   let lastBounds = '';
   let page = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: '' };
+  // The text the page was last searched for; a changed text starts a new search.
+  let findText = '';
+  // This block's downloads by id, in the order they started. Finished ones clear when the page changes.
+  const downloads = new Map();
   const observer = new ResizeObserver(() => place());
 
   const controller = {
     state(next) {
+      const moved = Boolean(next.url) && next.url !== page.url;
       page = { ...page, ...next };
       if (next.notice) notice = next.notice;
+      if (moved) {
+        findText = '';
+        findResult.textContent = '';
+        for (const [key, item] of downloads) if (item.state !== 'progressing') downloads.delete(key);
+      }
       if (page.url && page.url !== config.url) {
         config.url = page.url;
         layoutChanged();
@@ -210,6 +254,7 @@ function initializeBrowser({ pane, record, tab }) {
       if (!tabs.includes(tab) || tab !== active) return;
       if (tab.current !== pane) focusPane(tab, pane, false);
       if (code === 'KeyL' && !shift) return address.focus();
+      if (code === 'KeyF') return showFindRow();
       window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true }));
     },
     gate() {
@@ -217,9 +262,78 @@ function initializeBrowser({ pane, record, tab }) {
       if (settings.browserBlock && shown && phase === 'closed') open();
       else describe();
     },
+    found(result) {
+      if (findRow.hidden || !findText) return;
+      const matches = Number(result?.matches) || 0;
+      findResult.textContent = matches ? (Number(result.active) || 1) + ' of ' + matches : 'No matches';
+    },
+    download(item) {
+      if (!item || typeof item.id !== 'string') return;
+      downloads.delete(item.id);
+      downloads.set(item.id, item);
+      while (downloads.size > 20) downloads.delete(downloads.keys().next().value);
+      describe();
+    },
     place,
     cover,
   };
+
+  function showFindRow() {
+    if (phase !== 'open' || !state.element.hidden) return;
+    findRow.hidden = false;
+    findInput.focus();
+    findInput.select();
+    findText = '';
+    if (findInput.value) find(true);
+  }
+
+  function find(forward) {
+    const text = findInput.value;
+    if (!viewId || phase !== 'open') return;
+    if (!text) {
+      findText = '';
+      findResult.textContent = '';
+      window.jov.browserFindStop(viewId).catch(() => {});
+      return;
+    }
+    const start = text !== findText;
+    findText = text;
+    window.jov.browserFind(viewId, text, { forward, start }).catch(report);
+  }
+
+  function closeFind() {
+    if (findRow.hidden) return;
+    findRow.hidden = true;
+    findText = '';
+    findResult.textContent = '';
+    if (viewId && phase === 'open') window.jov.browserFindStop(viewId).catch(() => {});
+    focusPage();
+  }
+
+  // The status line's download text: running downloads first, then the last one that finished.
+  function downloadLine() {
+    const items = [...downloads.values()];
+    const running = items.filter(item => item.state === 'progressing');
+    if (running.length) {
+      const [first] = running;
+      const share = first.total ? ' \u2014 ' + Math.min(100, Math.floor(first.received / first.total * 100)) + '%' : ' \u2014 ' + bytes(first.received);
+      const more = running.length > 1 ? ' and ' + (running.length - 1) + ' more' : '';
+      return ['Downloading ' + first.name + share + more, 'info', ['Cancel', () => window.jov.browserDownloadCancel(viewId, first.id).catch(report)]];
+    }
+    const last = items.at(-1);
+    if (!last) return null;
+    if (last.state === 'completed') {
+      return ['Saved ' + last.name, 'info', ['Show in Folder', () => window.jov.browserDownloadShow(viewId, last.id).catch(report)]];
+    }
+    if (last.state === 'cancelled') return ['The download of ' + last.name + ' was cancelled.', 'info'];
+    return ['The download of ' + last.name + ' failed.', 'error'];
+  }
+
+  function bytes(value) {
+    if (value < 1024) return value + ' B';
+    if (value < 1024 * 1024) return (value / 1024).toFixed(0) + ' KB';
+    return (value / 1024 / 1024).toFixed(1) + ' MB';
+  }
 
   function command(name) {
     if (viewId && phase === 'open') window.jov.browserCommand(viewId, name).catch(report);
@@ -284,6 +398,10 @@ function initializeBrowser({ pane, record, tab }) {
 
   function closeView() {
     if (!viewId) return;
+    findRow.hidden = true;
+    findText = '';
+    findResult.textContent = '';
+    downloads.clear();
     browserBlocks.delete(viewId);
     window.jov.browserClose(viewId).catch(() => {});
     viewId = undefined;
@@ -393,6 +511,10 @@ function initializeBrowser({ pane, record, tab }) {
       if (notice) status.set(notice, 'notice');
       else status.set(page.loading ? 'Loading ' + hostName(page.url || config.url) + '…' : '', 'info');
     }
+    // Downloads keep the status line while the page loads, fails or shows a notice.
+    const line = on && viewId && downloadLine();
+    if (line) status.set(...line);
+    if (!state.element.hidden) findRow.hidden = true;
     cover();
   }
 
@@ -402,11 +524,13 @@ function initializeBrowser({ pane, record, tab }) {
 
   pane.addEventListener('browser-command', event => {
     if (event.detail === 'address') address.focus();
+    else if (event.detail === 'find') showFindRow();
     else if (event.detail === 'reload') reload();
   });
   // F5, Ctrl+R and Alt+arrows when the header has focus; the page handles its own in main.
   host.addEventListener('keydown', event => {
     if (event.key === 'F5' || (event.ctrlKey && !event.shiftKey && event.code === 'KeyR')) { event.preventDefault(); reload(); }
+    else if (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyF') { event.preventDefault(); showFindRow(); }
   });
   pane.querySelector('.pane-bar').addEventListener('keydown', event => {
     if (event.target === address) return;

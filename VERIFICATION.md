@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## Browser block: find in page, downloads and sign-in pop-ups (2026-12-15)
+
+`npm run check`, `npm test` (243 tests, all pass) and `npm run verify:browser` passed. Benchmarks were not run (on request only).
+
+- `tests/browser.test.cjs` adds: Ctrl+F and Ctrl+Shift+F forwarded from the page; find requests validated (empty, over 256 characters, non-string and unknown blocks ignored) and `found-in-page` reported; downloads asking with a sanitized default name, a cancelled save dialog left unreported, progress throttled, no paths sent to the renderer, a second download refused while a save dialog is open, the four-download cap, downloads from unknown web contents refused, cancel and Show in Folder only for the owning block (Show only once completed), a closed block's download allowed to finish, and `stopAll` cancelling the rest; pop-ups allowed only for `new-window` with http(s) or `about:blank`, with a parent window, a white background and isolated preferences, guarded navigation, a forced `host — title`, no nested windows, the two-per-block cap with a notice, Ctrl+W, and destruction with the block; `popupTitle` and `downloadName`.
+- `npm run verify:browser` adds: Ctrl+F inside the page opening the find row, "1 of 3", Enter and Shift+Enter stepping through matches, "No matches", the page moving down under the row and back, the app's find (Ctrl+Shift+F) going to the Browser block instead of the terminal find bar, a real download saved to the temporary profile (the harness answers the save dialog with `setSavePath`) and reported as "Saved file.txt" with Show in Folder, and a sign-in pop-up in the same session, with no `window.jov`, a title of `127.0.0.1:port — Sign in`, a `postMessage` reaching its opener, and closing when the setting turns off. The harness's old check that no palette command matches "Browser" now looks only for `Browser:` commands, because the GitHub and Jira blocks added "Open … in Browser" commands after it was written.
+- Not checked automatically: the real save dialog and Show in Folder opening Explorer (both are native and were left to a manual run).
+
+Captures: [find row and download status](screenshots/browser/browser-find-download.png), [sign-in pop-up](screenshots/browser/browser-popup.png), and the theme captures (for example [Porcelain compact](screenshots/browser/browser-light-compact.png)), which now include the find row and the download line.
+
 ## Jira board and work item redesign (2026-12-15)
 
 `npm run check`, `npm test` (239 tests, all pass) and `npm run verify:jira` passed. Benchmarks were not run (on request only).

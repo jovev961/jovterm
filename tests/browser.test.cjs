@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const registerBrowser = require('../src/main/browser');
-const { webUrl, forwardedKey, pageKey, bounds, partition } = registerBrowser;
+const { webUrl, forwardedKey, pageKey, bounds, partition, popupTitle, downloadName } = registerBrowser;
 
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 
@@ -17,6 +17,10 @@ function fakeContents() {
   Object.assign(contents, {
     loaded: [], zoom: 1, closed: false, focused: false, devtools: false,
     loadURL: async next => { contents.loaded.push(next); url = next; },
+    setURL: next => { url = next; },
+    finds: [], findStops: 0,
+    findInPage: (text, options) => { contents.finds.push([text, options]); },
+    stopFindInPage: () => { contents.findStops++; },
     getURL: () => url, getTitle: () => 'Title', isLoading: () => false,
     isDestroyed: () => destroyed,
     close: () => { destroyed = true; contents.closed = true; },
@@ -42,12 +46,38 @@ function fakeSession() {
   return session;
 }
 
+function fakeItem(name = 'report.pdf', file = 'C:\\Users\\me\\Downloads\\report.pdf') {
+  const item = new EventEmitter();
+  Object.assign(item, {
+    cancelled: 0, received: 0,
+    getFilename: () => name, getSavePath: () => (item.chosen ? file : ''),
+    getReceivedBytes: () => item.received, getTotalBytes: () => 1000,
+    setSaveDialogOptions: options => { item.dialog = options; },
+    cancel: () => { item.cancelled++; },
+  });
+  return item;
+}
+
+function fakePopup() {
+  const child = new EventEmitter();
+  let destroyed = false;
+  Object.assign(child, {
+    webContents: fakeContents(), title: '',
+    setTitle: value => { child.title = value; },
+    isDestroyed: () => destroyed,
+    close: () => { destroyed = true; child.emit('closed'); },
+    destroy: () => { destroyed = true; child.emit('closed'); },
+  });
+  return child;
+}
+
 function service({ confirmed = true } = {}) {
   const handlers = new Map();
   const sent = [];
   const views = [];
   const children = new Set();
   const external = [];
+  const shown = [];
   let sessionName;
   const session = fakeSession();
   const win = {
@@ -67,9 +97,12 @@ function service({ confirmed = true } = {}) {
     getSession: name => { sessionName = name; return session; },
     openExternal: async url => { external.push(url); },
     confirm: async () => confirmed,
+    downloadsFolder: () => 'C:\\Users\\me\\Downloads',
+    showItem: file => shown.push(file),
+    windowIcon: 'icon.png',
   });
   return {
-    browser, sent, views, children, session, external, win, sessionName: () => sessionName,
+    browser, sent, views, children, session, external, win, shown, sessionName: () => sessionName,
     call: async (channel, ...args) => handlers.get(channel)(...args),
   };
 }
@@ -89,6 +122,8 @@ test('the app keeps its chords while a page has focus', () => {
   assert.deepEqual(key('Digit3'), { code: 'Digit3', shift: true });
   assert.deepEqual(key('Tab', { shift: false }), { code: 'Tab', shift: false });
   assert.deepEqual(key('KeyL', { shift: false }), { code: 'KeyL', shift: false });
+  assert.deepEqual(key('KeyF', { shift: false }), { code: 'KeyF', shift: false });
+  assert.deepEqual(key('KeyF'), { code: 'KeyF', shift: true });
   assert.equal(key('KeyC'), null);
   assert.equal(key('KeyV'), null);
   assert.equal(key('KeyP', { shift: false }), null);
@@ -116,7 +151,7 @@ test('nothing opens until Browser blocks are turned on', async () => {
   assert.equal(views.length, 0);
   await call('browser:enable', true);
   assert.equal(await call('browser:open', id(1), 'https://example.com/'), true);
-  assert.deepEqual(browser.stats(), { views: 1, enabled: true });
+  assert.deepEqual(browser.stats(), { views: 1, enabled: true, popups: 0, downloads: 0 });
 });
 
 test('a page opens isolated, without a preload, in the browser partition', async () => {
@@ -180,12 +215,13 @@ test('navigation, redirects and new windows stay on the web', async () => {
   assert.deepEqual(contents.openHandler({ url: 'https://example.org/new', disposition: 'foreground-tab' }), { action: 'deny' });
   assert.deepEqual(contents.openHandler({ url: 'https://example.org/bg', disposition: 'background-tab' }), { action: 'deny' });
   assert.deepEqual(contents.openHandler({ url: 'file:///C:/', disposition: 'new-window' }), { action: 'deny' });
+  assert.deepEqual(contents.openHandler({ url: 'javascript:alert(1)', disposition: 'new-window' }), { action: 'deny' });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(contents.loaded, ['https://example.com/', 'https://example.org/new']);
   assert.deepEqual(external, ['https://example.org/bg']);
 });
 
-test('page state, keys and downloads reach the block', async () => {
+test('page state and keys reach the block', async () => {
   const { call, views, sent, session, win } = service();
   await call('browser:enable', true);
   await call('browser:open', id(1), 'https://example.com/');
@@ -205,10 +241,153 @@ test('page state, keys and downloads reach the block', async () => {
   assert.deepEqual(sent.at(-1), ['browser:key', id(1), 'KeyP', true]);
   contents.emit('focus');
   assert.deepEqual(sent.at(-1), ['browser:focus', id(1)]);
-  let cancelled = false;
-  session.emit('will-download', { preventDefault() {} }, { cancel: () => { cancelled = true; } }, contents);
-  assert.ok(cancelled);
-  assert.match(sent.at(-1)[2].notice, /Downloads are not supported/);
+});
+
+test('find in page takes short text and reports matches', async () => {
+  const { call, views, sent } = service();
+  await call('browser:enable', true);
+  await call('browser:open', id(1), 'https://example.com/');
+  const contents = views[0].webContents;
+  await call('browser:find', id(1), 'needle', { forward: true, start: true });
+  await call('browser:find', id(1), 'needle', { forward: false });
+  await call('browser:find', id(1), '', { start: true });
+  await call('browser:find', id(1), 'x'.repeat(257), { start: true });
+  await call('browser:find', id(1), 42, { start: true });
+  await call('browser:find', id(9), 'needle', { start: true });
+  assert.deepEqual(contents.finds, [['needle', { forward: true, findNext: true }], ['needle', { forward: false, findNext: false }]]);
+  contents.emit('found-in-page', {}, { activeMatchOrdinal: 2, matches: 5, finalUpdate: true });
+  assert.deepEqual(sent.at(-1), ['browser:found', id(1), { active: 2, matches: 5 }]);
+  await call('browser:find-stop', id(1));
+  assert.equal(contents.findStops, 1);
+});
+
+test('downloads ask where to save, report by id and show only their own file', async () => {
+  const { call, views, sent, session, shown, browser } = service();
+  await call('browser:enable', true);
+  await call('browser:open', id(1), 'https://example.com/');
+  await call('browser:open', id(2), 'https://example.org/');
+  const contents = views[0].webContents;
+  const downloads = () => sent.filter(([channel]) => channel === 'browser:download');
+
+  // A cancelled save dialog is not reported.
+  const skipped = fakeItem('a:b?.txt');
+  session.emit('will-download', { preventDefault() { throw new Error('not refused'); } }, skipped, contents);
+  assert.equal(skipped.dialog.defaultPath, require('node:path').join('C:\\Users\\me\\Downloads', 'a_b_.txt'));
+  skipped.emit('done', {}, 'cancelled');
+  assert.equal(downloads().length, 0);
+
+  // While one save dialog is open, another download is refused.
+  const item = fakeItem();
+  session.emit('will-download', { preventDefault() {} }, item, contents);
+  let refused = false;
+  const extra = fakeItem();
+  session.emit('will-download', { preventDefault() { refused = true; } }, extra, contents);
+  assert.ok(refused && extra.cancelled === 1);
+  assert.match(sent.at(-1)[2].notice, /waits for a place to save/);
+
+  item.chosen = true;
+  item.received = 100;
+  item.emit('updated', {}, 'progressing');
+  item.received = 200;
+  item.emit('updated', {}, 'progressing');
+  assert.equal(downloads().length, 1, 'progress is throttled');
+  const [, block, first] = downloads()[0];
+  assert.equal(block, id(1));
+  assert.deepEqual({ ...first, id: undefined }, { id: undefined, name: 'report.pdf', state: 'progressing', received: 100, total: 1000 });
+  assert.equal(JSON.stringify(downloads()).includes('Users'), false, 'paths stay in main');
+  assert.equal(browser.stats().downloads, 1);
+
+  // Cancel and show need the block that owns the download; show needs a finished file.
+  await call('browser:download-cancel', id(2), first.id);
+  assert.equal(item.cancelled, 0);
+  assert.equal(await call('browser:download-show', id(1), first.id), false);
+  // Closing the block lets the download finish.
+  await call('browser:close', id(1));
+  assert.equal(item.cancelled, 0);
+  item.emit('done', {}, 'completed');
+  assert.equal(downloads().at(-1)[2].state, 'completed');
+  assert.equal(await call('browser:download-show', id(2), first.id), false);
+  assert.equal(await call('browser:download-show', id(1), first.id), true);
+  assert.deepEqual(shown, ['C:\\Users\\me\\Downloads\\report.pdf']);
+  await call('browser:download-show', id(1), 'nope');
+  assert.equal(shown.length, 1);
+
+  // At most four run at once; stopAll cancels them.
+  const other = views[1].webContents;
+  const running = [];
+  for (let n = 0; n < 4; n++) {
+    const next = fakeItem('f' + n);
+    session.emit('will-download', { preventDefault() {} }, next, other);
+    next.chosen = true;
+    next.emit('updated', {}, 'progressing');
+    running.push(next);
+  }
+  refused = false;
+  session.emit('will-download', { preventDefault() { refused = true; } }, fakeItem(), other);
+  assert.ok(refused);
+  assert.match(sent.at(-1)[2].notice, /At most 4 downloads/);
+  // Downloads from contents that belong to no block are refused.
+  refused = false;
+  session.emit('will-download', { preventDefault() { refused = true; } }, fakeItem(), fakeContents());
+  assert.ok(refused);
+  browser.stopAll();
+  assert.ok(running.every(next => next.cancelled === 1));
+  assert.equal(browser.stats().downloads, 0);
+});
+
+test('sign-in pop-ups open isolated, show their host and close with the block', async () => {
+  const { call, views, sent, browser, win } = service();
+  await call('browser:enable', true);
+  await call('browser:open', id(1), 'https://app.example.com/', { background: '#101010' });
+  const contents = views[0].webContents;
+  const allowed = contents.openHandler({ url: 'https://accounts.example.com/sign-in', disposition: 'new-window' });
+  assert.equal(allowed.action, 'allow');
+  const options = allowed.overrideBrowserWindowOptions;
+  assert.equal(options.parent, win);
+  assert.equal(options.backgroundColor, '#ffffff', 'pop-ups use the web\'s white canvas');
+  assert.equal(options.webPreferences.partition, partition);
+  assert.equal(options.webPreferences.preload, undefined);
+  assert.equal(options.webPreferences.sandbox, true);
+  assert.equal(options.webPreferences.nodeIntegration, false);
+  assert.equal(contents.openHandler({ url: 'about:blank', disposition: 'new-window' }).action, 'allow');
+
+  const popup = fakePopup();
+  popup.webContents.setURL('https://accounts.example.com/sign-in');
+  contents.emit('did-create-window', popup);
+  assert.equal(popup.title, 'accounts.example.com \u2014 Title');
+  let prevented = false;
+  popup.webContents.emit('page-title-updated', { preventDefault: () => { prevented = true; } });
+  assert.ok(prevented, 'the page cannot set the title alone');
+  prevented = false;
+  popup.webContents.emit('will-navigate', { url: 'file:///C:/', preventDefault: () => { prevented = true; } });
+  assert.ok(prevented);
+  // A pop-up opens no windows of its own.
+  assert.deepEqual(popup.webContents.openHandler({ url: 'https://x.example/', disposition: 'new-window' }), { action: 'deny' });
+  const second = fakePopup();
+  contents.emit('did-create-window', second);
+  assert.equal(browser.stats().popups, 2);
+  assert.deepEqual(contents.openHandler({ url: 'https://accounts.example.com/', disposition: 'new-window' }), { action: 'deny' });
+  assert.match(sent.at(-1)[2].notice, /Close the open pop-up/);
+
+  // Ctrl+W closes a pop-up; closing the block destroys the rest.
+  popup.webContents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', code: 'KeyW', control: true });
+  assert.ok(popup.isDestroyed());
+  assert.equal(browser.stats().popups, 1);
+  await call('browser:close', id(1));
+  assert.ok(second.isDestroyed());
+});
+
+test('pop-up titles and download names are safe to show', () => {
+  assert.equal(popupTitle('https://login.example.com/a', 'Sign in'), 'login.example.com \u2014 Sign in');
+  assert.equal(popupTitle('https://login.example.com/a', '  '), 'login.example.com');
+  assert.equal(popupTitle('https://login.example.com/a', 'login.example.com'), 'login.example.com');
+  assert.equal(popupTitle('about:blank', 'Anything'), 'Sign-in window');
+  assert.equal(popupTitle('https://a.example/', 'x'.repeat(500)).length, 'a.example \u2014 '.length + 120);
+  assert.equal(downloadName('..\\..\\evil.exe'), '_.._evil.exe');
+  assert.equal(downloadName('a/b:c'), 'a_b_c');
+  assert.equal(downloadName(' . '), 'download');
+  assert.equal(downloadName(undefined), 'download');
+  assert.equal(downloadName('x'.repeat(300)).length, 200);
 });
 
 test('bounds, visibility, commands and close', async () => {
