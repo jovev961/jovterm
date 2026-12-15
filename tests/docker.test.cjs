@@ -3,20 +3,24 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const registerDocker = require('../src/main/docker');
-const { parseLines, container, image, validTarget, dockerError, volume, network, volumeUsers, createArgs, volumeSizes } = registerDocker;
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { parseLines, container, image, validTarget, dockerError, volume, network, volumeUsers, createArgs, volumeSizes, parseBuildArgs } = registerDocker;
 const { confirmation } = require('../src/main/confirm');
 
+const settle = () => new Promise(resolve => setImmediate(resolve));
 const lease = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const containerRow = (id, name, state = 'running') => JSON.stringify({ ID: id, Names: name, Image: 'nginx', State: state });
 
 // A service wired to fake handle/send/confirm and a fake Docker CLI.
-function service({ which = async () => 'C:\\docker.exe', confirm = async () => true, outputs = {}, sshExec } = {}) {
+function service({ which = async () => 'C:\\docker.exe', confirm = async () => true, outputs = {}, sshExec, grants } = {}) {
   const handlers = new Map();
   const sent = [];
   const runs = [];
   const children = [];
   const docker = registerDocker({
-    sshExec,
+    sshExec, grants,
     handle: (channel, action) => handlers.set(channel, action),
     send: (...args) => sent.push(args),
     confirm: async (...args) => { runs.push(['confirm', ...args]); return confirm(...args); },
@@ -32,6 +36,7 @@ function service({ which = async () => 'C:\\docker.exe', confirm = async () => t
       spawn: (file, args) => {
         const child = new EventEmitter();
         child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
         child.args = args;
         child.killed = false;
         child.kill = () => { child.killed = true; child.emit('exit', null); };
@@ -357,27 +362,27 @@ test('pull streams progress, can be cancelled, and reports failures', async t =>
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { call, sent, children, docker } = service();
   await assert.rejects(call('docker:pull', null, lease(1), '--all-tags'), /image name/);
-  await assert.rejects(call('docker:pull', null, 'bad', 'nginx'), /already running/);
+  await assert.rejects(call('docker:pull', null, 'bad', 'nginx'), /is running in this block/);
   const pulled = call('docker:pull', null, lease(1), 'nginx:latest');
-  await Promise.resolve(); await Promise.resolve();
+  await settle();
   const child = children.at(-1);
   assert.deepEqual(child.args, ['pull', 'nginx:latest']);
-  await assert.rejects(call('docker:pull', null, lease(1), 'redis'), /already running/);
+  await assert.rejects(call('docker:pull', null, lease(1), 'redis'), /is running in this block/);
   child.stdout.emit('data', 'latest: Pulling from library/nginx\r\nabc123: Downloading\n');
   t.mock.timers.tick(100);
-  assert.deepEqual(sent.at(-1), ['docker:pull-progress', { lease: lease(1), line: 'abc123: Downloading' }]);
+  assert.deepEqual(sent.at(-1), ['docker:job-progress', { lease: lease(1), line: 'abc123: Downloading' }]);
   child.emit('exit', 0);
   assert.equal(await pulled, true);
   const cancelled = call('docker:pull', null, lease(2), 'redis');
-  await Promise.resolve(); await Promise.resolve();
-  call('docker:pull-cancel', lease(2));
+  await settle();
+  call('docker:job-cancel', lease(2));
   assert.equal(await cancelled, false);
   const failed = call('docker:pull', null, lease(3), 'nothing/here');
-  await Promise.resolve(); await Promise.resolve();
+  await settle();
   children.at(-1).stderr?.emit('data', 'Error response from daemon: pull access denied');
   children.at(-1).emit('exit', 1);
   await assert.rejects(failed, /pull access denied|could not pull/);
-  assert.equal(docker.stats().pulls, 0);
+  assert.equal(docker.stats().jobs, 0);
 });
 
 test('volumes list the containers that mount them; networks carry subnets and attached containers', () => {
@@ -442,4 +447,81 @@ test('prune asks first, names the engine and reports the reclaimed space', async
   for (const kind of ['docker-remove-volume', 'docker-remove-network', 'docker-prune-volumes', 'docker-prune-networks', 'docker-prune-images']) {
     assert.equal(confirmation(kind, 'x').defaultId, 0, kind);
   }
+});
+
+test('build arguments are NAME=value lines, at most 16', () => {
+  assert.deepEqual(parseBuildArgs(['A=1', ' B_2=x y ']), ['A=1', 'B_2=x y']);
+  assert.deepEqual(parseBuildArgs(undefined), []);
+  for (const value of [['=1'], ['1A=x'], ['A'], ['--x=1'], ['A=1\nB=2'], 'A=1', Array(17).fill('A=1')]) assert.throws(() => parseBuildArgs(value), /build arguments/);
+});
+
+test('builds run in a granted folder, find the Dockerfile, stream progress and report failures with the log', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jovterm-build-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'jovterm-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'Containerfile'), 'FROM scratch\n');
+  fs.mkdirSync(path.join(dir, 'docker'));
+  fs.writeFileSync(path.join(dir, 'docker', 'dev.Dockerfile'), 'FROM scratch\n');
+  const grants = { check: async target => {
+    const real = fs.realpathSync(target);
+    if (!real.startsWith(fs.realpathSync(dir))) throw new Error('JovTerm does not have access to this location.');
+    return real;
+  } };
+  const { call, sent, children, docker } = service({ grants });
+  const real = fs.realpathSync(dir);
+  await assert.rejects(call('docker:build', null, lease(1), { dir: outside, tag: 'app:dev' }), /does not have access/);
+  await assert.rejects(call('docker:build', null, lease(1), { dir, tag: '--push' }), /Enter a tag/);
+  await assert.rejects(call('docker:build', null, lease(1), { dir, tag: 'app', file: '../x' }), /inside the build folder/);
+  await assert.rejects(call('docker:build', null, lease(1), { dir, tag: 'app', file: 'missing' }), /no file/);
+  await assert.rejects(call('docker:build', null, lease(1), { dir, tag: 'app', args: ['bad'] }), /build arguments/);
+
+  // Builds read the folder first, so wait for the CLI to start.
+  const started = async count => { while (children.length < count) await settle(); };
+  const built = call('docker:build', null, lease(1), { dir, tag: 'app:dev', args: ['VERSION=1'] });
+  await started(1);
+  const child = children.at(-1);
+  assert.deepEqual(child.args, ['build', '--progress=plain', '-t', 'app:dev', '-f', path.join(real, 'Containerfile'), '--build-arg', 'VERSION=1', real]);
+  child.stderr.emit('data', '#5 [2/3] RUN make\n');
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.deepEqual(sent.at(-1), ['docker:job-progress', { lease: lease(1), line: '#5 [2/3] RUN make' }]);
+  child.emit('exit', 0);
+  const result = await built;
+  assert.equal(result.built, true);
+  assert.match(result.log, /RUN make/);
+
+  const explicit = call('docker:build', null, lease(2), { dir, tag: 'app', file: 'docker/dev.Dockerfile' });
+  await started(2);
+  assert.deepEqual(children.at(-1).args.slice(4, 6), ['-f', path.join(real, 'docker', 'dev.Dockerfile')]);
+  call('docker:job-cancel', lease(2));
+  assert.equal((await explicit).built, false);
+
+  const failed = call('docker:build', null, lease(3), { dir, tag: 'app' });
+  await started(3);
+  children.at(-1).stderr.emit('data', '#6 ERROR: process "/bin/sh -c make" did not complete successfully: exit code: 2\n');
+  children.at(-1).emit('exit', 1);
+  const failure = await failed;
+  assert.deepEqual([failure.built, failure.failed], [false, true]);
+  assert.match(failure.message, /^#6 ERROR: .*exit code: 2$/);
+  assert.match(failure.log, /\n$/);
+  assert.equal(docker.stats().jobs, 0);
+});
+
+test('remote builds take an absolute host path and merge stderr into the stream', async () => {
+  const streams = [];
+  const sshExec = {
+    connect: async () => ({ key: 'me@box:22', askedSecret: false }), hasHost: () => true, nameOf: () => 'box', askedSecret: () => false, release() {},
+    stream: (key, command, handlers) => { streams.push({ command, handlers }); return { stop() { handlers.onExit(null, ''); } }; },
+  };
+  const { call } = service({ sshExec });
+  await call('docker:ssh-connect', lease(9), { host: 'box' });
+  await assert.rejects(call('docker:build', lease(9), lease(1), { dir: 'srv/app', tag: 'app' }), /absolute path/);
+  await assert.rejects(call('docker:build', lease(9), lease(1), { dir: '/srv/app', tag: 'app', file: '-x' }), /inside the build folder/);
+  await assert.rejects(call('docker:build', lease(9), lease(1), { dir: '/srv/app', tag: 'app', file: 'a/../../etc' }), /inside the build folder/);
+  const built = call('docker:build', lease(9), lease(1), { dir: '/srv/my app/', tag: 'app', file: 'ci/Dockerfile' });
+  await settle();
+  assert.equal(streams[0].command, "exec 'env' 'LC_ALL=C' 'docker' 'build' '--progress=plain' '-t' 'app' '-f' '/srv/my app/ci/Dockerfile' '/srv/my app' 2>&1");
+  streams[0].handlers.onData('#1 DONE\n');
+  streams[0].handlers.onExit(0, '');
+  assert.equal((await built).built, true);
 });

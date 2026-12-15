@@ -41,11 +41,16 @@ function registerDockerWidget() {
       stats: config?.stats !== false,
       shell: containerShells.includes(config?.shell) ? config.shell : 'sh',
       tail: dockerLogTails.includes(config?.tail) ? config.tail : 300,
+      // The last build folder and tag. Build arguments are never saved: they can hold secrets.
+      ...(dockerBuildText(config?.buildDir, 4096) ? { buildDir: dockerBuildText(config.buildDir, 4096) } : {}),
+      ...(dockerBuildText(config?.buildTag, 255) ? { buildTag: dockerBuildText(config.buildTag, 255) } : {}),
     }),
     create: initializeDocker,
     launch: () => openDockerWidget(active),
   });
 }
+
+const dockerBuildText = (value, limit) => typeof value === 'string' && value.length <= limit && !/[\0-\x1f]/.test(value) ? value.trim() : '';
 
 function dockerRecord(config) {
   const validated = widgetRegistry.get('docker').validate(config);
@@ -68,6 +73,7 @@ function dockerService(remote, signal) {
       create: (kind, name, options) => window.jov.dockerCreate(null, kind, name, options), prune: kind => window.jov.dockerPrune(null, kind),
       action: (action, id) => window.jov.dockerAction(null, action, id), logs: (id, tail) => window.jov.dockerLogs(null, id, tail),
       compose: (action, project) => window.jov.dockerCompose(null, action, project), pull: (lease, ref) => window.jov.dockerPull(null, lease, ref),
+      build: (lease, request) => window.jov.dockerBuild(null, lease, request),
       subscribe: lease => window.jov.dockerSubscribe(lease, null), usage: lease => window.jov.dockerStatsSubscribe(lease, null),
     };
   }
@@ -90,6 +96,7 @@ function dockerService(remote, signal) {
     logs: async (id, tail) => { await service.connect(); return window.jov.dockerLogs(lease, id, tail); },
     compose: async (action, project) => { await service.connect(); return window.jov.dockerCompose(lease, action, project); },
     pull: async (pullLease, ref) => { await service.connect(); return window.jov.dockerPull(lease, pullLease, ref); },
+    build: async (buildLease, request) => { await service.connect(); return window.jov.dockerBuild(lease, buildLease, request); },
     subscribe: async subscription => { await service.connect(); return window.jov.dockerSubscribe(subscription, lease); },
     usage: async subscription => { await service.connect(); return window.jov.dockerStatsSubscribe(subscription, lease); },
   };
@@ -143,7 +150,8 @@ function initializeDocker({ tab, pane, record, signal }) {
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
   const pullTool = toolButton('fetch', 'Pull Image…', () => showPull());
   const createTool = toolButton('plus', 'New Volume…', () => showCreate());
-  paneTools(pane).append(pullTool, createTool, ...(remote ? [] : [connection]), refresh, panel.button);
+  const buildTool = toolButton('build', 'Build Image…', () => showBuild());
+  paneTools(pane).append(pullTool, buildTool, createTool, ...(remote ? [] : [connection]), refresh, panel.button);
 
   const stoppedSwitch = uiSwitch('Show stopped containers', config.showStopped, value => {
     config.showStopped = value;
@@ -275,7 +283,76 @@ function initializeDocker({ tab, pane, record, signal }) {
     event.stopPropagation();
     hideCreate();
   });
-  host.append(panel.element, pullBar, createBar, body, status.element);
+  // Build Image: folder (a granted folder here, a path on an SSH host), tag, optional Dockerfile and
+  // build arguments; progress in the note, the end of the log under the bar.
+  const buildBar = uiElement('form', 'docker-pull docker-build');
+  buildBar.setAttribute('aria-label', 'Build image');
+  const buildRow = uiElement('div', 'docker-build-row');
+  const buildDir = uiElement('input');
+  buildDir.name = 'docker-build-dir';
+  buildDir.autocomplete = 'off';
+  buildDir.spellcheck = false;
+  buildDir.placeholder = remote ? 'Folder on ' + remote.name + ', such as /srv/app' : 'Folder with a Dockerfile';
+  buildDir.setAttribute('aria-label', 'Build folder');
+  buildDir.readOnly = !remote;
+  buildDir.value = config.buildDir || '';
+  if (config.buildDir) buildDir.dataset.tooltip = config.buildDir;
+  const browse = button('Browse…', () => chooseBuildFolder(), 'Choose the folder to build');
+  browse.hidden = Boolean(remote);
+  const buildTag = uiElement('input');
+  buildTag.name = 'docker-build-tag';
+  buildTag.autocomplete = 'off';
+  buildTag.spellcheck = false;
+  buildTag.placeholder = 'Tag, such as myapp:dev';
+  buildTag.setAttribute('aria-label', 'Image tag');
+  buildTag.value = config.buildTag || '';
+  const buildFile = uiElement('input');
+  buildFile.name = 'docker-build-file';
+  buildFile.autocomplete = 'off';
+  buildFile.spellcheck = false;
+  buildFile.placeholder = 'Dockerfile';
+  buildFile.setAttribute('aria-label', 'Dockerfile, relative to the folder (optional)');
+  const buildButton = button('Build', () => {}, 'Build this image' + (remote ? ' on ' + remote.name : ''));
+  buildButton.type = 'submit';
+  buildButton.className = 'primary';
+  const buildCancel = button('Cancel', () => cancelBuild(), 'Stop the build');
+  buildCancel.hidden = true;
+  const argsToggle = toolButton('options', 'Build arguments', () => {
+    buildArgs.hidden = !buildArgs.hidden;
+    argsToggle.setAttribute('aria-pressed', String(!buildArgs.hidden));
+    if (!buildArgs.hidden) buildArgs.focus();
+  }, false);
+  const logToggle = toolButton('console', 'Build log', () => {
+    buildLog.hidden = !buildLog.hidden;
+    logToggle.setAttribute('aria-pressed', String(!buildLog.hidden));
+  }, false);
+  logToggle.hidden = true;
+  const buildClose = iconButton('close', 'Close', () => hideBuild());
+  buildRow.append(icon('build'), buildDir, browse, buildTag, buildFile, argsToggle, buildButton, buildCancel, logToggle, buildClose);
+  const buildArgs = uiElement('textarea', 'docker-build-args');
+  buildArgs.name = 'docker-build-args';
+  buildArgs.rows = 3;
+  buildArgs.spellcheck = false;
+  buildArgs.placeholder = 'NAME=value, one per line. Not saved.';
+  buildArgs.setAttribute('aria-label', 'Build arguments');
+  buildArgs.hidden = true;
+  const buildNote = uiElement('span', 'docker-pull-note docker-build-note');
+  buildNote.setAttribute('role', 'status');
+  const buildLog = uiElement('pre', 'docker-build-log');
+  buildLog.tabIndex = 0;
+  buildLog.setAttribute('aria-label', 'Build log');
+  buildLog.hidden = true;
+  buildBar.append(buildRow, buildArgs, buildNote, buildLog);
+  buildBar.hidden = true;
+  buildBar.addEventListener('submit', event => { event.preventDefault(); startBuild(); });
+  buildBar.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (building) cancelBuild();
+    else hideBuild();
+  });
+  host.append(panel.element, pullBar, buildBar, createBar, body, status.element);
   pane.append(host);
 
   let visible = false;
@@ -305,12 +382,18 @@ function initializeDocker({ tab, pane, record, signal }) {
   let composeMissing = false;
   let pullOpen = false;
   let pulling;
+  let buildOpen = false;
+  let building;
   let createOpen = false;
   let creating = false;
   // Volume sizes, measured on request only.
   let volumeSizes;
   let measuring = false;
-  const removePullListener = window.jov.onDockerPullProgress((id, line) => { if (id === pulling?.lease && !signal.aborted) pullNote.textContent = line; });
+  const removeJobListener = window.jov.onDockerJobProgress((id, line) => {
+    if (signal.aborted) return;
+    if (id === pulling?.lease) pullNote.textContent = line;
+    if (id === building?.lease) buildNote.textContent = line;
+  });
 
   const live = () => visible && !signal.aborted;
   const keyOf = item => item.kind === 'group' ? 'group:' + item.name : item.kind === 'image' ? item.row.ref
@@ -354,6 +437,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     table.setAttribute('aria-label', 'Docker ' + view);
     columns();
     pullBar.hidden = !pullOpen || view !== 'images';
+    buildBar.hidden = !buildOpen || view !== 'images';
     createTool.hidden = view !== 'volumes' && view !== 'networks';
     const createLabel = view === 'networks' ? 'New Network…' : 'New Volume…';
     createTool.setAttribute('aria-label', createLabel);
@@ -907,6 +991,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   pane.addEventListener('docker-command', event => {
     if (dockerViewNames.includes(event.detail)) setView(event.detail);
     if (event.detail === 'pull') return showPull();
+    if (event.detail === 'build') return showBuild();
     if (event.detail === 'new-volume' || event.detail === 'new-network') return showCreate(event.detail.slice(4) + 's');
     table.focus({ preventScroll: true });
   });
@@ -983,6 +1068,99 @@ function initializeDocker({ tab, pane, record, signal }) {
     }
   }
 
+  function showBuild() {
+    setView('images');
+    buildOpen = true;
+    buildBar.hidden = false;
+    (remote || buildDir.value ? buildTag : browse).focus();
+  }
+
+  function hideBuild() {
+    if (building) return;
+    buildOpen = false;
+    buildBar.hidden = true;
+    table.focus({ preventScroll: true });
+  }
+
+  async function chooseBuildFolder() {
+    try {
+      const listing = await window.jov.fsChooseFolder(buildDir.value || localTerminalDirectory(tab));
+      if (!listing || signal.aborted) return;
+      setBuildDir(listing.directory);
+      buildNote.textContent = '';
+      buildTag.focus();
+    } catch (error) {
+      if (!signal.aborted) buildNote.textContent = errorText(error);
+    }
+  }
+
+  async function startBuild() {
+    if (building || signal.aborted) return;
+    const dir = buildDir.value.trim();
+    const tag = buildTag.value.trim();
+    if (!dir) return remote ? buildDir.focus() : chooseBuildFolder();
+    if (!tag) return buildTag.focus();
+    const args = buildArgs.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const current = { lease: crypto.randomUUID(), tag };
+    building = current;
+    config.buildDir = dir;
+    config.buildTag = tag;
+    layoutChanged();
+    for (const node of [buildDir, buildTag, buildFile, buildArgs, browse]) node.disabled = true;
+    buildButton.hidden = true;
+    buildCancel.hidden = false;
+    buildClose.disabled = buildTool.disabled = true;
+    buildNote.textContent = 'Building ' + tag + (remote ? ' on ' + remote.name : '') + '…';
+    status.set('');
+    try {
+      const result = await service.build(current.lease, { dir, tag, file: buildFile.value.trim(), args });
+      if (signal.aborted) return;
+      showBuildLog(result.log);
+      buildNote.textContent = result.built ? 'Built ' + tag + '.' : result.failed ? 'The build failed: ' + result.message : 'Cancelled.';
+      if (result.failed) {
+        buildLog.hidden = false;
+        logToggle.setAttribute('aria-pressed', 'true');
+      }
+      if (result.built) {
+        status.set('Built ' + tag + '.');
+        if (live()) await load(false);
+        if (!signal.aborted) {
+          const ref = tag.includes(':') ? tag : tag + ':latest';
+          if (data.images.some(row => row.ref === ref)) selected.images = ref;
+          rebuild(false);
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted) buildNote.textContent = dockerProblem(error).text;
+    } finally {
+      if (building === current) building = undefined;
+      if (!signal.aborted) {
+        for (const node of [buildDir, buildTag, buildFile, buildArgs, browse]) node.disabled = false;
+        buildDir.readOnly = !remote;
+        buildButton.hidden = false;
+        buildCancel.hidden = true;
+        buildClose.disabled = buildTool.disabled = false;
+      }
+    }
+  }
+
+  // The folder field shows the end of the path, where the folder's own name is.
+  function setBuildDir(value) {
+    buildDir.value = value;
+    buildDir.dataset.tooltip = value;
+    requestAnimationFrame(() => { buildDir.scrollLeft = buildDir.scrollWidth; });
+  }
+
+  function showBuildLog(text) {
+    buildLog.textContent = text || '';
+    logToggle.hidden = !text;
+    buildLog.scrollTop = buildLog.scrollHeight;
+  }
+
+  function cancelBuild() {
+    if (building) window.jov.dockerJobCancel(building.lease).catch(() => {});
+  }
+
   function showPull(ref) {
     setView('images');
     pullOpen = true;
@@ -1041,7 +1219,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   }
 
   function cancelPull() {
-    if (pulling) window.jov.dockerPullCancel(pulling.lease).catch(() => {});
+    if (pulling) window.jov.dockerJobCancel(pulling.lease).catch(() => {});
   }
 
   function subscribe() {
@@ -1116,7 +1294,8 @@ function initializeDocker({ tab, pane, record, signal }) {
       cancelAnimationFrame(frame);
       unsubscribe();
       cancelPull();
-      removePullListener();
+      cancelBuild();
+      removeJobListener();
     },
   };
 }

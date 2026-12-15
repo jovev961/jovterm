@@ -1285,6 +1285,22 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-pull > button:not(.primary, [data-icon]) { border-color: var(--field-edge); background: var(--field); }
 .docker-pull-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--text-section) var(--mono); }
 .docker-pull > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
+.docker-build { flex-direction: column; align-items: stretch; gap: var(--s1); }
+.docker-build-row { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.docker-build-row > .icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.docker-build input[name="docker-build-dir"] { flex: 1 1 220px; max-width: 420px; }
+.docker-build input[name="docker-build-tag"] { flex: 0 1 180px; }
+.docker-build input[name="docker-build-file"] { flex: 0 1 120px; min-width: 80px; }
+.docker-build input:read-only { color: var(--muted); }
+.docker-build-row > button:not([data-icon]) { min-height: var(--control-height); padding: 2px var(--s3); font-size: var(--text-meta); }
+.docker-build-row > button:not(.primary, [data-icon]) { border-color: var(--field-edge); background: var(--field); }
+.docker-build-row > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
+.docker-build-row > button[aria-pressed="true"] { color: var(--fg); background: var(--selected); }
+.docker-build-args { resize: vertical; min-height: 48px; max-height: 160px; padding: var(--s1) var(--s2); border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); color: var(--fg); font: var(--text-section)/1.5 var(--mono); }
+.docker-build-args:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.docker-build-note:empty { display: none; }
+.docker-build-log { flex: none; max-height: 200px; margin: 0; padding: var(--s1) var(--s2); overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); color: var(--fg); font: var(--text-section)/1.5 var(--mono); white-space: pre; tab-size: 4; }
+.docker-build-log:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .docker-create select { min-height: var(--control-height); padding: 2px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
 .docker-create input[name="docker-subnet"] { flex-basis: 160px; }
 @container (max-width: 760px) {
@@ -1313,6 +1329,8 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
   .docker-columns:is([data-view="volumes"], [data-view="networks"]) { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
   .docker-columns:is([data-view="volumes"], [data-view="networks"]) > :is(:nth-child(2), :nth-child(4)) { display: none; }
   .docker-create input[name="docker-subnet"], .docker-create .docker-pull-note { display: none; }
+  .docker-build-row { flex-wrap: wrap; }
+  .docker-build .docker-build-note:not(:empty) { display: block; white-space: normal; }
   .docker-block .pane-meta { display: none; }
 }
 @container (max-width: 360px) {

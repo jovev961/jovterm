@@ -151,7 +151,7 @@ const git = registerGit({
   },
 });
 
-const docker = registerDocker({ handle, send, confirm, sshExec });
+const docker = registerDocker({ handle, send, confirm, sshExec, grants: filesystemGrants });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
 const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
 registerSshConfig({ handle });

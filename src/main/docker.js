@@ -1,5 +1,7 @@
 'use strict';
 const childProcess = require('node:child_process');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const util = require('./util');
 const { dockerProbe, dockerCommand } = require('./ssh-exec');
 
@@ -10,7 +12,10 @@ const { dockerProbe, dockerCommand } = require('./ssh-exec');
 const idPattern = /^[a-z0-9][a-z0-9_.:/@-]{0,254}$/i;
 const logLimit = 512 * 1024;
 const leaseLimit = 32;
-const pullLimit = 4;
+const jobLimit = 4;
+const buildTimeout = 30 * 60 * 1000;
+// The end of a build log that goes back to the block.
+const buildTail = 64 * 1024;
 // A stats row unseen this long belongs to a container that stopped.
 const usageStale = 4000;
 const local = 'local';
@@ -193,6 +198,17 @@ function volumeSizes(text) {
   return sizes;
 }
 
+// Build arguments as KEY=VALUE lines: at most 16, a plain key, a one-line value.
+function parseBuildArgs(value) {
+  const list = value == null ? [] : Array.isArray(value) ? value : null;
+  if (!list || list.length > 16) throw new Error('Enter at most 16 build arguments.');
+  return list.map(entry => {
+    const text = String(entry ?? '').trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}=[^\0\r\n]{0,4096}$/.test(text)) throw new Error('Enter build arguments as NAME=value, one per line.');
+    return text;
+  });
+}
+
 function validTarget(value) {
   return typeof value === 'string' && idPattern.test(value);
 }
@@ -211,7 +227,7 @@ function dockerError(error, fallback, host) {
   return new Error(text);
 }
 
-module.exports = function registerDocker({ handle, send, confirm, sshExec, tools = {} }) {
+module.exports = function registerDocker({ handle, send, confirm, sshExec, grants, tools = {} }) {
   const which = tools.which || util.which;
   const run = tools.run || util.run;
   const spawn = tools.spawn || childProcess.spawn;
@@ -221,9 +237,9 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
   const subscriptions = new Map();
   // A remote block's connection lease → host key. Calls name the block's lease to reach its host.
   const remoteBlocks = new Map();
-  // Usage subscriptions → engine key, and running pulls by block lease.
+  // Usage subscriptions → engine key, and running pulls and builds by block lease.
   const usageLeases = new Map();
-  const pulls = new Map();
+  const jobs = new Map();
   let confirming = false;
 
   function engine(key) {
@@ -248,6 +264,9 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     if (!key || !sshExec?.hasHost(key)) throw new Error('Not connected to this SSH host. Choose Retry to connect again.');
     return engine(key);
   }
+
+  // Words in front of every local CLI call for an engine (a Docker context, in a later slice: none yet).
+  const cliPrefix = () => [];
 
   const hostName = item => (item.key === local ? undefined : sshExec.nameOf(item.key) || item.key);
 
@@ -378,51 +397,122 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     return true;
   });
 
-  // Pulls one image. Progress lines go to the block as `docker:pull-progress`; Cancel stops the CLI.
-  // Resolves true when pulled, false when cancelled.
-  handle('docker:pull', async (target, lease, ref) => {
-    const item = resolve(target);
-    if (!util.isId(lease) || pulls.has(lease)) throw new Error('A pull is already running in this block.');
-    if (pulls.size >= pullLimit) throw new Error('Wait for another pull to finish, then try again.');
-    if (!validImage(ref)) throw new Error('Enter an image name such as nginx:latest.');
+  // A long CLI run for one block (pull or build): the latest output line goes to the block as
+  // `docker:job-progress` at most every 100 ms, the end of the output is kept, and Cancel stops the CLI.
+  // `merge` reads stderr as output too (BuildKit writes its progress there). Resolves { ok, cancelled, log }.
+  async function runJob(item, lease, args, { merge = false, timeout = 0 } = {}) {
+    if (!util.isId(lease) || jobs.has(lease)) throw new Error('Another pull or build is running in this block.');
+    if (jobs.size >= jobLimit) throw new Error('Wait for another pull or build to finish, then try again.');
     const file = item.key === local ? await executable() : undefined;
-    return new Promise((done, fail) => {
+    if (jobs.has(lease) || jobs.size >= jobLimit) throw new Error('Wait for another pull or build to finish, then try again.');
+    return new Promise(done => {
+      let log = '';
       let stderr = '';
       let latest = '';
       let timer;
+      let limit;
       let cancelled = false;
-      const progress = chunk => {
-        const lines = stripEscapes(chunk).split(/[\r\n]+/).map(line => line.trim()).filter(Boolean);
+      let expired = false;
+      const output = chunk => {
+        const text = stripEscapes(chunk);
+        log = (log + text).slice(-logLimit);
+        const lines = text.split(/[\r\n]+/).map(line => line.trim()).filter(Boolean);
         if (!lines.length) return;
         latest = lines.at(-1).slice(0, 240);
-        timer ??= setTimeout(() => { timer = undefined; send('docker:pull-progress', { lease, line: latest }); }, 100);
+        timer ??= setTimeout(() => { timer = undefined; if (jobs.has(lease)) send('docker:job-progress', { lease, line: latest }); }, 100);
       };
       const finish = code => {
-        if (!pulls.has(lease)) return;
-        pulls.delete(lease);
+        if (!jobs.has(lease)) return;
+        jobs.delete(lease);
         clearTimeout(timer);
-        if (code === 0) done(true);
-        else if (cancelled) done(false);
-        else fail(dockerError({ stderr: stderr || latest }, 'Docker could not pull ' + ref + '.', hostName(item)));
+        clearTimeout(limit);
+        done({ ok: code === 0 && !cancelled, cancelled: cancelled && !expired, expired, log, error: stderr || latest });
       };
       let reader;
       if (item.key === local) {
-        const child = spawn(file, ['pull', ref], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(file, [...cliPrefix(item), ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
         reader = { stop: () => child.kill() };
-        child.stdout?.on('data', progress);
-        child.stderr?.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4096); });
+        child.stdout?.on('data', output);
+        child.stderr?.on('data', chunk => {
+          if (merge) output(chunk);
+          stderr = (stderr + String(chunk)).slice(-4096);
+        });
         child.on('error', error => { stderr ||= error.message; });
         child.on('exit', code => finish(code));
       } else {
-        reader = sshExec.stream(item.key, dockerCommand(['pull', ref]), {
-          onData: progress,
-          onExit: (code, text) => { stderr = String(text || ''); finish(code); },
+        reader = sshExec.stream(item.key, dockerCommand(args) + (merge ? ' 2>&1' : ''), {
+          onData: output,
+          onExit: (code, text) => { stderr = String(text || '') || (merge ? log.slice(-4096) : ''); finish(code); },
         });
       }
-      pulls.set(lease, { stop() { cancelled = true; reader.stop(); } });
+      jobs.set(lease, { stop() { cancelled = true; reader.stop(); } });
+      if (timeout) limit = setTimeout(() => { expired = true; jobs.get(lease)?.stop(); }, timeout);
     });
+  }
+
+  // Pulls one image. Resolves true when pulled, false when cancelled.
+  handle('docker:pull', async (target, lease, ref) => {
+    const item = resolve(target);
+    if (!validImage(ref)) throw new Error('Enter an image name such as nginx:latest.');
+    const result = await runJob(item, lease, ['pull', ref]);
+    if (result.ok) return true;
+    if (result.cancelled) return false;
+    throw dockerError({ stderr: result.error }, 'Docker could not pull ' + ref + '.', hostName(item));
   });
-  handle('docker:pull-cancel', lease => { pulls.get(lease)?.stop(); });
+
+  // Builds an image from a folder: a granted folder on this PC, or an absolute path on an SSH host.
+  // Resolves { built, log }; a failed build also carries `failed` and Docker's last error line, with the
+  // end of the log for the block to show.
+  handle('docker:build', async (target, lease, request) => {
+    const item = resolve(target);
+    const args = await buildArgs(item, request);
+    const result = await runJob(item, lease, args, { merge: true, timeout: buildTimeout });
+    const log = result.log.slice(-buildTail);
+    if (result.ok || result.cancelled) return { built: result.ok, log };
+    if (result.expired) throw new Error('The build ran longer than 30 minutes and was stopped.');
+    const problem = dockerError({ stderr: result.error }, 'Docker could not build the image.', hostName(item));
+    // An engine that is off or a missing CLI is a state of the block, not a failed build.
+    if (/^NO[A-Z]+: /.test(problem.message)) throw problem;
+    const lines = log.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const message = lines.findLast(line => /\berror\b/i.test(line)) || lines.at(-1) || problem.message;
+    return { built: false, failed: true, message: message.slice(0, 400), log };
+  });
+
+  // Checks a build request and returns the CLI words: build --progress=plain -t tag [-f file] [--build-arg]… dir.
+  async function buildArgs(item, request) {
+    if (!request || typeof request !== 'object') throw new Error('Choose a folder and a tag to build.');
+    const { tag } = request;
+    if (!validImage(tag) || tag.includes('@')) throw new Error('Enter a tag such as myapp:dev.');
+    const pairs = parseBuildArgs(request.args);
+    let dir;
+    let file = typeof request.file === 'string' ? request.file.trim() : '';
+    if (item.key === local) {
+      if (!grants || typeof request.dir !== 'string' || !path.isAbsolute(request.dir)) throw new Error('Choose the folder to build with Browse.');
+      dir = await grants.check(request.dir);
+      if (file) {
+        const resolved = path.resolve(dir, file);
+        const relative = path.relative(dir, resolved);
+        if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Choose a Dockerfile inside the build folder.');
+        if (!(await fs.stat(resolved).catch(() => null))?.isFile()) throw new Error('There is no file ' + file + ' in the build folder.');
+        file = resolved;
+      } else {
+        const names = new Set(await fs.readdir(dir).catch(() => []));
+        const found = ['Dockerfile', 'dockerfile', 'Containerfile'].find(name => names.has(name));
+        if (!found) throw new Error('There is no Dockerfile in ' + dir + '. Name one under Dockerfile.');
+        if (found !== 'Dockerfile') file = path.join(dir, found);
+      }
+    } else {
+      dir = String(request.dir || '').trim().replace(/(.)\/+$/, '$1');
+      if (!/^\/[^\0\r\n]{0,4095}$/.test(dir)) throw new Error('Enter the folder on the host as an absolute path, such as /srv/app.');
+      if (file) {
+        if (!/^[^\0\r\n/-][^\0\r\n]{0,1023}$/.test(file) || file.split('/').includes('..')) throw new Error('Enter the Dockerfile as a path inside the build folder.');
+        file = (dir === '/' ? '' : dir) + '/' + file;
+      }
+    }
+    return ['build', '--progress=plain', '-t', tag, ...(file ? ['-f', file] : []), ...pairs.flatMap(pair => ['--build-arg', pair]), dir];
+  }
+
+  handle('docker:job-cancel', lease => { jobs.get(lease)?.stop(); });
 
   // Resource usage: one `docker stats` stream per engine, shared by the visible blocks that show it.
   handle('docker:stats-subscribe', async (lease, target) => {
@@ -633,8 +723,8 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
   return {
     stopAll() {
       for (const item of engines.values()) { stopEvents(item); stopUsage(item); }
-      for (const pull of pulls.values()) pull.stop();
-      pulls.clear();
+      for (const job of jobs.values()) job.stop();
+      jobs.clear();
       engines.clear();
       subscriptions.clear();
       usageLeases.clear();
@@ -644,7 +734,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     stats: () => ({
       leases: subscriptions.size, eventsProcess: Boolean(engines.get(local)?.events),
       engines: engines.size, remoteBlocks: remoteBlocks.size, readers: [...engines.values()].filter(item => item.events).length,
-      usageLeases: usageLeases.size, usageReaders: [...engines.values()].filter(item => item.usage.reader).length, pulls: pulls.size,
+      usageLeases: usageLeases.size, usageReaders: [...engines.values()].filter(item => item.usage.reader).length, jobs: jobs.size,
     }),
   };
 };
@@ -662,4 +752,5 @@ module.exports.network = network;
 module.exports.volumeUsers = volumeUsers;
 module.exports.createArgs = createArgs;
 module.exports.volumeSizes = volumeSizes;
+module.exports.parseBuildArgs = parseBuildArgs;
 module.exports.stripEscapes = stripEscapes;

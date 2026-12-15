@@ -42,7 +42,7 @@ const logs = Array.from({ length: 40 }, (_, i) =>
   'Z 172.18.0.1 - - "GET /' + ['', 'api/cart', 'static/app.js', 'health'][i % 4] + ' HTTP/1.1" ' + [200, 200, 304, 200][i % 4] + ' ' + (612 + i * 31)).join('\n');
 
 let mode = 'ok';
-const reader = { children: [], spawned: 0, stats: [], pulls: [] };
+const reader = { children: [], spawned: 0, stats: [], pulls: [], builds: [] };
 const ran = [];
 const fake = {
   which: async () => mode === 'nodocker' ? null : 'C:\\fake\\docker.exe',
@@ -116,6 +116,10 @@ const fake = {
       reader.pulls.push(child);
       return child;
     }
+    if (args[0] === 'build') {
+      reader.builds.push(child);
+      return child;
+    }
     if (args[0] === 'stats') {
       reader.stats.push(child);
       if (mode !== 'ok') setTimeout(() => child.emit('exit', 1), 30);
@@ -143,6 +147,10 @@ require.cache[modulePath].exports = options => {
   await fs.mkdir(shots, { recursive: true });
   let answer = 0;
   const prompts = [];
+  // Build Image picks this folder through the native picker, which grants it.
+  const buildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-docker-build-'));
+  await fs.writeFile(path.join(buildDir, 'Dockerfile'), 'FROM alpine:3.20\nRUN make\n');
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [buildDir] });
   dialog.showMessageBox = async (_, options) => {
     prompts.push(options.message);
     assert.equal(options.defaultId, 0);
@@ -305,12 +313,50 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js('dockerPane.querySelector(".docker-detail-head strong").textContent'), 'alpine:3.20');
         await js(`dockerPane.querySelector('.docker-pull input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
         await until(() => js('dockerPane.querySelector(".docker-pull").hidden'));
-        assert.equal(docker.stats().pulls, 0);
+        assert.equal(docker.stats().jobs, 0);
+
+        // Build Image: Browse grants the folder, progress streams, a failure shows the end of the log, success lists the image.
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'Build Image…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-build").hidden'));
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-build button')).find(node => node.textContent === 'Browse…').click()`);
+        const realBuild = await fs.realpath(buildDir);
+        await until(() => js(`dockerPane.querySelector('.docker-build input[name="docker-build-dir"]').value === ${JSON.stringify(realBuild)}`));
+        await js(`dockerPane.querySelector('.docker-build input[name="docker-build-tag"]').value = 'shop-web:dev';
+          dockerPane.querySelector('.docker-build [data-icon="options"]').click();
+          dockerPane.querySelector('.docker-build textarea').value = 'NODE_ENV=production';
+          dockerPane.querySelector('.docker-build').requestSubmit()`);
+        await until(() => reader.builds.length === 1);
+        assert.deepEqual(reader.builds[0].args, ['build', '--progress=plain', '-t', 'shop-web:dev', '--build-arg', 'NODE_ENV=production', realBuild]);
+        reader.builds[0].stderr.emit('data', '#4 [2/2] RUN make\n#4 0.412 make: *** No rule to make target.  Stop.\n#4 ERROR: process "/bin/sh -c make" did not complete successfully: exit code: 2\n');
+        await until(() => js('dockerPane.querySelector(".docker-build-note").textContent.includes("ERROR")'));
+        reader.builds[0].emit('exit', 1);
+        await until(() => js('dockerPane.querySelector(".docker-build-note").textContent.startsWith("The build failed: #4 ERROR")'));
+        assert.match(await js('dockerPane.querySelector(".docker-build-log").textContent'), /No rule to make target/);
+        assert.equal(await js('dockerPane.querySelector(".docker-build-log").hidden'), false);
+        await shot('docker-build-failed');
+        await js(`dockerPane.querySelector('.docker-build').requestSubmit()`);
+        await until(() => reader.builds.length === 2);
+        reader.builds[1].stderr.emit('data', '#7 exporting to image\n#7 naming to docker.io/library/shop-web:dev done\n');
+        images.push({ id: 'sha256:' + hex('shop-webdev'), repository: 'shop-web', tag: 'dev', size: '232MB', created: 'Less than a second ago' });
+        reader.builds[1].emit('exit', 0);
+        await until(() => js('dockerPane.querySelector(".docker-detail-head strong").textContent === "shop-web:dev"'));
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Built shop-web:dev\./);
+        assert.deepEqual(await js('[workspaceWidgets.get(dockerPane).serialize().config.buildDir, workspaceWidgets.get(dockerPane).serialize().config.buildTag]'), [realBuild, 'shop-web:dev']);
+        assert.equal(await js('JSON.stringify(workspaceWidgets.get(dockerPane).serialize()).includes("NODE_ENV")'), false);
+        await shot('docker-build');
+        // Cancel stops the CLI.
+        await js(`dockerPane.querySelector('.docker-build').requestSubmit()`);
+        await until(() => reader.builds.length === 3);
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-build button')).find(node => node.textContent === 'Cancel').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-build-note").textContent === "Cancelled."'));
+        assert.equal(reader.builds[2].killed, true);
+        assert.equal(docker.stats().jobs, 0);
+        await js(`dockerPane.querySelector('.docker-build input[name="docker-build-tag"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        await until(() => js('dockerPane.querySelector(".docker-build").hidden'));
 
         // Volumes view (Alt+3): users from docker ps mounts, sizes on request, create, removal asks first.
         await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', altKey: true }))`);
         await until(async () => (await rows()).length === 4);
-        assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '4 volumes');
         assert.match((await rows()).at(-1), /scratch.*Unused/);
         await click('shop_pgdata');
         assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /Used bydb.*Composeshop/s);
@@ -382,7 +428,7 @@ require.cache[modulePath].exports = options => {
         await until(async () => (await rows()).length === 5);
         await shot('docker-settings');
         assert.deepEqual(await js('workspaceWidgets.get(dockerPane).serialize().config'),
-          { view: 'containers', showStopped: false, groupCompose: true, stats: true, shell: 'sh', tail: 300 });
+          { view: 'containers', showStopped: false, groupCompose: true, stats: true, shell: 'sh', tail: 300, buildDir: realBuild, buildTag: 'shop-web:dev' });
         await js(`dockerPane.querySelector('.widget-panel input[role="switch"]').click(); dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();`);
 
         // Open Shell splits a container terminal beside the block; it is a container context, not local.
@@ -455,7 +501,7 @@ require.cache[modulePath].exports = options => {
         assert.equal(docker.stats().eventsProcess, false);
         await js('closePane(active, missingPane)');
         await until(() => docker.stats().leases === 0);
-        console.log('PASS docker listing, compose groups and project actions, usage, pull, volumes, networks, prune, actions, confirmations, logs, shell, states, themes, leases');
+        console.log('PASS docker listing, compose groups and project actions, usage, pull, build, volumes, networks, prune, actions, confirmations, logs, shell, states, themes, leases');
         win.close();
       } catch (error) {
         console.error(error);

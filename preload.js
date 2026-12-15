@@ -144,7 +144,8 @@ contextBridge.exposeInMainWorld('jov', {
   dockerSshRelease: lease => ipcRenderer.invoke('docker:ssh-release', lease),
   dockerCompose: (target, action, project) => ipcRenderer.invoke('docker:compose', target ?? null, action, project),
   dockerPull: (target, lease, ref) => ipcRenderer.invoke('docker:pull', target ?? null, lease, ref),
-  dockerPullCancel: lease => ipcRenderer.invoke('docker:pull-cancel', lease),
+  dockerBuild: (target, lease, request) => ipcRenderer.invoke('docker:build', target ?? null, lease, request),
+  dockerJobCancel: lease => ipcRenderer.invoke('docker:job-cancel', lease),
   dockerStatsSubscribe: (lease, target) => ipcRenderer.invoke('docker:stats-subscribe', lease, target ?? null),
   dockerStatsUnsubscribe: lease => ipcRenderer.invoke('docker:stats-unsubscribe', lease),
   githubStatus: (directory, options) => ipcRenderer.invoke('github:status', directory, options ?? null),
@@ -199,10 +200,10 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('docker:stats', listener);
     return () => ipcRenderer.removeListener('docker:stats', listener);
   },
-  onDockerPullProgress: callback => {
+  onDockerJobProgress: callback => {
     const listener = (_event, value) => { if (value && typeof value.lease === 'string') callback(value.lease, String(value.line || '')); };
-    ipcRenderer.on('docker:pull-progress', listener);
-    return () => ipcRenderer.removeListener('docker:pull-progress', listener);
+    ipcRenderer.on('docker:job-progress', listener);
+    return () => ipcRenderer.removeListener('docker:job-progress', listener);
   },
   serialList: () => ipcRenderer.invoke('serial:list'),
   serialOpen: (id, options) => ipcRenderer.invoke('serial:open', id, options),
