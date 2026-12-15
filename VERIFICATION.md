@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## Docker volumes, networks, Build Image, commands in containers and contexts (2026-12-15)
+
+`npm run check`, `npm test` (258 tests, all pass) and `npm run verify:docker` passed. Benchmarks were not run (on request only). Volume sizes (`system df -v`) are read only on request, and no new process runs until a block asks for it.
+
+- `tests/docker.test.cjs` (30 tests) adds: volume rows with the containers that mount them, network rows with subnets, gateways and attached containers, creation arguments (names that cannot be options, a driver list, CIDR subnets), `system df -v` sizes, volume and network removal only for listed items with confirmations and Docker's own networks refused, Prune confirmed with the engine named, build arguments, local builds only in a granted folder (Dockerfile found or resolved inside it, progress, Cancel, a failed build with its last error line and log), remote builds with an absolute path and stderr merged, and Docker contexts (listing, `--context` on every call and reader, separate engine listings, `NOCONTEXT`).
+- `tests/commands.test.cjs` adds: saved commands with a container (validated name and shell, `container` context on this PC or `host/container`), the block heading, and the `docker exec … -c` launch as an argument array here and quoted over SSH.
+- `scripts/docker-verification.cjs` adds: Volumes (users, Measure, New Volume, Remove cancelled, Prune from the gear), Networks (subnets and containers, built-in networks without Remove, a refused subnet, New Network, Remove), Build Image (Browse grants the folder, build arguments not saved, a failed build with its log, success selects the image, Cancel), New Command… from a container, and a Docker context (menu, `--context` listing and reader, Open Shell on the context, a missing context with Use This PC, back to This PC with the context reader stopped).
+- Not checked: a real Docker engine, a real remote context, and builds over SSH outside the unit tests.
+
+Captures in `screenshots/docker/`: [Volumes](screenshots/docker/docker-volumes.png), [Networks](screenshots/docker/docker-networks.png) in [Graphite](screenshots/docker/docker-networks-dark.png), [Porcelain](screenshots/docker/docker-networks-light.png), [Midnight](screenshots/docker/docker-networks-midnight.png) and [compact](screenshots/docker/docker-networks-compact.png), [Build Image](screenshots/docker/docker-build.png), [failed build](screenshots/docker/docker-build-failed.png), [New Command](screenshots/docker/docker-new-command.png), [context menu](screenshots/docker/docker-context-menu.png), [context block](screenshots/docker/docker-context.png) and [missing context](screenshots/docker/docker-context-missing.png).
+
 ## Docker Compose actions, resource usage and Pull Image (2026-12-15)
 
 `npm run check`, `npm test` (247 tests: 243 pass, 4 skipped as before, none fail), `npm run verify:docker` and `npm run verify:remote` passed. Benchmarks were not run (on request only). No `docker stats` process exists unless a visible Docker block shows the Containers view with usage on.
