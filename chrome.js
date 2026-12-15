@@ -60,6 +60,8 @@ const glyphs = {
   history: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/>',
   annotate: '<path d="M3 5.5h3M3 10h3M3 14.5h3M9 5.5h8M9 10h6M9 14.5h7"/>',
   docker: '<path d="M2.5 10.5h15c0 3.3-2.9 5.5-7 5.5s-8-2.2-8-5.5Z"/><path d="M5 10.5V8h3v2.5M8 8h3v2.5M8 8V5.5h3V8m0 0h3v2.5"/>',
+  // A storage cylinder: a Docker volume.
+  volume: '<ellipse cx="10" cy="5" rx="6" ry="2.2"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5M4 10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2"/>',
   // A DE-9 serial connector: the trapezoid shell with its pins.
   serial: '<path d="M2.5 6h15l-1.6 8H4.1Z"/><path d="M6 9h.01M8.7 9h.01M11.3 9h.01M14 9h.01M7.3 11.5h.01M10 11.5h.01M12.7 11.5h.01"/>',
   unplug: '<path d="M7 3.5v3M13 3.5v3M5 6.5h10v2.5a5 5 0 0 1-10 0Z"/><path d="M10 14v2.5M3.5 3.5l13 13"/>',
@@ -581,7 +583,11 @@ const commands = [
   ['Git: Create Repository', 'plus', '', () => gitCommand('init')],
   ['Docker: Show Containers', 'docker', 'Alt+1 in Docker', () => dockerCommand('containers')],
   ['Docker: Show Images', 'docker', 'Alt+2 in Docker', () => dockerCommand('images')],
+  ['Docker: Show Volumes', 'volume', 'Alt+3 in Docker', () => dockerCommand('volumes')],
+  ['Docker: Show Networks', 'network', 'Alt+4 in Docker', () => dockerCommand('networks')],
   ['Docker: Pull Image', 'fetch', 'Docker', () => dockerCommand('pull')],
+  ['Docker: New Volume', 'volume', 'Docker', () => dockerCommand('new-volume')],
+  ['Docker: New Network', 'network', 'Docker', () => dockerCommand('new-network')],
   ['GitHub: Show Pull Requests', 'pullRequest', 'Alt+1 in GitHub', () => githubCommand('pulls')],
   ['GitHub: Show Issues', 'issue', 'Alt+2 in GitHub', () => githubCommand('issues')],
   ['GitHub: Show Actions Runs', 'workflow', 'Alt+3 in GitHub', () => githubCommand('actions')],

@@ -16,8 +16,16 @@ const usageStale = 4000;
 const local = 'local';
 const actions = {
   start: ['start'], stop: ['stop'], restart: ['restart'], pause: ['pause'], unpause: ['unpause'],
-  remove: ['rm', '-f'], 'remove-image': ['rmi'],
+  remove: ['rm', '-f'], 'remove-image': ['rmi'], 'remove-volume': ['volume', 'rm'], 'remove-network': ['network', 'rm'],
 };
+// Which listing an action's target must come from, and the confirmation each removal asks.
+const actionList = { 'remove-image': 'images', 'remove-volume': 'volumes', 'remove-network': 'networks' };
+const removals = { remove: 'docker-remove', 'remove-image': 'docker-remove-image', 'remove-volume': 'docker-remove-volume', 'remove-network': 'docker-remove-network' };
+// Docker's own networks cannot be removed.
+const builtinNetworks = new Set(['bridge', 'host', 'none']);
+const networkDrivers = ['bridge', 'overlay', 'macvlan', 'ipvlan'];
+const pruneKinds = { volumes: ['volume', 'prune', '-f'], networks: ['network', 'prune', '-f'], images: ['image', 'prune', '-f'] };
+const listLimit = 2000;
 
 function parseLines(text) {
   const rows = [];
@@ -118,6 +126,73 @@ function image(row) {
   };
 }
 
+// One row of `docker volume ls`. `users` names the containers that mount it, from `docker ps` Mounts.
+function volume(row, users = []) {
+  return {
+    name: String(row.Name || ''), driver: String(row.Driver || ''), scope: String(row.Scope || ''),
+    mountpoint: String(row.Mountpoint || ''), labels: parseLabels(row.Labels), users,
+  };
+}
+
+// One row of `docker network ls`, with subnet, gateway and attached containers from `network inspect`.
+function network(row, detail) {
+  const ipam = Array.isArray(detail?.IPAM?.Config) ? detail.IPAM.Config : [];
+  const attached = detail?.Containers && typeof detail.Containers === 'object' ? Object.values(detail.Containers) : [];
+  const internal = typeof row.Internal === 'boolean' ? row.Internal : String(row.Internal) === 'true' || detail?.Internal === true;
+  return {
+    id: String(row.ID || detail?.Id || ''), name: String(row.Name || detail?.Name || ''), driver: String(row.Driver || detail?.Driver || ''),
+    scope: String(row.Scope || detail?.Scope || ''), internal,
+    subnet: ipam.map(entry => String(entry?.Subnet || '')).filter(Boolean).join(', '),
+    gateway: ipam.map(entry => String(entry?.Gateway || '')).filter(Boolean).join(', '),
+    containers: attached.slice(0, 256).map(entry => ({ name: String(entry?.Name || ''), address: String(entry?.IPv4Address || '') })).filter(entry => entry.name),
+    builtin: builtinNetworks.has(String(row.Name || '')),
+  };
+}
+
+// Container name → the volume names it mounts, from `docker ps` Mounts (names for volumes, paths for binds).
+function volumeUsers(rows) {
+  const users = new Map();
+  for (const row of rows) {
+    const name = String(row.Names || '').split(',')[0];
+    for (const mount of String(row.Mounts || '').split(',')) {
+      const key = mount.trim();
+      if (!key || !name) continue;
+      users.set(key, [...(users.get(key) || []), name]);
+    }
+  }
+  return users;
+}
+
+// `--subnet` for a new network: an IPv4 or IPv6 CIDR.
+const validSubnet = value => typeof value === 'string' && value.length <= 64 &&
+  (/^(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(value) || /^[0-9a-f:]+\/\d{1,3}$/i.test(value));
+
+// Creation arguments for a volume or network. Names follow the listing's target pattern.
+function createArgs(kind, name, options = {}) {
+  if (!validTarget(name) || /[:/@]/.test(name)) throw new Error('Enter a name of letters, digits, dots, dashes or underscores.');
+  if (kind === 'volume') return ['volume', 'create', name];
+  if (kind !== 'network') throw new Error('Choose a volume or a network.');
+  const driver = options.driver || 'bridge';
+  if (!networkDrivers.includes(driver)) throw new Error('Choose a supported network driver.');
+  const args = ['network', 'create', '--driver', driver];
+  if (options.subnet) {
+    if (!validSubnet(options.subnet)) throw new Error('Enter a subnet such as 172.30.0.0/16.');
+    args.push('--subnet', options.subnet);
+  }
+  if (options.internal === true) args.push('--internal');
+  return [...args, name];
+}
+
+// `docker system df -v` JSON → volume name → size text.
+function volumeSizes(text) {
+  const sizes = new Map();
+  for (const value of parseLines(text)) {
+    const list = Array.isArray(value.Volumes) ? value.Volumes : value.Name ? [value] : [];
+    for (const row of list) if (row?.Name) sizes.set(String(row.Name), String(row.Size || ''));
+  }
+  return sizes;
+}
+
 function validTarget(value) {
   return typeof value === 'string' && idPattern.test(value);
 }
@@ -156,7 +231,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     if (!value) {
       // Names from the latest listings: actions accept only listed items, and confirmations name them.
       value = {
-        key, known: { containers: new Map(), images: new Map(), projects: new Map(), short: new Map() },
+        key, known: { containers: new Map(), images: new Map(), volumes: new Map(), networks: new Map(), projects: new Map(), short: new Map() },
         leases: new Set(), events: undefined, starting: undefined, exitedAt: -Infinity, timer: undefined,
         // The `docker stats` stream, read only while a visible block shows usage.
         usage: { leases: new Set(), reader: undefined, starting: undefined, exitedAt: -Infinity, rows: new Map(), buffer: '', timer: undefined, sent: 0 },
@@ -212,27 +287,77 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     item.known.images = new Map(rows.map(row => [row.ref, row.ref]));
     return rows;
   });
+  handle('docker:volumes', async target => {
+    const item = resolve(target);
+    const rows = parseLines((await docker(item, ['volume', 'ls', '--format', '{{json .}}'])).stdout).slice(0, listLimit);
+    // Which containers mount each volume, from the same `docker ps` the containers view reads.
+    const users = volumeUsers(parseLines((await docker(item, ['ps', '-a', '--no-trunc', '--format', '{{json .}}'])).stdout));
+    const list = rows.map(row => volume(row, users.get(String(row.Name || '')) || [])).filter(row => validTarget(row.name));
+    item.known.volumes = new Map(list.map(row => [row.name, row.name]));
+    return list;
+  });
+  handle('docker:networks', async target => {
+    const item = resolve(target);
+    const rows = parseLines((await docker(item, ['network', 'ls', '--no-trunc', '--format', '{{json .}}'])).stdout)
+      .filter(row => validTarget(String(row.ID || ''))).slice(0, 256);
+    // One `network inspect` for every listed network gives subnets and attached containers.
+    const details = new Map();
+    if (rows.length) {
+      try {
+        const { stdout } = await docker(item, ['network', 'inspect', '--format', '{{json .}}', ...rows.map(row => String(row.ID))]);
+        for (const detail of parseLines(stdout)) details.set(String(detail.Id || ''), detail);
+      } catch {}
+    }
+    const list = rows.map(row => network(row, details.get(String(row.ID)))).filter(row => validTarget(row.name));
+    item.known.networks = new Map(list.filter(row => !row.builtin).map(row => [row.name, row.name]));
+    return list;
+  });
+  // Sizes of every volume, measured on request: `system df -v` walks each volume, so it can be slow.
+  handle('docker:volume-sizes', async target => {
+    const item = resolve(target);
+    const { stdout } = await docker(item, ['system', 'df', '-v', '--format', '{{json .}}'], { timeout: 120000, fallback: 'Docker could not measure the volumes.' });
+    return Object.fromEntries([...volumeSizes(stdout)].filter(([name]) => item.known.volumes.has(name)));
+  });
+  // Creates a volume or network. Returns its name.
+  handle('docker:create', async (target, kind, name, options) => {
+    const item = resolve(target);
+    const args = createArgs(kind, name, options && typeof options === 'object' ? options : {});
+    await docker(item, args, { timeout: 60000, fallback: 'Docker could not create the ' + kind + '.' });
+    return name;
+  });
+  // Removes unused volumes, networks or dangling images after a native confirmation. Returns Docker's
+  // summary line, or false when the user cancels.
+  handle('docker:prune', async (target, kind) => {
+    const item = resolve(target);
+    if (!Object.hasOwn(pruneKinds, kind)) throw new Error('Choose what to prune.');
+    if (!(await ask(item, target, 'docker-prune-' + kind, item.key === local ? 'this PC' : hostName(item)))) return false;
+    const { stdout } = await docker(item, pruneKinds[kind], { timeout: 300000, fallback: 'Docker could not prune ' + kind + '.' });
+    return /total reclaimed space:.*$/im.exec(stdout)?.[0] || 'Nothing to remove.';
+  });
   // Returns false when the user cancels a removal.
   handle('docker:action', async (target, action, id) => {
     const item = resolve(target);
     if (!Object.hasOwn(actions, action)) throw new Error('Choose a supported Docker action.');
-    const list = action === 'remove-image' ? item.known.images : item.known.containers;
+    if (action === 'remove-network' && builtinNetworks.has(id)) throw new Error('Docker’s own networks cannot be removed.');
+    const list = item.known[actionList[action] || 'containers'];
     if (!validTarget(id) || !list.has(id)) throw new Error('Refresh the list, then choose the item again.');
-    if (action === 'remove' || action === 'remove-image') {
-      if (confirming) return false;
-      confirming = true;
-      try {
-        const name = list.get(id) + (item.key === local ? '' : ' on ' + hostName(item));
-        if (!(await confirm(action === 'remove' ? 'docker-remove' : 'docker-remove-image', name))) return false;
-      } finally {
-        confirming = false;
-      }
-      // The connection may have closed while the dialog was open.
-      resolve(target);
-    }
+    if (Object.hasOwn(removals, action) && !(await ask(item, target, removals[action], list.get(id) + (item.key === local ? '' : ' on ' + hostName(item))))) return false;
     await docker(item, [...actions[action], id], { timeout: 60000 });
     return true;
   });
+
+  // One native confirmation at a time. The connection may close while the dialog is open.
+  async function ask(item, target, kind, name) {
+    if (confirming) return false;
+    confirming = true;
+    try {
+      if (!(await confirm(kind, name))) return false;
+    } finally {
+      confirming = false;
+    }
+    resolve(target);
+    return true;
+  }
   handle('docker:logs', async (target, id, tail) => {
     const item = resolve(target);
     if (!validTarget(id) || !item.known.containers.has(id)) throw new Error('Refresh the list, then choose the container again.');
@@ -248,16 +373,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     if (!Object.hasOwn(composeVerbs, action)) throw new Error('Choose a supported Compose action.');
     if (!validTarget(name) || !item.known.projects.has(name)) throw new Error('Refresh the list, then choose the project again.');
     const args = composeArgs(action, name, item.known.projects.get(name));
-    if (action === 'down') {
-      if (confirming) return false;
-      confirming = true;
-      try {
-        if (!(await confirm('docker-compose-down', name + (item.key === local ? '' : ' on ' + hostName(item))))) return false;
-      } finally {
-        confirming = false;
-      }
-      resolve(target);
-    }
+    if (action === 'down' && !(await ask(item, target, 'docker-compose-down', name + (item.key === local ? '' : ' on ' + hostName(item))))) return false;
     await docker(item, args, { timeout: 180000, fallback: 'Docker Compose could not complete the operation.' });
     return true;
   });
@@ -541,4 +657,9 @@ module.exports.parseLabels = parseLabels;
 module.exports.composeArgs = composeArgs;
 module.exports.validImage = validImage;
 module.exports.statsRow = statsRow;
+module.exports.volume = volume;
+module.exports.network = network;
+module.exports.volumeUsers = volumeUsers;
+module.exports.createArgs = createArgs;
+module.exports.volumeSizes = volumeSizes;
 module.exports.stripEscapes = stripEscapes;

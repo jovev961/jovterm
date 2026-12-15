@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const registerDocker = require('../src/main/docker');
-const { parseLines, container, image, validTarget, dockerError } = registerDocker;
+const { parseLines, container, image, validTarget, dockerError, volume, network, volumeUsers, createArgs, volumeSizes } = registerDocker;
 const { confirmation } = require('../src/main/confirm');
 
 const lease = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -24,7 +24,8 @@ function service({ which = async () => 'C:\\docker.exe', confirm = async () => t
       which,
       run: async (file, args) => {
         runs.push(args);
-        const output = outputs[args[0]];
+        const entry = outputs[args[0]];
+        const output = typeof entry === 'function' ? entry(args) : entry;
         if (output instanceof Error) throw output;
         return { stdout: output ?? '', stderr: '' };
       },
@@ -377,4 +378,68 @@ test('pull streams progress, can be cancelled, and reports failures', async t =>
   children.at(-1).emit('exit', 1);
   await assert.rejects(failed, /pull access denied|could not pull/);
   assert.equal(docker.stats().pulls, 0);
+});
+
+test('volumes list the containers that mount them; networks carry subnets and attached containers', () => {
+  const users = volumeUsers([{ Names: 'web', Mounts: 'shop_data,/srv/conf' }, { Names: 'db', Mounts: 'shop_data' }, { Names: 'x', Mounts: '' }]);
+  assert.deepEqual(users.get('shop_data'), ['web', 'db']);
+  const row = volume({ Name: 'shop_data', Driver: 'local', Mountpoint: '/var/lib/docker/volumes/shop_data/_data', Labels: 'com.docker.compose.project=shop' }, users.get('shop_data'));
+  assert.deepEqual([row.name, row.driver, row.labels['com.docker.compose.project'], row.users.length], ['shop_data', 'local', 'shop', 2]);
+  const net = network({ ID: 'n1', Name: 'shop_default', Driver: 'bridge', Scope: 'local', Internal: 'false' },
+    { IPAM: { Config: [{ Subnet: '172.18.0.0/16', Gateway: '172.18.0.1' }] }, Containers: { a: { Name: 'web', IPv4Address: '172.18.0.2/16' } } });
+  assert.deepEqual([net.subnet, net.gateway, net.containers[0].name, net.internal, net.builtin], ['172.18.0.0/16', '172.18.0.1', 'web', false, false]);
+  assert.equal(network({ ID: 'n2', Name: 'bridge' }).builtin, true);
+  assert.deepEqual(network({ ID: 'n3', Name: 'x' }, { IPAM: null, Containers: 'bad' }).containers, []);
+});
+
+test('create arguments: plain names, a driver list and a CIDR subnet', () => {
+  assert.deepEqual(createArgs('volume', 'data'), ['volume', 'create', 'data']);
+  assert.deepEqual(createArgs('network', 'backend', { driver: 'bridge', subnet: '10.10.0.0/24', internal: true }),
+    ['network', 'create', '--driver', 'bridge', '--subnet', '10.10.0.0/24', '--internal', 'backend']);
+  for (const name of ['-x', '--help', 'a b', 'a/b', 'a:b', '']) assert.throws(() => createArgs('volume', name), /Enter a name/, name);
+  assert.throws(() => createArgs('network', 'n', { driver: 'host' }), /driver/);
+  assert.throws(() => createArgs('network', 'n', { subnet: '--opt' }), /subnet/);
+  assert.throws(() => createArgs('secret', 'n'), /volume or a network/);
+});
+
+test('volume sizes come from system df -v', () => {
+  const sizes = volumeSizes(JSON.stringify({ Volumes: [{ Name: 'data', Size: '1.2GB' }, { Name: 'cache', Size: '0B' }] }));
+  assert.deepEqual([...sizes], [['data', '1.2GB'], ['cache', '0B']]);
+});
+
+test('volume and network removals act on listed items, ask first, and spare built-in networks', async () => {
+  const { call, runs } = service({
+    outputs: {
+      volume: JSON.stringify({ Name: 'data', Driver: 'local' }),
+      ps: JSON.stringify({ ID: 'c1', Names: 'web', Mounts: 'data' }),
+      network: args => args[1] === 'ls'
+        ? [{ ID: 'n1', Name: 'bridge', Driver: 'bridge' }, { ID: 'n2', Name: 'backend', Driver: 'bridge' }].map(row => JSON.stringify(row)).join('\n')
+        : JSON.stringify({ Id: 'n2', IPAM: { Config: [{ Subnet: '10.0.0.0/24' }] } }),
+    },
+  });
+  await assert.rejects(call('docker:action', null, 'remove-volume', 'data'), /Refresh the list/);
+  const volumes = await call('docker:volumes');
+  assert.deepEqual(volumes[0].users, ['web']);
+  const networks = await call('docker:networks');
+  assert.deepEqual(networks.map(row => [row.name, row.subnet, row.builtin]), [['bridge', '', true], ['backend', '10.0.0.0/24', false]]);
+  assert.deepEqual(runs.at(-1), ['network', 'inspect', '--format', '{{json .}}', 'n1', 'n2']);
+  await assert.rejects(call('docker:action', null, 'remove-network', 'bridge'), /cannot be removed/);
+  assert.equal(await call('docker:action', null, 'remove-volume', 'data'), true);
+  assert.deepEqual(runs.slice(-2), [['confirm', 'docker-remove-volume', 'data'], ['volume', 'rm', 'data']]);
+  assert.equal(await call('docker:action', null, 'remove-network', 'backend'), true);
+  assert.deepEqual(runs.at(-1), ['network', 'rm', 'backend']);
+});
+
+test('prune asks first, names the engine and reports the reclaimed space', async () => {
+  let answer = false;
+  const { call, runs } = service({ confirm: async () => answer, outputs: { volume: 'Deleted Volumes:\nold\n\nTotal reclaimed space: 1.5GB\n' } });
+  await assert.rejects(call('docker:prune', null, 'containers'), /what to prune/);
+  assert.equal(await call('docker:prune', null, 'volumes'), false);
+  assert.deepEqual(runs.at(-1), ['confirm', 'docker-prune-volumes', 'this PC']);
+  answer = true;
+  assert.equal(await call('docker:prune', null, 'volumes'), 'Total reclaimed space: 1.5GB');
+  assert.deepEqual(runs.at(-1), ['volume', 'prune', '-f']);
+  for (const kind of ['docker-remove-volume', 'docker-remove-network', 'docker-prune-volumes', 'docker-prune-networks', 'docker-prune-images']) {
+    assert.equal(confirmation(kind, 'x').defaultId, 0, kind);
+  }
 });

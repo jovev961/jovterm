@@ -30,6 +30,13 @@ const images = [
   ['node', '22-slim', '220MB', '6 days ago'], ['shop-worker', 'latest', '231MB', '2 hours ago'], ['busybox', '1.36', '4.3MB', '8 months ago'],
   ['<none>', '<none>', '231MB', '3 days ago'],
 ].map(([repository, tag, size, created]) => ({ id: 'sha256:' + hex(repository + tag), repository, tag, size, created }));
+const volumes = [
+  ['shop_pgdata', 'local', ['db']], ['shop_uploads', 'local', ['web']], ['redis-data', 'local', ['redis']], ['scratch', 'local', []],
+].map(([name, driver, users]) => ({ name, driver, users, compose: name.startsWith('shop_') ? 'shop' : '' }));
+const networks = [
+  ['bridge', 'bridge', '172.17.0.0/16', ['redis']], ['host', 'host', '', []], ['none', 'null', '', []],
+  ['shop_default', 'bridge', '172.18.0.0/16', ['web', 'db']], ['lab', 'bridge', '10.42.0.0/24', []],
+].map(([name, driver, subnet, attached]) => ({ id: hex('net' + name), name, driver, subnet, attached }));
 const logs = Array.from({ length: 40 }, (_, i) =>
   '2026-12-09T09:' + String(10 + Math.floor(i / 4)).padStart(2, '0') + ':' + String((i * 13) % 60).padStart(2, '0') + '.' + String(100 + i * 7).padStart(9, '0') +
   'Z 172.18.0.1 - - "GET /' + ['', 'api/cart', 'static/app.js', 'health'][i % 4] + ' HTTP/1.1" ' + [200, 200, 304, 200][i % 4] + ' ' + (612 + i * 31)).join('\n');
@@ -48,6 +55,7 @@ const fake = {
     if (verb === 'ps') {
       return { stdout: containers.map(item => JSON.stringify({ ID: item.id, Names: item.name, Image: item.image, State: item.state, Status: item.status,
         Ports: item.ports, RunningFor: item.created, Command: '"' + item.command + '"',
+        Mounts: volumes.filter(volume => volume.users.includes(item.name)).map(volume => volume.name).join(','),
         Labels: item.compose ? 'com.docker.compose.project=' + item.compose + ',com.docker.compose.service=' + item.name +
           ',com.docker.compose.project.working_dir=/srv/shop,com.docker.compose.project.config_files=/srv/shop/compose.yml' : '' })).join('\n') + '\n', stderr: '' };
     }
@@ -59,6 +67,34 @@ const fake = {
       else for (const item of members) [item.state, item.status] = action === 'stop' ? ['exited', 'Exited (0) 1 second ago'] : ['running', 'Up 1 second'];
       return { stdout: '', stderr: '' };
     }
+    if (verb === 'volume') {
+      const [, sub] = args;
+      if (sub === 'ls') return { stdout: volumes.map(item => JSON.stringify({ Name: item.name, Driver: item.driver, Scope: 'local',
+        Mountpoint: '/var/lib/docker/volumes/' + item.name + '/_data', Labels: item.compose ? 'com.docker.compose.project=' + item.compose : '' })).join('\n'), stderr: '' };
+      if (sub === 'create') volumes.push({ name: target, driver: 'local', users: [], compose: '' });
+      else if (sub === 'rm') volumes.splice(volumes.findIndex(item => item.name === target), 1);
+      else if (sub === 'prune') {
+        for (const item of volumes.filter(item => !item.users.length)) volumes.splice(volumes.indexOf(item), 1);
+        return { stdout: 'Deleted Volumes:\nscratch\n\nTotal reclaimed space: 12.5MB\n', stderr: '' };
+      } else throw new Error('Unexpected docker ' + args.join(' '));
+      return { stdout: target + '\n', stderr: '' };
+    }
+    if (verb === 'network') {
+      const [, sub] = args;
+      if (sub === 'ls') return { stdout: networks.map(item => JSON.stringify({ ID: item.id, Name: item.name, Driver: item.driver, Scope: 'local', Internal: 'false' })).join('\n'), stderr: '' };
+      if (sub === 'inspect') {
+        return { stdout: networks.filter(item => args.includes(item.id)).map(item => JSON.stringify({ Id: item.id, Name: item.name,
+          IPAM: { Config: item.subnet ? [{ Subnet: item.subnet, Gateway: item.subnet.replace(/0\/\d+$/, '1') }] : [] },
+          Containers: Object.fromEntries(item.attached.map((name, i) => [hex(name), { Name: name, IPv4Address: item.subnet.replace(/0\/(\d+)$/, (i + 2) + '/$1') }])) })).join('\n'), stderr: '' };
+      }
+      if (sub === 'create') {
+        const subnet = args.includes('--subnet') ? args[args.indexOf('--subnet') + 1] : '172.19.0.0/16';
+        networks.push({ id: hex('net' + target), name: target, driver: args[args.indexOf('--driver') + 1], subnet, attached: [] });
+      } else if (sub === 'rm') networks.splice(networks.findIndex(item => item.name === target), 1);
+      else throw new Error('Unexpected docker ' + args.join(' '));
+      return { stdout: target + '\n', stderr: '' };
+    }
+    if (verb === 'system') return { stdout: JSON.stringify({ Volumes: volumes.map((item, i) => ({ Name: item.name, Size: [182, 41, 7, 12][i % 4] + '.5MB' })) }), stderr: '' };
     if (verb === 'images') return { stdout: images.map(item => JSON.stringify({ ID: item.id, Repository: item.repository, Tag: item.tag, Size: item.size, CreatedSince: item.created })).join('\n'), stderr: '' };
     if (verb === 'logs') return { stdout: row?.name === 'worker' ? '' : logs, stderr: '' };
     const states = { start: ['running', 'Up 1 second'], restart: ['running', 'Up 1 second'], unpause: ['running', 'Up 5 minutes'],
@@ -270,6 +306,72 @@ require.cache[modulePath].exports = options => {
         await js(`dockerPane.querySelector('.docker-pull input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
         await until(() => js('dockerPane.querySelector(".docker-pull").hidden'));
         assert.equal(docker.stats().pulls, 0);
+
+        // Volumes view (Alt+3): users from docker ps mounts, sizes on request, create, removal asks first.
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', altKey: true }))`);
+        await until(async () => (await rows()).length === 4);
+        assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '4 volumes');
+        assert.match((await rows()).at(-1), /scratch.*Unused/);
+        await click('shop_pgdata');
+        assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /Used bydb.*Composeshop/s);
+        assert.ok(!ran.some(line => line.startsWith('system df')));
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-facts button')).find(node => node.textContent === 'Measure').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-facts").textContent.includes("182.5MB")'));
+        await shot('docker-volumes');
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'New Volume…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-create").hidden && document.activeElement === dockerPane.querySelector(".docker-create input")'));
+        assert.equal(await js('dockerPane.querySelector(".docker-create select").hidden'), true);
+        await js(`dockerPane.querySelector('.docker-create input').value = 'cache'; dockerPane.querySelector('.docker-create').requestSubmit()`);
+        await until(async () => (await rows()).length === 5);
+        assert.ok(ran.includes('volume create cache'));
+        assert.equal(await js('dockerPane.querySelector(".docker-create").hidden'), true);
+        assert.equal(await js('dockerPane.querySelector(".docker-detail-head strong").textContent'), 'cache');
+        await action('Remove…');
+        await until(() => prompts.at(-1) === 'Remove the volume cache?');
+        await wait(200);
+        assert.equal(volumes.length, 5);
+        // Prune from the settings panel asks, then reports the reclaimed space.
+        answer = 1;
+        await js(`dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();
+          Array.from(dockerPane.querySelectorAll('.widget-panel button')).find(node => node.textContent === 'Prune Volumes…').click()`);
+        await until(() => prompts.at(-1) === 'Remove every unused volume on this PC?');
+        await until(async () => (await rows()).length === 3);
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Total reclaimed space: 12\.5MB/);
+        answer = 0;
+
+        // Networks view (Alt+4): subnets and attached containers; Docker's own networks cannot be removed.
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '4', altKey: true }))`);
+        await until(async () => (await rows()).length === 5);
+        assert.match((await rows())[0], /lab.*10\.42\.0\.0\/24/);
+        await click('shop_default');
+        assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /Gateway172\.18\.0\.1.*web \(172\.18\.0\.2\/16\)/s);
+        await shot('docker-networks');
+        await click('host');
+        assert.match(await js('dockerPane.querySelector(".docker-actions").textContent'), /cannot be removed/);
+        const before = prompts.length;
+        await js(`dockerPane.querySelector('.docker-table').focus(); dockerPane.querySelector('.docker-table').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+        await wait(200);
+        assert.equal(prompts.length, before);
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'New Network…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-create select").hidden'));
+        await js(`dockerPane.querySelector('.docker-create input').value = 'backend'; dockerPane.querySelector('.docker-create input[name="docker-subnet"]').value = 'not-a-subnet';
+          dockerPane.querySelector('.docker-create').requestSubmit()`);
+        await until(() => js('dockerPane.querySelector(".docker-create .docker-pull-note").textContent.includes("Enter a subnet")'));
+        await js(`dockerPane.querySelector('.docker-create input[name="docker-subnet"]').value = '10.50.0.0/24'; dockerPane.querySelector('.docker-create').requestSubmit()`);
+        await until(async () => (await rows()).length === 6);
+        assert.ok(ran.includes('network create --driver bridge --subnet 10.50.0.0/24 backend'));
+        answer = 1;
+        await action('Remove…');
+        await until(async () => (await rows()).length === 5);
+        assert.equal(prompts.at(-1), 'Remove the network backend?');
+        answer = 0;
+        for (const name of ['light', 'midnight', 'dark']) {
+          await theme(name);
+          await shot('docker-networks-' + name);
+        }
+        win.setSize(700, 560);
+        await shot('docker-networks-compact');
+        win.setSize(1280, 800);
         await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '1', altKey: true }))`);
         await until(async () => (await rows()).length === 6);
         await until(() => docker.stats().usageLeases === 1 && docker.stats().usageReaders === 1);
@@ -353,7 +455,7 @@ require.cache[modulePath].exports = options => {
         assert.equal(docker.stats().eventsProcess, false);
         await js('closePane(active, missingPane)');
         await until(() => docker.stats().leases === 0);
-        console.log('PASS docker listing, compose groups and project actions, usage, pull, actions, confirmations, logs, shell, states, themes, leases');
+        console.log('PASS docker listing, compose groups and project actions, usage, pull, volumes, networks, prune, actions, confirmations, logs, shell, states, themes, leases');
         win.close();
       } catch (error) {
         console.error(error);

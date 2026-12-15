@@ -1,10 +1,13 @@
 'use strict';
 
-// Docker block: containers and images through the Docker CLI service in src/main/docker.js, on this PC or on
+// Docker block: containers, images, volumes and networks through the Docker CLI service in src/main/docker.js, on this PC or on
 // an SSH host (the CLI there, one ssh process per command). It reads only while visible; one shared
 // `docker events` reader per engine in main refreshes it, and nothing polls.
 const dockerRowHeight = 28;
-const dockerViews = [['containers', 'Containers', 'Containers (Alt+1)'], ['images', 'Images', 'Images (Alt+2)']];
+const dockerViews = [['containers', 'Containers', 'Containers (Alt+1)'], ['images', 'Images', 'Images (Alt+2)'],
+  ['volumes', 'Volumes', 'Volumes (Alt+3)'], ['networks', 'Networks', 'Networks (Alt+4)']];
+const dockerViewNames = dockerViews.map(([view]) => view);
+const dockerNetworkDrivers = ['bridge', 'overlay', 'macvlan', 'ipvlan'];
 const dockerLogTails = [100, 300, 1000, 5000];
 const dockerStateOrder = { running: 0, restarting: 1, paused: 2, created: 3, exited: 4, dead: 5 };
 const dockerSizeUnits = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4 };
@@ -32,7 +35,7 @@ function registerDockerWidget() {
     heading: config => [config.remote ? 'Docker · ' + config.remote.name : 'Docker', 'docker'],
     validate: config => ({
       ...(sshRemote(config?.remote) ? { remote: sshRemote(config.remote) } : {}),
-      view: config?.view === 'images' ? 'images' : 'containers',
+      view: dockerViewNames.includes(config?.view) ? config.view : 'containers',
       showStopped: config?.showStopped !== false,
       groupCompose: config?.groupCompose !== false,
       stats: config?.stats !== false,
@@ -61,6 +64,8 @@ function dockerService(remote, signal) {
     return {
       key: 'local', remote: null, connect: async () => null,
       containers: () => window.jov.dockerContainers(null), images: () => window.jov.dockerImages(null),
+      volumes: () => window.jov.dockerVolumes(null), networks: () => window.jov.dockerNetworks(null), volumeSizes: () => window.jov.dockerVolumeSizes(null),
+      create: (kind, name, options) => window.jov.dockerCreate(null, kind, name, options), prune: kind => window.jov.dockerPrune(null, kind),
       action: (action, id) => window.jov.dockerAction(null, action, id), logs: (id, tail) => window.jov.dockerLogs(null, id, tail),
       compose: (action, project) => window.jov.dockerCompose(null, action, project), pull: (lease, ref) => window.jov.dockerPull(null, lease, ref),
       subscribe: lease => window.jov.dockerSubscribe(lease, null), usage: lease => window.jov.dockerStatsSubscribe(lease, null),
@@ -76,6 +81,11 @@ function dockerService(remote, signal) {
     },
     containers: async () => { await service.connect(); return window.jov.dockerContainers(lease); },
     images: async () => { await service.connect(); return window.jov.dockerImages(lease); },
+    volumes: async () => { await service.connect(); return window.jov.dockerVolumes(lease); },
+    networks: async () => { await service.connect(); return window.jov.dockerNetworks(lease); },
+    volumeSizes: async () => { await service.connect(); return window.jov.dockerVolumeSizes(lease); },
+    create: async (kind, name, options) => { await service.connect(); return window.jov.dockerCreate(lease, kind, name, options); },
+    prune: async kind => { await service.connect(); return window.jov.dockerPrune(lease, kind); },
     action: async (action, id) => { await service.connect(); return window.jov.dockerAction(lease, action, id); },
     logs: async (id, tail) => { await service.connect(); return window.jov.dockerLogs(lease, id, tail); },
     compose: async (action, project) => { await service.connect(); return window.jov.dockerCompose(lease, action, project); },
@@ -113,6 +123,12 @@ function initializeDocker({ tab, pane, record, signal }) {
   const summary = pane.querySelector('.pane-meta');
 
   const switcher = uiSegmented('Docker view', dockerViews, config.view, value => setView(value));
+  // In a narrow block the views show as icons; the label stays as the accessible name.
+  const viewIcons = { containers: 'docker', images: 'stack', volumes: 'volume', networks: 'network' };
+  for (const node of switcher.querySelectorAll('button')) {
+    const label = uiElement('span', 'docker-view-label', node.textContent);
+    node.replaceChildren(icon(viewIcons[node.dataset.value]), label);
+  }
   const search = uiElement('input');
   search.type = 'search';
   search.name = 'docker-search';
@@ -126,7 +142,8 @@ function initializeDocker({ tab, pane, record, signal }) {
   else pane.querySelector('.pane-title').after(switcher, searchField);
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
   const pullTool = toolButton('fetch', 'Pull Image…', () => showPull());
-  paneTools(pane).append(pullTool, ...(remote ? [] : [connection]), refresh, panel.button);
+  const createTool = toolButton('plus', 'New Volume…', () => showCreate());
+  paneTools(pane).append(pullTool, createTool, ...(remote ? [] : [connection]), refresh, panel.button);
 
   const stoppedSwitch = uiSwitch('Show stopped containers', config.showStopped, value => {
     config.showStopped = value;
@@ -146,6 +163,10 @@ function initializeDocker({ tab, pane, record, signal }) {
   }, 'CPU and memory of running containers, read while this block is in view.');
   panel.element.append(stoppedSwitch, composeSwitch, usageSwitch,
     uiActions(button('Connection…', () => connectionMenu(panel.button), 'This PC or an SSH profile')),
+    uiSetting('Clean up', uiActions(
+      button('Prune Volumes…', () => prune('volumes'), 'Remove every volume no container uses'),
+      button('Prune Networks…', () => prune('networks'), 'Remove every network no container is attached to'),
+      button('Prune Images…', () => prune('images'), 'Remove untagged images no container uses'))),
     uiSetting('Log lines', uiSelect('Log lines', dockerLogTails.map(lines => [lines, 'Last ' + lines]), config.tail, value => {
       config.tail = Number(value);
       layoutChanged();
@@ -226,7 +247,35 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (pulling) cancelPull();
     else hidePull();
   });
-  host.append(panel.element, pullBar, body, status.element);
+  // New Volume / New Network: a bar over those lists, shaped like the pull bar.
+  const createBar = uiElement('form', 'docker-pull docker-create');
+  const createInput = uiElement('input');
+  createInput.name = 'docker-create';
+  createInput.autocomplete = 'off';
+  createInput.spellcheck = false;
+  const driverSelect = uiSelect('Driver', dockerNetworkDrivers.map(driver => [driver, driver]), 'bridge', () => {});
+  const subnetInput = uiElement('input');
+  subnetInput.name = 'docker-subnet';
+  subnetInput.autocomplete = 'off';
+  subnetInput.spellcheck = false;
+  subnetInput.placeholder = 'Subnet (optional)';
+  subnetInput.setAttribute('aria-label', 'Subnet');
+  const createButton = button('Create', () => {}, 'Create');
+  createButton.type = 'submit';
+  createButton.className = 'primary';
+  const createNote = uiElement('span', 'docker-pull-note');
+  createNote.setAttribute('role', 'status');
+  let createIcon = icon('volume');
+  createBar.append(createIcon, createInput, driverSelect, subnetInput, createButton, createNote, iconButton('close', 'Close', () => hideCreate()));
+  createBar.hidden = true;
+  createBar.addEventListener('submit', event => { event.preventDefault(); create(); });
+  createBar.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    hideCreate();
+  });
+  host.append(panel.element, pullBar, createBar, body, status.element);
   pane.append(host);
 
   let visible = false;
@@ -235,11 +284,13 @@ function initializeDocker({ tab, pane, record, signal }) {
   let removeListener;
   let loadToken = 0;
   let logToken = 0;
-  let loaded = { containers: false, images: false };
+  const emptyData = () => ({ containers: [], images: [], volumes: [], networks: [] });
+  const notLoaded = () => ({ containers: false, images: false, volumes: false, networks: false });
+  let loaded = notLoaded();
   let problem;
-  let data = { containers: [], images: [] };
+  let data = emptyData();
   let items = [];
-  let selected = { containers: undefined, images: undefined };
+  let selected = { containers: undefined, images: undefined, volumes: undefined, networks: undefined };
   const collapsed = new Set();
   const busy = new Set();
   let viewportHeight = 0;
@@ -254,10 +305,17 @@ function initializeDocker({ tab, pane, record, signal }) {
   let composeMissing = false;
   let pullOpen = false;
   let pulling;
+  let createOpen = false;
+  let creating = false;
+  // Volume sizes, measured on request only.
+  let volumeSizes;
+  let measuring = false;
   const removePullListener = window.jov.onDockerPullProgress((id, line) => { if (id === pulling?.lease && !signal.aborted) pullNote.textContent = line; });
 
   const live = () => visible && !signal.aborted;
-  const keyOf = item => item.kind === 'group' ? 'group:' + item.name : config.view === 'images' ? item.row.ref : item.row.id;
+  const keyOf = item => item.kind === 'group' ? 'group:' + item.name : item.kind === 'image' ? item.row.ref
+    : item.kind === 'volume' || item.kind === 'network' ? item.row.name : item.row.id;
+  const nouns = { containers: 'container', images: 'image', volumes: 'volume', networks: 'network' };
   const selectedItem = () => items.find(item => keyOf(item) === selected[config.view]);
   const usageShown = () => config.stats && !usageUnavailable && config.view === 'containers';
 
@@ -266,6 +324,8 @@ function initializeDocker({ tab, pane, record, signal }) {
     config.view = view;
     switcher.set(view);
     search.value = '';
+    if (createOpen && view !== 'volumes' && view !== 'networks') hideCreate(false);
+    else if (createOpen) prepareCreate();
     layoutChanged();
     syncUsage();
     rebuild(true);
@@ -274,6 +334,8 @@ function initializeDocker({ tab, pane, record, signal }) {
 
   function columns() {
     const labels = config.view === 'images' ? ['Image', 'ID', 'Size', 'Created']
+      : config.view === 'volumes' ? ['Name', 'Driver', 'Used by', 'Mount point']
+      : config.view === 'networks' ? ['Name', 'Driver', 'Subnet', 'Containers']
       : usageShown() ? ['', 'Name', 'Image', 'Status', 'CPU', 'Memory', 'Ports'] : ['', 'Name', 'Image', 'Status', 'Ports'];
     header.dataset.view = config.view;
     header.dataset.usage = String(usageShown());
@@ -286,12 +348,26 @@ function initializeDocker({ tab, pane, record, signal }) {
 
   function rebuild(resetScroll) {
     const query = search.value.trim().toLowerCase();
-    search.placeholder = config.view === 'images' ? 'Repository, tag or ID…' : 'Name, image or port…';
-    search.setAttribute('aria-label', config.view === 'images' ? 'Search images' : 'Search containers');
-    table.setAttribute('aria-label', config.view === 'images' ? 'Docker images' : 'Docker containers');
+    const view = config.view;
+    search.placeholder = { images: 'Repository, tag or ID…', volumes: 'Name, driver or container…', networks: 'Name, driver or subnet…' }[view] || 'Name, image or port…';
+    search.setAttribute('aria-label', 'Search ' + view);
+    table.setAttribute('aria-label', 'Docker ' + view);
     columns();
-    pullBar.hidden = !pullOpen || config.view !== 'images';
-    if (config.view === 'images') {
+    pullBar.hidden = !pullOpen || view !== 'images';
+    createTool.hidden = view !== 'volumes' && view !== 'networks';
+    const createLabel = view === 'networks' ? 'New Network…' : 'New Volume…';
+    createTool.setAttribute('aria-label', createLabel);
+    createTool.dataset.tooltip = createLabel;
+    const matches = values => !query || values.some(value => String(value || '').toLowerCase().includes(query));
+    if (view === 'volumes') {
+      items = data.volumes.filter(row => matches([row.name, row.driver, row.mountpoint, ...row.users]))
+        .sort((a, b) => Number(!a.users.length) - Number(!b.users.length) || a.name.localeCompare(b.name))
+        .map(row => ({ kind: 'volume', row }));
+    } else if (view === 'networks') {
+      items = data.networks.filter(row => matches([row.name, row.driver, row.subnet, row.id, ...row.containers.map(entry => entry.name)]))
+        .sort((a, b) => Number(a.builtin) - Number(b.builtin) || a.name.localeCompare(b.name))
+        .map(row => ({ kind: 'network', row }));
+    } else if (view === 'images') {
       items = data.images
         .filter(row => !query || [row.repository, row.tag, row.id].some(value => value.toLowerCase().includes(query)))
         .sort((a, b) => Number(a.ref === a.id) - Number(b.ref === b.id) || a.repository.localeCompare(b.repository) || a.tag.localeCompare(b.tag))
@@ -326,8 +402,9 @@ function initializeDocker({ tab, pane, record, signal }) {
     const view = config.view;
     const containers = data.containers;
     const running = containers.filter(row => row.state === 'running').length;
-    const text = !loaded[view] || problem ? '' : view === 'images' ? data.images.length + (data.images.length === 1 ? ' image' : ' images')
-      : running + ' running · ' + containers.length + ' total';
+    const count = data[view].length;
+    const text = !loaded[view] || problem ? '' : view === 'containers' ? running + ' running · ' + containers.length + ' total'
+      : count + ' ' + nouns[view] + (count === 1 ? '' : 's');
     if (summary.textContent !== text) summary.textContent = text;
     if (problem) {
       const retry = button('Retry', () => load(true));
@@ -346,7 +423,7 @@ function initializeDocker({ tab, pane, record, signal }) {
         state.show({ symbol: 'warning', tone: 'error', title: 'Docker could not list ' + view, detail: problem.text, actions: [retry] });
       }
     } else if (!loaded[view]) {
-      state.show({ symbol: 'docker', tone: 'loading', title: remote && !service.info ? 'Connecting to ' + remote.name + '…' : view === 'images' ? 'Reading images…' : 'Reading containers…' });
+      state.show({ symbol: 'docker', tone: 'loading', title: remote && !service.info ? 'Connecting to ' + remote.name + '…' : 'Reading ' + view + '…' });
     } else if (items.length) {
       state.hide();
     } else if (query) {
@@ -355,8 +432,12 @@ function initializeDocker({ tab, pane, record, signal }) {
       state.show({ symbol: 'docker', title: 'No running containers', detail: containers.length + ' stopped ' + (containers.length === 1 ? 'container is' : 'containers are') + ' hidden.',
         actions: [button('Show Stopped', () => { stoppedSwitch.input.checked = config.showStopped = true; layoutChanged(); rebuild(false); })] });
     } else {
-      state.show({ symbol: 'docker', title: view === 'images' ? 'No images' : 'No containers',
-        detail: view === 'images' ? 'Images you pull or build appear here.' : 'Containers started with docker run or Compose appear here.' });
+      const empty = {
+        containers: 'Containers started with docker run or Compose appear here.', images: 'Images you pull or build appear here.',
+        volumes: 'Named volumes that containers keep data in appear here.', networks: 'Networks that containers connect through appear here.',
+      };
+      const actions = view === 'volumes' ? [button('New Volume…', () => showCreate())] : view === 'networks' ? [button('New Network…', () => showCreate())] : [];
+      state.show({ symbol: view === 'volumes' ? 'volume' : view === 'networks' ? 'network' : 'docker', title: 'No ' + view, detail: empty[view], actions });
     }
     header.hidden = !items.length;
   }
@@ -398,6 +479,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     const pending = busy.has(key);
     facts.replaceChildren();
     if (item.kind === 'group') return projectDetails(item, key, pending);
+    if (item.kind === 'volume' || item.kind === 'network') return resourceDetails(item, key, pending);
     if (item.kind === 'image') {
       detailDot.dataset.state = 'image';
       detailName.textContent = row.ref;
@@ -445,6 +527,64 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (shownKey !== key) {
       shownKey = key;
       loadLogs();
+    }
+  }
+
+  // A volume or network: what it is, who uses it, and removal.
+  function resourceDetails(item, key, pending) {
+    const { row } = item;
+    detailDot.dataset.state = item.kind;
+    detailName.textContent = row.name;
+    const list = [];
+    if (item.kind === 'volume') {
+      detailState.textContent = row.users.length ? 'In use' : 'Unused';
+      fact('Driver', row.driver);
+      fact('Scope', row.scope);
+      fact('Mount point', row.mountpoint, true);
+      fact('Used by', row.users.join(', '));
+      const project = row.labels['com.docker.compose.project'];
+      fact('Compose', project);
+      const size = volumeSizes?.[row.name];
+      if (size) fact('Size', size, true);
+      else {
+        const measure = button(measuring ? 'Measuring…' : 'Measure', () => measureVolumes(), 'Measure every volume. Docker walks each one, so this can take a while.');
+        measure.className = 'docker-copy';
+        measure.disabled = measuring;
+        const dd = uiElement('dd');
+        dd.append(measure);
+        facts.append(uiElement('dt', '', 'Size'), dd);
+      }
+      list.push(actionButton('Remove…', () => act('remove-volume', row.name, 'volume ' + row.name), 'Remove ' + row.name + ' and its data (Delete)', 'danger'));
+    } else {
+      detailState.textContent = row.builtin ? 'Built in' : row.internal ? 'Internal' : '';
+      fact('Driver', row.driver);
+      fact('Scope', row.scope);
+      fact('Subnet', row.subnet, true);
+      fact('Gateway', row.gateway, true);
+      fact('Containers', row.containers.map(entry => entry.name + (entry.address ? ' (' + entry.address + ')' : '')).join(', '));
+      idFact(row.id.slice(0, 12), row.id, 'network ID');
+      if (!row.builtin) list.push(actionButton('Remove…', () => act('remove-network', row.name, 'network ' + row.name), 'Remove ' + row.name + ' (Delete)', 'danger'));
+      else list.push(uiElement('span', 'docker-note', 'Docker’s own network; it cannot be removed.'));
+    }
+    for (const node of list) node.disabled = pending;
+    actions.replaceChildren(...list);
+    usageFacts.hidden = shellRow.hidden = logs.hidden = true;
+    shownKey = key;
+  }
+
+  async function measureVolumes() {
+    if (measuring || !live()) return;
+    measuring = true;
+    updateDetails();
+    status.set('Measuring volumes…');
+    try {
+      volumeSizes = await service.volumeSizes();
+      if (!signal.aborted) status.set('');
+    } catch (error) {
+      if (!signal.aborted) status.set(dockerProblem(error).text, 'error');
+    } finally {
+      measuring = false;
+      if (!signal.aborted) updateDetails();
     }
   }
 
@@ -516,8 +656,8 @@ function initializeDocker({ tab, pane, record, signal }) {
   // asks in main first and reports false when cancelled.
   async function act(action, id, name, call = () => service.action(action, id)) {
     if (busy.has(id) || !live()) return;
-    const verbs = { start: 'Starting', stop: 'Stopping', restart: 'Restarting', pause: 'Pausing', unpause: 'Resuming', up: 'Starting', remove: 'Removing', 'remove-image': 'Removing', down: 'Taking down' };
-    const done = { start: 'Started', stop: 'Stopped', restart: 'Restarted', pause: 'Paused', unpause: 'Resumed', up: 'Brought up', remove: 'Removed', 'remove-image': 'Removed', down: 'Took down' };
+    const verbs = { start: 'Starting', stop: 'Stopping', restart: 'Restarting', pause: 'Pausing', unpause: 'Resuming', up: 'Starting', down: 'Taking down' };
+    const done = { start: 'Started', stop: 'Stopped', restart: 'Restarted', pause: 'Paused', unpause: 'Resumed', up: 'Brought up', remove: 'Removed', 'remove-image': 'Removed', 'remove-volume': 'Removed', 'remove-network': 'Removed', down: 'Took down' };
     busy.add(id);
     updateDetails();
     if (!action.startsWith('remove') && action !== 'down') status.set(verbs[action] + ' ' + name + '…');
@@ -580,7 +720,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     const recovering = Boolean(problem);
     refresh.disabled = true;
     try {
-      const rows = view === 'images' ? await service.images() : await service.containers();
+      const rows = await service[view]();
       if (token !== loadToken || !live()) return;
       data[view] = rows;
       loaded[view] = true;
@@ -598,8 +738,8 @@ function initializeDocker({ tab, pane, record, signal }) {
       if (token !== loadToken || !live()) return;
       problem = dockerProblem(error);
       status.set('');
-      data = { containers: [], images: [] };
-      loaded = { containers: false, images: false };
+      data = emptyData();
+      loaded = notLoaded();
     } finally {
       if (token === loadToken) refresh.disabled = false;
     }
@@ -693,6 +833,14 @@ function initializeDocker({ tab, pane, record, signal }) {
       label.setAttribute('aria-expanded', String(!collapsed.has(item.name)));
       return [label];
     }
+    if (item.kind === 'volume') {
+      const { row } = item;
+      return [cell(row.name, 'docker-name'), cell(row.driver), cell(row.users.join(', ') || 'Unused', row.users.length ? '' : 'docker-muted'), cell(row.mountpoint, 'mono')];
+    }
+    if (item.kind === 'network') {
+      const { row } = item;
+      return [cell(row.name, 'docker-name'), cell(row.driver), cell(row.subnet, 'mono'), cell(row.containers.length ? String(row.containers.length) : '', 'docker-number')];
+    }
     if (item.kind === 'image') {
       const { row } = item;
       const name = row.repository === '<none>' ? '<none>' : row.repository + (row.tag && row.tag !== '<none>' ? ':' + row.tag : '');
@@ -730,7 +878,10 @@ function initializeDocker({ tab, pane, record, signal }) {
     }
     if (event.key === 'Delete' && item && item.kind !== 'group') {
       event.preventDefault();
-      return config.view === 'images' ? act('remove-image', item.row.ref, item.row.ref) : act('remove', item.row.id, item.row.name || item.row.id.slice(0, 12));
+      if (item.kind === 'image') return act('remove-image', item.row.ref, item.row.ref);
+      if (item.kind === 'volume') return act('remove-volume', item.row.name, 'volume ' + item.row.name);
+      if (item.kind === 'network') return item.row.builtin ? undefined : act('remove-network', item.row.name, 'network ' + item.row.name);
+      return act('remove', item.row.id, item.row.name || item.row.id.slice(0, 12));
     }
     const page = Math.max(1, Math.floor(viewportHeight / dockerRowHeight));
     const indices = { ArrowDown: current + 1, ArrowUp: current < 0 ? 0 : current - 1, Home: 0, End: items.length - 1, PageUp: current - page, PageDown: current + page };
@@ -748,16 +899,89 @@ function initializeDocker({ tab, pane, record, signal }) {
   });
   pane.addEventListener('keydown', event => {
     if (!event.altKey || event.ctrlKey || event.shiftKey) return;
-    const view = { 1: 'containers', 2: 'images' }[event.key];
+    const view = { 1: 'containers', 2: 'images', 3: 'volumes', 4: 'networks' }[event.key];
     if (!view) return;
     event.preventDefault();
     setView(view);
   });
   pane.addEventListener('docker-command', event => {
-    if (['containers', 'images'].includes(event.detail)) setView(event.detail);
+    if (dockerViewNames.includes(event.detail)) setView(event.detail);
     if (event.detail === 'pull') return showPull();
+    if (event.detail === 'new-volume' || event.detail === 'new-network') return showCreate(event.detail.slice(4) + 's');
     table.focus({ preventScroll: true });
   });
+
+  // New Volume / New Network for the current view, or the one named.
+  function showCreate(view) {
+    if (view) setView(view);
+    if (config.view !== 'volumes' && config.view !== 'networks') setView('volumes');
+    createOpen = true;
+    createBar.hidden = false;
+    prepareCreate();
+    createInput.focus();
+    createInput.select();
+  }
+
+  function prepareCreate() {
+    const networks = config.view === 'networks';
+    createIcon.replaceWith(createIcon = icon(networks ? 'network' : 'volume'));
+    createBar.setAttribute('aria-label', networks ? 'New network' : 'New volume');
+    createInput.placeholder = networks ? 'Network name' : 'Volume name';
+    createInput.setAttribute('aria-label', networks ? 'Network name' : 'Volume name');
+    createButton.dataset.tooltip = 'Create this ' + (networks ? 'network' : 'volume') + (remote ? ' on ' + remote.name : '');
+    driverSelect.hidden = subnetInput.hidden = !networks;
+    createNote.textContent = '';
+  }
+
+  function hideCreate(focus = true) {
+    if (creating) return;
+    createOpen = false;
+    createBar.hidden = true;
+    createNote.textContent = '';
+    if (focus) table.focus({ preventScroll: true });
+  }
+
+  async function create() {
+    const name = createInput.value.trim();
+    if (creating || signal.aborted) return;
+    if (!name) return createInput.focus();
+    const kind = config.view === 'networks' ? 'network' : 'volume';
+    const options = kind === 'network' ? { driver: driverSelect.value, ...(subnetInput.value.trim() ? { subnet: subnetInput.value.trim() } : {}) } : {};
+    creating = true;
+    createButton.disabled = true;
+    createNote.textContent = 'Creating ' + name + '…';
+    try {
+      await service.create(kind, name, options);
+      if (signal.aborted) return;
+      creating = false;
+      createInput.value = subnetInput.value = '';
+      status.set('Created the ' + kind + ' ' + name + '.');
+      selected[kind + 's'] = name;
+      hideCreate();
+      if (live()) await load(false);
+    } catch (error) {
+      if (!signal.aborted) createNote.textContent = dockerProblem(error).text;
+    } finally {
+      creating = false;
+      createButton.disabled = false;
+    }
+  }
+
+  // Prune asks in main first and reports false when cancelled.
+  async function prune(kind) {
+    if (!live()) return;
+    panel.close();
+    status.set('');
+    try {
+      const result = await service.prune(kind);
+      if (signal.aborted || result === false) return;
+      status.set('Pruned ' + kind + '. ' + result);
+      if (kind === 'volumes') volumeSizes = undefined;
+      if (live()) await load(false);
+    } catch (error) {
+      if (!signal.aborted) status.set(dockerProblem(error).text, 'error');
+    }
+  }
 
   function showPull(ref) {
     setView('images');
