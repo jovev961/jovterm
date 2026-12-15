@@ -137,6 +137,11 @@ contextBridge.exposeInMainWorld('jov', {
   dockerUnsubscribe: lease => ipcRenderer.invoke('docker:unsubscribe', lease),
   dockerSshConnect: (lease, profile) => ipcRenderer.invoke('docker:ssh-connect', lease, profile),
   dockerSshRelease: lease => ipcRenderer.invoke('docker:ssh-release', lease),
+  dockerCompose: (target, action, project) => ipcRenderer.invoke('docker:compose', target ?? null, action, project),
+  dockerPull: (target, lease, ref) => ipcRenderer.invoke('docker:pull', target ?? null, lease, ref),
+  dockerPullCancel: lease => ipcRenderer.invoke('docker:pull-cancel', lease),
+  dockerStatsSubscribe: (lease, target) => ipcRenderer.invoke('docker:stats-subscribe', lease, target ?? null),
+  dockerStatsUnsubscribe: lease => ipcRenderer.invoke('docker:stats-unsubscribe', lease),
   githubStatus: (directory, options) => ipcRenderer.invoke('github:status', directory, options ?? null),
   githubPullRequests: (directory, filter) => ipcRenderer.invoke('github:pulls', directory, filter),
   githubIssues: (directory, filter) => ipcRenderer.invoke('github:issues', directory, filter),
@@ -182,6 +187,17 @@ contextBridge.exposeInMainWorld('jov', {
     const listener = (_event, key) => callback(typeof key === 'string' ? key : 'local');
     ipcRenderer.on('docker:changed', listener);
     return () => ipcRenderer.removeListener('docker:changed', listener);
+  },
+  // Usage rows for one engine: { key, rows, ended }.
+  onDockerStats: callback => {
+    const listener = (_event, value) => { if (value && typeof value.key === 'string' && Array.isArray(value.rows)) callback(value); };
+    ipcRenderer.on('docker:stats', listener);
+    return () => ipcRenderer.removeListener('docker:stats', listener);
+  },
+  onDockerPullProgress: callback => {
+    const listener = (_event, value) => { if (value && typeof value.lease === 'string') callback(value.lease, String(value.line || '')); };
+    ipcRenderer.on('docker:pull-progress', listener);
+    return () => ipcRenderer.removeListener('docker:pull-progress', listener);
   },
   serialList: () => ipcRenderer.invoke('serial:list'),
   serialOpen: (id, options) => ipcRenderer.invoke('serial:open', id, options),

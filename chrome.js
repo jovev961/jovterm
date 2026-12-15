@@ -581,6 +581,7 @@ const commands = [
   ['Git: Create Repository', 'plus', '', () => gitCommand('init')],
   ['Docker: Show Containers', 'docker', 'Alt+1 in Docker', () => dockerCommand('containers')],
   ['Docker: Show Images', 'docker', 'Alt+2 in Docker', () => dockerCommand('images')],
+  ['Docker: Pull Image', 'fetch', 'Docker', () => dockerCommand('pull')],
   ['GitHub: Show Pull Requests', 'pullRequest', 'Alt+1 in GitHub', () => githubCommand('pulls')],
   ['GitHub: Show Issues', 'issue', 'Alt+2 in GitHub', () => githubCommand('issues')],
   ['GitHub: Show Actions Runs', 'workflow', 'Alt+3 in GitHub', () => githubCommand('actions')],

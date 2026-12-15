@@ -253,3 +253,128 @@ test('one events stream per host, scoped change events, none on password hosts',
   docker.stopAll();
   assert.equal(ssh.hosts.size, 0);
 });
+
+test('compose labels give the project folder and files, commas included', () => {
+  const labels = 'com.docker.compose.project=shop,com.docker.compose.project.config_files=/srv/shop/compose.yml,/srv/shop/compose.override.yml,com.docker.compose.project.working_dir=/srv/shop,x=y';
+  assert.deepEqual(registerDocker.parseLabels(labels)['com.docker.compose.project.config_files'], '/srv/shop/compose.yml,/srv/shop/compose.override.yml');
+  const value = container({ ID: 'a', Labels: labels });
+  assert.deepEqual([value.compose, value.composeDir, value.composeFiles], ['shop', '/srv/shop', ['/srv/shop/compose.yml', '/srv/shop/compose.override.yml']]);
+  const windows = container({ ID: 'a', Labels: 'com.docker.compose.project.working_dir=C:\\code\\shop,com.docker.compose.project=shop' });
+  assert.equal(windows.composeDir, 'C:\\code\\shop');
+  assert.deepEqual(container({ ID: 'a' }).composeFiles, []);
+});
+
+test('compose arguments: a fixed verb table, files only for up', () => {
+  const { composeArgs } = registerDocker;
+  const project = { dir: '/srv/shop', files: ['/srv/shop/compose.yml'] };
+  assert.deepEqual(composeArgs('stop', 'shop', project), ['compose', '-p', 'shop', 'stop']);
+  assert.deepEqual(composeArgs('down', 'shop', project), ['compose', '-p', 'shop', 'down']);
+  assert.deepEqual(composeArgs('up', 'shop', project), ['compose', '-p', 'shop', '--project-directory', '/srv/shop', '-f', '/srv/shop/compose.yml', 'up', '-d']);
+  assert.throws(() => composeArgs('up', 'shop', { dir: null, files: [] }), /compose files/);
+  assert.throws(() => composeArgs('exec', 'shop', project), /supported Compose action/);
+  assert.throws(() => composeArgs('__proto__', 'shop', project), /supported Compose action/);
+});
+
+test('compose actions accept only listed projects, and Down asks first', async () => {
+  let answer = false;
+  const labels = 'com.docker.compose.project=shop,com.docker.compose.project.working_dir=/srv/shop,com.docker.compose.project.config_files=/srv/shop/compose.yml';
+  const { call, runs } = service({ confirm: async () => answer, outputs: { ps: JSON.stringify({ ID: 'c1', Names: 'web', State: 'running', Labels: labels }) } });
+  await assert.rejects(call('docker:compose', null, 'stop', 'shop'), /Refresh the list/);
+  await call('docker:containers');
+  await assert.rejects(call('docker:compose', null, 'stop', 'other'), /Refresh the list/);
+  await assert.rejects(call('docker:compose', null, 'build', 'shop'), /supported Compose action/);
+  assert.equal(await call('docker:compose', null, 'restart', 'shop'), true);
+  assert.deepEqual(runs.at(-1), ['compose', '-p', 'shop', 'restart']);
+  assert.equal(await call('docker:compose', null, 'down', 'shop'), false);
+  assert.deepEqual(runs.at(-1), ['confirm', 'docker-compose-down', 'shop']);
+  answer = true;
+  assert.equal(await call('docker:compose', null, 'down', 'shop'), true);
+  assert.deepEqual(runs.at(-1), ['compose', '-p', 'shop', 'down']);
+  const options = confirmation('docker-compose-down', 'shop');
+  assert.deepEqual([options.buttons, options.defaultId, options.cancelId], [['Cancel', 'Down'], 0, 0]);
+});
+
+test('a missing Compose plugin maps to NOCOMPOSE', () => {
+  assert.match(dockerError({ stderr: "docker: 'compose' is not a docker command." }).message, /^NOCOMPOSE: /);
+  assert.match(dockerError({ stderr: "unknown shorthand flag: 'p' in -p" }, '', 'box').message, /^NOCOMPOSE: .* on box\.$/);
+});
+
+test('image references for pull cannot be read as options', () => {
+  const { validImage } = registerDocker;
+  for (const value of ['nginx', 'nginx:latest', 'library/nginx:1.27-alpine', 'ghcr.io/owner/app:v1.2.3', 'localhost:5000/app', 'redis@sha256:' + 'a'.repeat(64)]) assert.equal(validImage(value), true, value);
+  for (const value of ['-q', '--all-tags', '', 'nginx latest', 'nginx;rm', 'a'.repeat(256), 'nginx:', ':tag', 42, undefined]) assert.equal(validImage(value), false, String(value));
+});
+
+test('stats rows: escapes stripped, partial lines kept, unknown containers dropped, sends throttled', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { docker, call, sent, children } = service({ outputs: { ps: containerRow('a'.repeat(64), 'web') + '\n' + containerRow('b'.repeat(64), 'db') } });
+  await call('docker:containers');
+  assert.equal(await call('docker:stats-subscribe', 'bad'), false);
+  assert.equal(await call('docker:stats-subscribe', lease(1)), true);
+  await call('docker:stats-subscribe', lease(2));
+  assert.equal(children.length, 1);
+  assert.deepEqual(children[0].args, ['stats', '--format', '{{json .}}']);
+  const row = (id, cpu) => JSON.stringify({ ID: id, Name: 'x', CPUPerc: cpu, MemUsage: '12.5MiB / 7.6GiB', MemPerc: '0.16%', NetIO: '1kB / 2kB', BlockIO: '0B / 0B', PIDs: '3' });
+  children[0].stdout.emit('data', '\x1b[2J\x1b[H' + row('a'.repeat(12), '1.50%') + '\n' + row('c'.repeat(12), '9%') + '\n' + row('b'.repeat(12), '0.2').slice(0, 20));
+  t.mock.timers.tick(100);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0][1].rows, [{ id: 'a'.repeat(64), cpu: 1.5, memPct: 0.16, mem: '12.5MiB', memLimit: '7.6GiB', net: '1kB / 2kB', block: '0B / 0B', pids: '3' }]);
+  children[0].stdout.emit('data', row('b'.repeat(12), '0.2').slice(20) + '\n');
+  t.mock.timers.tick(999);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(sent[1][1].rows.map(item => item.id), ['a'.repeat(64), 'b'.repeat(64)]);
+  // A container unseen for a few seconds has stopped.
+  t.mock.timers.tick(5000);
+  children[0].stdout.emit('data', row('b'.repeat(12), '0.3') + '\n');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent.at(-1)[1].rows.map(item => item.id), ['b'.repeat(64)]);
+  call('docker:stats-unsubscribe', lease(1));
+  assert.equal(children[0].killed, false);
+  call('docker:stats-unsubscribe', lease(2));
+  assert.equal(children[0].killed, true);
+  assert.deepEqual([docker.stats().usageLeases, docker.stats().usageReaders], [0, 0]);
+});
+
+test('no stats stream on hosts that ask for a password; one per host otherwise', async () => {
+  const ssh = fakeSsh();
+  const { call, docker } = service({ sshExec: ssh });
+  await call('docker:ssh-connect', lease(1), { host: 'box' });
+  await call('docker:ssh-connect', lease(2), { host: 'secret' });
+  assert.equal(await call('docker:stats-subscribe', lease(11), lease(1)), true);
+  assert.equal(await call('docker:stats-subscribe', lease(12), lease(1)), true);
+  assert.equal(await call('docker:stats-subscribe', lease(13), lease(2)), false);
+  assert.equal(ssh.streams.length, 1);
+  assert.equal(ssh.streams[0].command, "exec 'env' 'LC_ALL=C' 'docker' 'stats' '--format' '{{json .}}'");
+  // Releasing the block forgets its engine and stops the stream.
+  call('docker:ssh-release', lease(1));
+  assert.equal(ssh.streams[0].stopped, true);
+  assert.equal(docker.stats().usageReaders, 0);
+});
+
+test('pull streams progress, can be cancelled, and reports failures', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { call, sent, children, docker } = service();
+  await assert.rejects(call('docker:pull', null, lease(1), '--all-tags'), /image name/);
+  await assert.rejects(call('docker:pull', null, 'bad', 'nginx'), /already running/);
+  const pulled = call('docker:pull', null, lease(1), 'nginx:latest');
+  await Promise.resolve(); await Promise.resolve();
+  const child = children.at(-1);
+  assert.deepEqual(child.args, ['pull', 'nginx:latest']);
+  await assert.rejects(call('docker:pull', null, lease(1), 'redis'), /already running/);
+  child.stdout.emit('data', 'latest: Pulling from library/nginx\r\nabc123: Downloading\n');
+  t.mock.timers.tick(100);
+  assert.deepEqual(sent.at(-1), ['docker:pull-progress', { lease: lease(1), line: 'abc123: Downloading' }]);
+  child.emit('exit', 0);
+  assert.equal(await pulled, true);
+  const cancelled = call('docker:pull', null, lease(2), 'redis');
+  await Promise.resolve(); await Promise.resolve();
+  call('docker:pull-cancel', lease(2));
+  assert.equal(await cancelled, false);
+  const failed = call('docker:pull', null, lease(3), 'nothing/here');
+  await Promise.resolve(); await Promise.resolve();
+  children.at(-1).stderr?.emit('data', 'Error response from daemon: pull access denied');
+  children.at(-1).emit('exit', 1);
+  await assert.rejects(failed, /pull access denied|could not pull/);
+  assert.equal(docker.stats().pulls, 0);
+});

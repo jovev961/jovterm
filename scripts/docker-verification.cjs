@@ -1,6 +1,7 @@
 // Verifies the Docker block against a scripted Docker CLI: listing, Compose groups, search, actions with
-// native confirmation, logs, Open Shell, engine-off and missing-CLI states, lease and events-reader
-// lifecycle, and captures in all three themes into screenshots/docker.
+// native confirmation, logs, Open Shell, Compose project actions, resource usage, Pull Image, engine-off
+// and missing-CLI states, lease, events-reader and stats-reader lifecycle, and captures in all three
+// themes into screenshots/docker.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -34,7 +35,7 @@ const logs = Array.from({ length: 40 }, (_, i) =>
   'Z 172.18.0.1 - - "GET /' + ['', 'api/cart', 'static/app.js', 'health'][i % 4] + ' HTTP/1.1" ' + [200, 200, 304, 200][i % 4] + ' ' + (612 + i * 31)).join('\n');
 
 let mode = 'ok';
-const reader = { children: [], spawned: 0 };
+const reader = { children: [], spawned: 0, stats: [], pulls: [] };
 const ran = [];
 const fake = {
   which: async () => mode === 'nodocker' ? null : 'C:\\fake\\docker.exe',
@@ -47,7 +48,16 @@ const fake = {
     if (verb === 'ps') {
       return { stdout: containers.map(item => JSON.stringify({ ID: item.id, Names: item.name, Image: item.image, State: item.state, Status: item.status,
         Ports: item.ports, RunningFor: item.created, Command: '"' + item.command + '"',
-        Labels: item.compose ? 'com.docker.compose.project=' + item.compose + ',com.docker.compose.service=' + item.name : '' })).join('\n') + '\n', stderr: '' };
+        Labels: item.compose ? 'com.docker.compose.project=' + item.compose + ',com.docker.compose.service=' + item.name +
+          ',com.docker.compose.project.working_dir=/srv/shop,com.docker.compose.project.config_files=/srv/shop/compose.yml' : '' })).join('\n') + '\n', stderr: '' };
+    }
+    if (verb === 'compose') {
+      const [, , project, ...rest] = args;
+      const members = containers.filter(item => item.compose === project);
+      const action = rest.at(-1) === '-d' ? 'up' : rest.at(-1);
+      if (action === 'down') for (const item of members) containers.splice(containers.indexOf(item), 1);
+      else for (const item of members) [item.state, item.status] = action === 'stop' ? ['exited', 'Exited (0) 1 second ago'] : ['running', 'Up 1 second'];
+      return { stdout: '', stderr: '' };
     }
     if (verb === 'images') return { stdout: images.map(item => JSON.stringify({ ID: item.id, Repository: item.repository, Tag: item.tag, Size: item.size, CreatedSince: item.created })).join('\n'), stderr: '' };
     if (verb === 'logs') return { stdout: row?.name === 'worker' ? '' : logs, stderr: '' };
@@ -59,10 +69,22 @@ const fake = {
     else throw new Error('Unexpected docker ' + args.join(' '));
     return { stdout: target + '\n', stderr: '' };
   },
-  spawn: () => {
+  spawn: (file, args) => {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
-    child.kill = () => setImmediate(() => child.emit('exit', null));
+    child.stderr = new EventEmitter();
+    child.args = args;
+    child.killed = false;
+    child.kill = () => { child.killed = true; setImmediate(() => child.emit('exit', null)); };
+    if (args[0] === 'pull') {
+      reader.pulls.push(child);
+      return child;
+    }
+    if (args[0] === 'stats') {
+      reader.stats.push(child);
+      if (mode !== 'ok') setTimeout(() => child.emit('exit', 1), 30);
+      return child;
+    }
     reader.children.push(child);
     reader.spawned++;
     if (mode !== 'ok') setTimeout(() => child.emit('exit', 1), 30);
@@ -134,9 +156,9 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '3 running · 6 total');
 
         // Compose groups fold; search filters; hidden stopped containers say so.
-        await js(`dockerPane.querySelector('.docker-row[data-kind="group"]').click()`);
+        await js(`dockerPane.querySelector('.docker-row[data-kind="group"] .docker-chevron').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
         await until(async () => (await rows()).length === 4);
-        await js(`dockerPane.querySelector('.docker-row[data-kind="group"]').click()`);
+        await js(`dockerPane.querySelector('.docker-row[data-kind="group"] .docker-chevron').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
         await js(`const box = dockerPane.querySelector('.pane-search input'); box.value = '6379'; box.dispatchEvent(new Event('input'));`);
         await until(async () => (await rows()).length === 1);
         await js(`box.value = 'nothing-like-this'; box.dispatchEvent(new Event('input'));`);
@@ -181,19 +203,76 @@ require.cache[modulePath].exports = options => {
         reader.children.at(-1).stdout.emit('data', 'container\n');
         await until(() => js('dockerPane.querySelector(".pane-meta").textContent === "3 running · 5 total"'));
 
+        // Resource usage: one stats reader for the visible block; rows fill the CPU and Memory columns.
+        assert.deepEqual([docker.stats().usageLeases, docker.stats().usageReaders], [1, 1]);
+        assert.deepEqual(reader.stats.at(-1).args, ['stats', '--format', '{{json .}}']);
+        const usageRow = (name, cpu, mem) => JSON.stringify({ ID: hex(name).slice(0, 12), Name: name, CPUPerc: cpu, MemUsage: mem + ' / 7.6GiB', MemPerc: '0.31%', NetIO: '1.2kB / 648B', BlockIO: '4.1MB / 0B', PIDs: '5' });
+        reader.stats.at(-1).stdout.emit('data', '\x1b[2J\x1b[H' + [usageRow('web', '1.50%', '24.1MiB'), usageRow('db', '12.25%', '310MiB'), usageRow('worker', '0.00%', '41MiB')].join('\n') + '\n');
+        await until(async () => (await rows()).some(row => row.includes('web') && row.includes('1.5%') && row.includes('24.1MiB')));
+        assert.match(await js('dockerPane.querySelector(".docker-header").textContent'), /CPU.*Memory/);
+        assert.match((await rows())[0], /shop.*3 of 3 running · 14% · 375MiB/);
+        await click('web');
+        await until(() => js('!dockerPane.querySelector(".docker-usage").hidden'));
+        assert.match(await js('dockerPane.querySelector(".docker-usage").textContent'), /CPU.*1\.5%.*Memory.*24\.1MiB \/ 7\.6GiB.*Network.*1\.2kB/s);
+
+        // Compose: the project row opens the project with its folder and files; actions run on the whole project.
+        await js(`dockerPane.querySelector('.docker-row[data-kind="group"]').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-detail-head strong").textContent === "shop"'));
+        assert.equal(await rows().then(list => list.length), 6);
+        assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /Folder\/srv\/shop.*Filecompose\.yml.*Containers/s);
+        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions:not([hidden]) button")).filter(node => !node.closest("[hidden]")).map(node => node.textContent)'), ['Stop', 'Restart', 'Up', 'Down…']);
+        await shot('docker-compose');
+        await action('Stop');
+        await until(() => js('dockerPane.querySelector(".pane-meta").textContent === "0 running · 5 total"'));
+        assert.ok(ran.includes('compose -p shop stop'));
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Stopped project shop\./);
+        await action('Down…');
+        await until(() => prompts.at(-1) === 'Stop and remove the Compose project shop?');
+        await wait(200);
+        assert.equal(containers.length, 5);
+        await action('Up');
+        await until(() => js('dockerPane.querySelector(".pane-meta").textContent === "3 running · 5 total"'));
+        assert.ok(ran.includes('compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yml up -d'));
+
         // Images view (Alt+2), removal by tag.
         await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true }))`);
         await until(async () => (await rows()).length === 7);
         assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '7 images');
         await click('busybox:1.36');
         await shot('docker-images');
+        // The images view holds no usage lease.
+        await until(() => docker.stats().usageLeases === 0 && docker.stats().usageReaders === 0);
         answer = 1;
         await action('Remove…');
         await until(async () => (await rows()).length === 6);
         assert.equal(prompts.at(-1), 'Remove the image busybox:1.36?');
         answer = 0;
+
+        // Pull Image: progress in the bar, Cancel stops the CLI, success lists the image.
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'Pull Image…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-pull").hidden && document.activeElement === dockerPane.querySelector(".docker-pull input")'));
+        await js(`dockerPane.querySelector('.docker-pull input').value = 'redis:8'; dockerPane.querySelector('.docker-pull').requestSubmit()`);
+        await until(() => reader.pulls.length === 1);
+        assert.deepEqual(reader.pulls[0].args, ['pull', 'redis:8']);
+        await js(`[...dockerPane.querySelectorAll('.docker-pull button')].find(node => node.textContent === 'Cancel').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-pull-note").textContent === "Cancelled."'));
+        assert.equal(reader.pulls[0].killed, true);
+        await js(`dockerPane.querySelector('.docker-pull input').value = 'alpine:3.20'; dockerPane.querySelector('.docker-pull').requestSubmit()`);
+        await until(() => reader.pulls.length === 2);
+        reader.pulls[1].stdout.emit('data', '3.20: Pulling from library/alpine\n9a1b2c3d4e5f: Downloading [=====>    ]  1.2MB/3.6MB\n');
+        await until(() => js('dockerPane.querySelector(".docker-pull-note").textContent.includes("Downloading")'));
+        await shot('docker-pull');
+        images.push({ id: 'sha256:' + hex('alpine3.20'), repository: 'alpine', tag: '3.20', size: '7.8MB', created: 'Less than a second ago' });
+        reader.pulls[1].emit('exit', 0);
+        await until(async () => (await rows()).length === 7);
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Pulled alpine:3\.20\./);
+        assert.equal(await js('dockerPane.querySelector(".docker-detail-head strong").textContent'), 'alpine:3.20');
+        await js(`dockerPane.querySelector('.docker-pull input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        await until(() => js('dockerPane.querySelector(".docker-pull").hidden'));
+        assert.equal(docker.stats().pulls, 0);
         await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '1', altKey: true }))`);
         await until(async () => (await rows()).length === 6);
+        await until(() => docker.stats().usageLeases === 1 && docker.stats().usageReaders === 1);
 
         // Settings persist through serialize; stopped containers can be hidden.
         await js(`dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();
@@ -201,7 +280,7 @@ require.cache[modulePath].exports = options => {
         await until(async () => (await rows()).length === 5);
         await shot('docker-settings');
         assert.deepEqual(await js('workspaceWidgets.get(dockerPane).serialize().config'),
-          { view: 'containers', showStopped: false, groupCompose: true, shell: 'sh', tail: 300 });
+          { view: 'containers', showStopped: false, groupCompose: true, stats: true, shell: 'sh', tail: 300 });
         await js(`dockerPane.querySelector('.widget-panel input[role="switch"]').click(); dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();`);
 
         // Open Shell splits a container terminal beside the block; it is a container context, not local.
@@ -220,6 +299,8 @@ require.cache[modulePath].exports = options => {
         // Themes, wide and compact.
         await js('closePane(active, active.page.querySelector("[data-terminal]")); focusPane(active, dockerPane)');
         await click('db');
+        reader.stats.at(-1).stdout.emit('data', [usageRow('web', '1.50%', '24.1MiB'), usageRow('db', '12.25%', '310MiB'), usageRow('worker', '0.00%', '41MiB')].join('\n') + '\n');
+        await until(() => js('!dockerPane.querySelector(".docker-usage").hidden'));
         for (const name of ['dark', 'light', 'midnight']) {
           await theme(name);
           win.setSize(1280, 800);
@@ -232,7 +313,7 @@ require.cache[modulePath].exports = options => {
 
         // Hidden tabs release the lease and stop the reader; showing the block takes it back.
         await js('window.dockerTab = active; addTab(); 0');
-        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess);
+        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess && docker.stats().usageReaders === 0);
         await js('activate(dockerTab)');
         await until(() => docker.stats().leases === 1 && docker.stats().eventsProcess);
         win.minimize();
@@ -256,13 +337,13 @@ require.cache[modulePath].exports = options => {
 
         // Close, and repeated open/close (some before the first reply) leave nothing behind.
         await js('closePane(active, dockerPane)');
-        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess);
+        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess && docker.stats().usageLeases === 0 && docker.stats().usageReaders === 0);
         for (let round = 0; round < 6; round++) {
           await js(`window.roundPane = openDockerWidget(active); 0`);
           if (round % 2) await until(() => js('roundPane.querySelectorAll(".docker-row:not([hidden])").length > 0'));
           await js('closePane(active, roundPane)');
         }
-        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess);
+        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess && docker.stats().usageLeases === 0 && docker.stats().usageReaders === 0);
 
         // A missing CLI shows its own state and starts no reader.
         mode = 'nodocker';
@@ -272,7 +353,7 @@ require.cache[modulePath].exports = options => {
         assert.equal(docker.stats().eventsProcess, false);
         await js('closePane(active, missingPane)');
         await until(() => docker.stats().leases === 0);
-        console.log('PASS docker listing, compose groups, actions, confirmations, logs, shell, states, themes, leases');
+        console.log('PASS docker listing, compose groups and project actions, usage, pull, actions, confirmations, logs, shell, states, themes, leases');
         win.close();
       } catch (error) {
         console.error(error);

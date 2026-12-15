@@ -7,6 +7,23 @@ const dockerRowHeight = 28;
 const dockerViews = [['containers', 'Containers', 'Containers (Alt+1)'], ['images', 'Images', 'Images (Alt+2)']];
 const dockerLogTails = [100, 300, 1000, 5000];
 const dockerStateOrder = { running: 0, restarting: 1, paused: 2, created: 3, exited: 4, dead: 5 };
+const dockerSizeUnits = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4 };
+
+// Docker prints sizes as text ("12.3MiB", "1.5GB"); this reads them back to bytes, or NaN.
+function dockerBytes(text) {
+  const match = /^([\d.]+)\s*([a-z]+)$/i.exec(String(text || '').trim());
+  const unit = match && dockerSizeUnits[match[2].toLowerCase()];
+  return unit ? Number(match[1]) * unit : NaN;
+}
+
+// Sums in the units Docker prints for memory.
+function dockerSize(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  const mib = bytes / 1024 ** 2;
+  return mib < 1024 ? (mib < 100 ? mib.toFixed(1) : Math.round(mib)) + 'MiB' : (mib / 1024).toFixed(2) + 'GiB';
+}
+
+const dockerPercent = value => (Number.isFinite(value) ? (value < 10 ? value.toFixed(1) : Math.round(value)) + '%' : '');
 
 function registerDockerWidget() {
   registerWidget('docker', {
@@ -18,6 +35,7 @@ function registerDockerWidget() {
       view: config?.view === 'images' ? 'images' : 'containers',
       showStopped: config?.showStopped !== false,
       groupCompose: config?.groupCompose !== false,
+      stats: config?.stats !== false,
       shell: containerShells.includes(config?.shell) ? config.shell : 'sh',
       tail: dockerLogTails.includes(config?.tail) ? config.tail : 300,
     }),
@@ -44,7 +62,8 @@ function dockerService(remote, signal) {
       key: 'local', remote: null, connect: async () => null,
       containers: () => window.jov.dockerContainers(null), images: () => window.jov.dockerImages(null),
       action: (action, id) => window.jov.dockerAction(null, action, id), logs: (id, tail) => window.jov.dockerLogs(null, id, tail),
-      subscribe: lease => window.jov.dockerSubscribe(lease, null),
+      compose: (action, project) => window.jov.dockerCompose(null, action, project), pull: (lease, ref) => window.jov.dockerPull(null, lease, ref),
+      subscribe: lease => window.jov.dockerSubscribe(lease, null), usage: lease => window.jov.dockerStatsSubscribe(lease, null),
     };
   }
   const lease = crypto.randomUUID();
@@ -59,7 +78,10 @@ function dockerService(remote, signal) {
     images: async () => { await service.connect(); return window.jov.dockerImages(lease); },
     action: async (action, id) => { await service.connect(); return window.jov.dockerAction(lease, action, id); },
     logs: async (id, tail) => { await service.connect(); return window.jov.dockerLogs(lease, id, tail); },
+    compose: async (action, project) => { await service.connect(); return window.jov.dockerCompose(lease, action, project); },
+    pull: async (pullLease, ref) => { await service.connect(); return window.jov.dockerPull(lease, pullLease, ref); },
     subscribe: async subscription => { await service.connect(); return window.jov.dockerSubscribe(subscription, lease); },
+    usage: async subscription => { await service.connect(); return window.jov.dockerStatsSubscribe(subscription, lease); },
   };
   signal?.addEventListener('abort', () => { window.jov.dockerSshRelease(lease).catch(() => {}); }, { once: true });
   return service;
@@ -76,7 +98,7 @@ function dockerCommand(action) {
 // Docker reports errors as text; main prefixes the two it can name.
 function dockerProblem(error) {
   const text = errorText(error);
-  const code = /^(NODOCKER|NODAEMON): /.exec(text)?.[1];
+  const code = /^(NODOCKER|NODAEMON|NOCOMPOSE): /.exec(text)?.[1];
   return { code, text: code ? text.slice(code.length + 2) : text };
 }
 
@@ -103,7 +125,8 @@ function initializeDocker({ tab, pane, record, signal }) {
   if (remote) pane.querySelector('.pane-title').after(connection, switcher, searchField);
   else pane.querySelector('.pane-title').after(switcher, searchField);
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
-  paneTools(pane).append(...(remote ? [] : [connection]), refresh, panel.button);
+  const pullTool = toolButton('fetch', 'Pull Image…', () => showPull());
+  paneTools(pane).append(pullTool, ...(remote ? [] : [connection]), refresh, panel.button);
 
   const stoppedSwitch = uiSwitch('Show stopped containers', config.showStopped, value => {
     config.showStopped = value;
@@ -115,7 +138,13 @@ function initializeDocker({ tab, pane, record, signal }) {
     layoutChanged();
     rebuild(false);
   }, 'Containers started by Compose sit under their project.');
-  panel.element.append(stoppedSwitch, composeSwitch,
+  const usageSwitch = uiSwitch('Show resource usage', config.stats, value => {
+    config.stats = value;
+    layoutChanged();
+    syncUsage();
+    rebuild(false);
+  }, 'CPU and memory of running containers, read while this block is in view.');
+  panel.element.append(stoppedSwitch, composeSwitch, usageSwitch,
     uiActions(button('Connection…', () => connectionMenu(panel.button), 'This PC or an SSH profile')),
     uiSetting('Log lines', uiSelect('Log lines', dockerLogTails.map(lines => [lines, 'Last ' + lines]), config.tail, value => {
       config.tail = Number(value);
@@ -149,6 +178,8 @@ function initializeDocker({ tab, pane, record, signal }) {
   const detailState = uiElement('span', 'docker-detail-state');
   detailHead.append(detailDot, detailName, detailState);
   const facts = uiElement('dl', 'docker-facts');
+  const usageFacts = uiElement('dl', 'docker-facts docker-usage');
+  usageFacts.setAttribute('aria-label', 'Resource usage');
   const actions = uiElement('div', 'docker-actions');
   const shellRow = uiElement('div', 'docker-actions docker-shell');
   const shellSelect = uiSelect('Shell', containerShells.map(shell => [shell, shell]), config.shell, value => { config.shell = value; layoutChanged(); });
@@ -164,10 +195,38 @@ function initializeDocker({ tab, pane, record, signal }) {
   logText.tabIndex = 0;
   logText.setAttribute('aria-label', 'Container logs');
   logs.append(logHead, logText);
-  details.append(detailHead, facts, actions, shellRow, logs);
+  details.append(detailHead, facts, usageFacts, actions, shellRow, logs);
   details.hidden = true;
   body.append(table, details);
-  host.append(panel.element, body, status.element);
+
+  // Pull Image: a bar over the images list. One pull at a time per block; Cancel stops the CLI.
+  const pullBar = uiElement('form', 'docker-pull');
+  pullBar.setAttribute('aria-label', 'Pull image');
+  const pullInput = uiElement('input');
+  pullInput.name = 'docker-pull';
+  pullInput.autocomplete = 'off';
+  pullInput.spellcheck = false;
+  pullInput.placeholder = 'Image, such as nginx:latest';
+  pullInput.setAttribute('aria-label', 'Image to pull');
+  const pullButton = button('Pull', () => {}, 'Pull this image' + (remote ? ' on ' + remote.name : ''));
+  pullButton.type = 'submit';
+  pullButton.className = 'primary';
+  const pullCancel = button('Cancel', () => cancelPull(), 'Stop pulling');
+  const pullClose = iconButton('close', 'Close', () => hidePull());
+  const pullNote = uiElement('span', 'docker-pull-note');
+  pullNote.setAttribute('role', 'status');
+  pullBar.append(icon('fetch'), pullInput, pullButton, pullCancel, pullNote, pullClose);
+  pullBar.hidden = true;
+  pullCancel.hidden = true;
+  pullBar.addEventListener('submit', event => { event.preventDefault(); startPull(pullInput.value.trim()); });
+  pullBar.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (pulling) cancelPull();
+    else hidePull();
+  });
+  host.append(panel.element, pullBar, body, status.element);
   pane.append(host);
 
   let visible = false;
@@ -187,10 +246,20 @@ function initializeDocker({ tab, pane, record, signal }) {
   let focusIndex = -1;
   let frame;
   const pool = [];
+  // Resource usage by container id, from the engine's shared stats stream while this block shows it.
+  let usageLease;
+  let usage = new Map();
+  let usageUnavailable = false;
+  let removeUsageListener;
+  let composeMissing = false;
+  let pullOpen = false;
+  let pulling;
+  const removePullListener = window.jov.onDockerPullProgress((id, line) => { if (id === pulling?.lease && !signal.aborted) pullNote.textContent = line; });
 
   const live = () => visible && !signal.aborted;
   const keyOf = item => item.kind === 'group' ? 'group:' + item.name : config.view === 'images' ? item.row.ref : item.row.id;
-  const selectedItem = () => items.find(item => item.kind !== 'group' && keyOf(item) === selected[config.view]);
+  const selectedItem = () => items.find(item => keyOf(item) === selected[config.view]);
+  const usageShown = () => config.stats && !usageUnavailable && config.view === 'containers';
 
   function setView(view) {
     if (config.view === view) return;
@@ -198,13 +267,16 @@ function initializeDocker({ tab, pane, record, signal }) {
     switcher.set(view);
     search.value = '';
     layoutChanged();
+    syncUsage();
     rebuild(true);
     load(false);
   }
 
   function columns() {
-    const labels = config.view === 'images' ? ['Image', 'ID', 'Size', 'Created'] : ['', 'Name', 'Image', 'Status', 'Ports'];
+    const labels = config.view === 'images' ? ['Image', 'ID', 'Size', 'Created']
+      : usageShown() ? ['', 'Name', 'Image', 'Status', 'CPU', 'Memory', 'Ports'] : ['', 'Name', 'Image', 'Status', 'Ports'];
     header.dataset.view = config.view;
+    header.dataset.usage = String(usageShown());
     header.replaceChildren(...labels.map(label => {
       const cell = uiElement('span', '', label);
       cell.setAttribute('role', 'columnheader');
@@ -218,6 +290,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     search.setAttribute('aria-label', config.view === 'images' ? 'Search images' : 'Search containers');
     table.setAttribute('aria-label', config.view === 'images' ? 'Docker images' : 'Docker containers');
     columns();
+    pullBar.hidden = !pullOpen || config.view !== 'images';
     if (config.view === 'images') {
       items = data.images
         .filter(row => !query || [row.repository, row.tag, row.id].some(value => value.toLowerCase().includes(query)))
@@ -234,14 +307,14 @@ function initializeDocker({ tab, pane, record, signal }) {
         for (const row of rows) if (row.compose) groups.set(row.compose, [...(groups.get(row.compose) || []), row]);
         for (const [name, members] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
           const running = members.filter(row => row.state === 'running').length;
-          items.push({ kind: 'group', name, count: members.length, running });
+          items.push({ kind: 'group', name, count: members.length, running, members, row: members.find(row => row.composeFiles?.length) || members[0] });
           if (!collapsed.has(name)) items.push(...members.map(row => ({ kind: 'container', row, depth: 1 })));
         }
         items.push(...rows.filter(row => !row.compose).map(row => ({ kind: 'container', row, depth: 0 })));
       } else items = rows.map(row => ({ kind: 'container', row, depth: 0 }));
     }
     if (resetScroll) viewport.scrollTop = 0;
-    focusIndex = items.findIndex(item => item.kind !== 'group' && keyOf(item) === selected[config.view]);
+    focusIndex = items.findIndex(item => keyOf(item) === selected[config.view]);
     spacer.style.height = items.length * dockerRowHeight + 'px';
     table.setAttribute('aria-rowcount', items.length + 1);
     describe(query);
@@ -324,6 +397,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     const key = keyOf(item);
     const pending = busy.has(key);
     facts.replaceChildren();
+    if (item.kind === 'group') return projectDetails(item, key, pending);
     if (item.kind === 'image') {
       detailDot.dataset.state = 'image';
       detailName.textContent = row.ref;
@@ -333,9 +407,13 @@ function initializeDocker({ tab, pane, record, signal }) {
       fact('Size', row.size);
       fact('Created', row.created);
       idFact(row.id.replace(/^sha256:/, '').slice(0, 12), row.id, 'image ID');
-      actions.replaceChildren(actionButton('Remove…', () => act('remove-image', row.ref, row.ref), 'Remove image (Delete)', 'danger'));
-      actions.lastChild.disabled = pending;
-      shellRow.hidden = logs.hidden = true;
+      const list = [];
+      if (row.ref !== row.id) list.push(actionButton('Pull Again', () => startPull(row.ref), 'Pull the latest ' + row.ref));
+      list.push(actionButton('Remove…', () => act('remove-image', row.ref, row.ref), 'Remove image (Delete)', 'danger'));
+      list.at(-1).disabled = pending;
+      if (list.length > 1) list[0].disabled = Boolean(pulling);
+      actions.replaceChildren(...list);
+      usageFacts.hidden = shellRow.hidden = logs.hidden = true;
       shownKey = key;
       return;
     }
@@ -363,32 +441,97 @@ function initializeDocker({ tab, pane, record, signal }) {
     shellRow.hidden = !running;
     openShell.disabled = pending;
     logs.hidden = false;
+    updateUsage();
     if (shownKey !== key) {
       shownKey = key;
       loadLogs();
     }
   }
 
+  // A Compose project: its folder and files from the labels, and actions on the whole project.
+  function projectDetails(item, key, pending) {
+    const { row, members, running, count } = item;
+    detailDot.dataset.state = running ? 'running' : 'exited';
+    detailName.textContent = item.name;
+    detailState.textContent = running + ' of ' + count + ' running';
+    fact('Folder', row.composeDir, true);
+    const files = row.composeFiles || [];
+    if (files.length) fact(files.length === 1 ? 'File' : 'Files', files.map(file => file.split(/[\\/]/).pop()).join(', '), true);
+    if (files.length) facts.lastChild.title = files.join('\n');
+    fact('Containers', members.map(member => member.name).join(', '));
+    const label = 'project ' + item.name;
+    const list = [];
+    if (composeMissing) {
+      actions.replaceChildren(uiElement('span', 'docker-note', 'Install the Docker Compose plugin' + (remote ? ' on ' + remote.name : '') + ' to act on the project.'));
+    } else {
+      if (files.length && running < count) list.push(actionButton('Up', () => act('up', key, label, () => service.compose('up', item.name)), 'Create and start ' + item.name + ' from ' + files.join(', '), 'primary'));
+      if (running < count) list.push(actionButton('Start', () => act('start', key, label, () => service.compose('start', item.name)), 'Start the stopped containers of ' + item.name, files.length ? '' : 'primary'));
+      if (running) list.push(actionButton('Stop', () => act('stop', key, label, () => service.compose('stop', item.name)), 'Stop ' + item.name));
+      if (running) list.push(actionButton('Restart', () => act('restart', key, label, () => service.compose('restart', item.name)), 'Restart ' + item.name));
+      if (files.length && running === count) list.push(actionButton('Up', () => act('up', key, label, () => service.compose('up', item.name)), 'Apply changes to the compose files of ' + item.name));
+      list.push(actionButton('Down…', () => act('down', key, label, () => service.compose('down', item.name)), 'Stop and remove the containers and networks of ' + item.name, 'danger'));
+      for (const node of list) node.disabled = pending;
+      actions.replaceChildren(...list);
+    }
+    shellRow.hidden = logs.hidden = true;
+    shownKey = key;
+    updateUsage();
+  }
+
+  // Usage facts for the selected running container, or the sum over a project's containers.
+  function updateUsage() {
+    const item = selectedItem();
+    const rows = !usageShown() || !item ? [] : item.kind === 'group' ? item.members.map(row => usage.get(row.id)).filter(Boolean)
+      : item.kind === 'container' && usage.has(item.row.id) ? [usage.get(item.row.id)] : [];
+    usageFacts.hidden = !rows.length;
+    if (!rows.length) return;
+    const meter = (value, text) => {
+      const dd = uiElement('dd', 'docker-meter');
+      const bar = uiElement('span', 'docker-meter-bar');
+      bar.style.setProperty('--fill', Math.max(0, Math.min(100, value || 0)) + '%');
+      dd.append(bar, uiElement('span', 'mono', text));
+      return dd;
+    };
+    const entries = [];
+    const add = (term, dd) => entries.push(uiElement('dt', '', term), dd);
+    const cpu = rows.reduce((sum, row) => sum + (row.cpu || 0), 0);
+    if (rows.length === 1) {
+      const [row] = rows;
+      add('CPU', meter(row.cpu, dockerPercent(row.cpu)));
+      add('Memory', meter(row.memPct, row.mem + (row.memLimit ? ' / ' + row.memLimit : '') + (Number.isFinite(row.memPct) ? ' · ' + dockerPercent(row.memPct) : '')));
+      for (const [term, value] of [['Network', row.net], ['Disk I/O', row.block], ['Processes', row.pids]]) if (value) add(term, uiElement('dd', 'mono', value));
+    } else {
+      const memory = rows.reduce((sum, row) => sum + (dockerBytes(row.mem) || 0), 0);
+      add('CPU', uiElement('dd', 'mono', dockerPercent(cpu)));
+      add('Memory', uiElement('dd', 'mono', dockerSize(memory)));
+    }
+    usageFacts.replaceChildren(...entries);
+  }
+
   function copyValue(value, label) {
     window.jov.writeClipboard(value).then(() => { if (live()) status.set('Copied the ' + label + '.'); }).catch(error => status.set(errorText(error), 'error'));
   }
 
-  async function act(action, id, name) {
+  // Runs one container, image or Compose project action. `id` keys the busy state; a removal or Down
+  // asks in main first and reports false when cancelled.
+  async function act(action, id, name, call = () => service.action(action, id)) {
     if (busy.has(id) || !live()) return;
-    const verbs = { start: 'Starting', stop: 'Stopping', restart: 'Restarting', pause: 'Pausing', unpause: 'Resuming', remove: 'Removing', 'remove-image': 'Removing' };
-    const done = { start: 'Started', stop: 'Stopped', restart: 'Restarted', pause: 'Paused', unpause: 'Resumed', remove: 'Removed', 'remove-image': 'Removed' };
+    const verbs = { start: 'Starting', stop: 'Stopping', restart: 'Restarting', pause: 'Pausing', unpause: 'Resuming', up: 'Starting', remove: 'Removing', 'remove-image': 'Removing', down: 'Taking down' };
+    const done = { start: 'Started', stop: 'Stopped', restart: 'Restarted', pause: 'Paused', unpause: 'Resumed', up: 'Brought up', remove: 'Removed', 'remove-image': 'Removed', down: 'Took down' };
     busy.add(id);
     updateDetails();
-    if (!action.startsWith('remove')) status.set(verbs[action] + ' ' + name + '…');
+    if (!action.startsWith('remove') && action !== 'down') status.set(verbs[action] + ' ' + name + '…');
     try {
-      const applied = await service.action(action, id);
+      const applied = await call();
       if (signal.aborted) return;
       if (applied) {
         status.set(done[action] + ' ' + name + '.');
         await load(false);
       } else status.set('');
     } catch (error) {
-      if (!signal.aborted) status.set(dockerProblem(error).text, 'error');
+      const problem = dockerProblem(error);
+      if (problem.code === 'NOCOMPOSE') composeMissing = true;
+      if (!signal.aborted) status.set(problem.text, 'error');
     } finally {
       busy.delete(id);
       if (!signal.aborted) updateDetails();
@@ -446,10 +589,11 @@ function initializeDocker({ tab, pane, record, signal }) {
       // main starts no events reader on a host that asks for a password, so it would ask again.
       if (remote && service.info?.askedSecret && !notedSecret) {
         notedSecret = true;
-        status.set(remote.name + ' asks for a password, so changes made elsewhere show on Refresh.');
+        status.set(remote.name + ' asks for a password, so changes made elsewhere show on Refresh' + (config.stats ? ' and usage is not shown.' : '.'));
       }
-      // The events reader stops with the engine; take the lease again once Docker answers.
+      // The events and stats readers stop with the engine; take the leases again once Docker answers.
       if (recovering && lease) service.subscribe(lease).catch(() => {});
+      if (recovering) syncUsage(true);
     } catch (error) {
       if (token !== loadToken || !live()) return;
       problem = dockerProblem(error);
@@ -466,7 +610,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   function choose(index, scroll) {
     const item = items[index];
     if (!item) return;
-    selected[config.view] = item.kind === 'group' ? selected[config.view] : keyOf(item);
+    selected[config.view] = keyOf(item);
     focusIndex = index;
     if (scroll) {
       const top = index * dockerRowHeight;
@@ -495,11 +639,17 @@ function initializeDocker({ tab, pane, record, signal }) {
       if (!pool[i]) {
         const node = uiElement('div', 'docker-columns docker-row');
         node.setAttribute('role', 'row');
-        node.addEventListener('click', () => {
+        // A project row selects the project; its chevron, or a double click, folds it.
+        node.addEventListener('click', event => {
           const index = Number(node.dataset.index);
-          if (items[index]?.kind === 'group') toggleGroup(items[index].name);
-          choose(index);
+          const item = items[index];
+          if (item?.kind === 'group' && event.target.closest?.('.docker-chevron')) toggleGroup(item.name);
+          choose(Math.min(index, items.length - 1));
           table.focus({ preventScroll: true });
+        });
+        node.addEventListener('dblclick', event => {
+          const item = items[Number(node.dataset.index)];
+          if (item?.kind === 'group' && !event.target.closest?.('.docker-chevron')) toggleGroup(item.name);
         });
         windowRows.append(node);
         pool.push(node);
@@ -513,11 +663,12 @@ function initializeDocker({ tab, pane, record, signal }) {
       node.dataset.view = config.view;
       node.id = pane.dataset.id + '-docker-row-' + index;
       node.setAttribute('aria-rowindex', index + 2);
-      const isSelected = item.kind !== 'group' && keyOf(item) === current;
+      const isSelected = keyOf(item) === current;
       const isFocused = index === focusIndex;
       node.setAttribute('aria-selected', String(isSelected));
+      node.dataset.usage = String(usageShown());
       node.classList.toggle('focused', isFocused && !isSelected);
-      if (isSelected || (isFocused && item.kind === 'group')) table.setAttribute('aria-activedescendant', node.id);
+      if (isSelected || isFocused) table.setAttribute('aria-activedescendant', node.id);
       node.replaceChildren(...cells(item));
     }
     for (let i = count; i < pool.length; i++) pool[i].hidden = true;
@@ -535,7 +686,10 @@ function initializeDocker({ tab, pane, record, signal }) {
       const chevron = icon('chevron');
       chevron.classList.add('docker-chevron');
       const label = cell('', 'docker-group');
-      label.append(chevron, icon('stack'), uiElement('span', '', item.name), uiElement('small', '', item.running + ' of ' + item.count + ' running'));
+      let note = item.running + ' of ' + item.count + ' running';
+      const rows = usageShown() ? item.members.map(row => usage.get(row.id)).filter(Boolean) : [];
+      if (rows.length) note += ' · ' + dockerPercent(rows.reduce((sum, row) => sum + (row.cpu || 0), 0)) + ' · ' + dockerSize(rows.reduce((sum, row) => sum + (dockerBytes(row.mem) || 0), 0));
+      label.append(chevron, icon('stack'), uiElement('span', '', item.name), uiElement('small', '', note));
       label.setAttribute('aria-expanded', String(!collapsed.has(item.name)));
       return [label];
     }
@@ -550,7 +704,10 @@ function initializeDocker({ tab, pane, record, signal }) {
     dot.title = row.state;
     const name = cell(row.name || row.id.slice(0, 12), 'docker-name');
     name.style.setProperty('--docker-depth', depth);
-    return [dot, name, cell(row.image, 'mono'), cell(row.status), cell(row.ports, 'mono')];
+    if (!usageShown()) return [dot, name, cell(row.image, 'mono'), cell(row.status), cell(row.ports, 'mono')];
+    const value = usage.get(row.id);
+    return [dot, name, cell(row.image, 'mono'), cell(row.status), cell(value ? dockerPercent(value.cpu) : '', 'mono docker-number'),
+      cell(value?.mem || '', 'mono docker-number'), cell(row.ports, 'mono')];
   }
 
   function schedule() {
@@ -598,13 +755,76 @@ function initializeDocker({ tab, pane, record, signal }) {
   });
   pane.addEventListener('docker-command', event => {
     if (['containers', 'images'].includes(event.detail)) setView(event.detail);
+    if (event.detail === 'pull') return showPull();
     table.focus({ preventScroll: true });
   });
+
+  function showPull(ref) {
+    setView('images');
+    pullOpen = true;
+    pullBar.hidden = false;
+    if (ref) pullInput.value = ref;
+    pullInput.focus();
+    pullInput.select();
+  }
+
+  function hidePull() {
+    if (pulling) return;
+    pullOpen = false;
+    pullBar.hidden = true;
+    pullNote.textContent = '';
+    table.focus({ preventScroll: true });
+  }
+
+  function setPulling(value) {
+    pulling = value;
+    pullInput.disabled = Boolean(value);
+    pullButton.hidden = Boolean(value);
+    pullCancel.hidden = !value;
+    pullClose.disabled = Boolean(value);
+    pullTool.disabled = Boolean(value);
+    updateDetails();
+  }
+
+  async function startPull(ref) {
+    if (pulling || signal.aborted) return;
+    if (!pullOpen) showPull(ref);
+    if (!ref) return pullInput.focus();
+    const current = { lease: crypto.randomUUID(), ref };
+    setPulling(current);
+    pullNote.textContent = 'Pulling ' + ref + (remote ? ' on ' + remote.name : '') + '…';
+    status.set('');
+    try {
+      const pulled = await service.pull(current.lease, ref);
+      if (signal.aborted) return;
+      pullNote.textContent = pulled ? 'Pulled ' + ref + '.' : 'Cancelled.';
+      if (pulled) {
+        status.set('Pulled ' + ref + '.');
+        if (live()) await load(false);
+        if (!signal.aborted) {
+          selected.images = data.images.some(row => row.ref === ref) ? ref : selected.images;
+          rebuild(false);
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted) pullNote.textContent = dockerProblem(error).text;
+    } finally {
+      if (!signal.aborted) {
+        setPulling(undefined);
+        if (pullOpen && document.activeElement === document.body) pullInput.focus();
+      }
+    }
+  }
+
+  function cancelPull() {
+    if (pulling) window.jov.dockerPullCancel(pulling.lease).catch(() => {});
+  }
 
   function subscribe() {
     lease = crypto.randomUUID();
     removeListener = window.jov.onDockerChanged(key => { if (key === service.key) load(false); });
     service.subscribe(lease).catch(() => {});
+    syncUsage();
   }
 
   function unsubscribe() {
@@ -612,6 +832,34 @@ function initializeDocker({ tab, pane, record, signal }) {
     removeListener = undefined;
     if (lease) window.jov.dockerUnsubscribe(lease).catch(() => {});
     lease = undefined;
+    syncUsage();
+  }
+
+  // Holds a usage lease while the block is visible on the containers view with usage turned on.
+  function syncUsage(restart) {
+    const wanted = live() && config.stats && config.view === 'containers';
+    if (usageLease && (!wanted || restart)) {
+      removeUsageListener?.();
+      removeUsageListener = undefined;
+      window.jov.dockerStatsUnsubscribe(usageLease).catch(() => {});
+      usageLease = undefined;
+      usage = new Map();
+      schedule();
+    }
+    if (!wanted || usageLease) return;
+    const current = usageLease = crypto.randomUUID();
+    removeUsageListener = window.jov.onDockerStats(value => {
+      if (value.key !== service.key || usageLease !== current) return;
+      usage = new Map(value.rows.filter(row => row && typeof row.id === 'string').map(row => [row.id, row]));
+      schedule();
+      updateUsage();
+    });
+    service.usage(current).then(started => {
+      if (usageLease !== current || started || !remote || !service.info?.askedSecret) return;
+      // main starts no stats stream on a host that asks for a password.
+      usageUnavailable = true;
+      rebuild(false);
+    }).catch(() => {});
   }
 
   rebuild(false);
@@ -643,6 +891,8 @@ function initializeDocker({ tab, pane, record, signal }) {
       observer.disconnect();
       cancelAnimationFrame(frame);
       unsubscribe();
+      cancelPull();
+      removePullListener();
     },
   };
 }

@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## Docker Compose actions, resource usage and Pull Image (2026-12-15)
+
+`npm run check`, `npm test` (247 tests: 243 pass, 4 skipped as before, none fail), `npm run verify:docker` and `npm run verify:remote` passed. Benchmarks were not run (on request only). No `docker stats` process exists unless a visible Docker block shows the Containers view with usage on.
+
+- `tests/docker.test.cjs` (21 tests) adds: Compose labels whose values contain commas (several `config_files`), Windows working folders, the fixed Compose verb table with files only for Up, compose actions only on listed projects with Down confirmed in main, `NOCOMPOSE` mapping, pull references that cannot be read as options, the stats stream (escapes stripped, a row split across chunks, unknown containers dropped, the first send after 100 ms then at most once a second, rows dropped after four seconds unseen, one reader for two leases, stopped by the last), no stats stream on a password host and the stream stopped with the host's last block, and pull progress, Cancel and failure.
+- `scripts/docker-verification.cjs` adds: one stats reader for the visible block, CPU and Memory columns and the project row's sum, the Usage list for a container, selecting the project row (the chevron folds it), project details with folder and file, Compose Stop and Up with the exact arguments, Down cancelled in the confirmation, no usage lease on the Images view, Pull Image cancelled and then completed with progress (the new image is selected), Escape closes the bar, and usage leases released on a hidden tab, on close and after repeated open/close.
+- `scripts/remote-verification.cjs` adds: one `docker stats` stream on the scripted host feeding the remote block, and Compose Stop and Start run on the host.
+- Not checked: a real Docker engine. Docker Desktop (CLI 29.9.2, Compose v5.6.1) is installed, but its engine was not running, so real `docker stats` and `docker pull` output and real Compose runs were not exercised.
+
+Captures in `screenshots/docker/`: [Compose project](screenshots/docker/docker-compose.png), [Pull Image](screenshots/docker/docker-pull.png), and the updated theme captures with usage ([Graphite](screenshots/docker/docker-dark-wide.png), [Porcelain](screenshots/docker/docker-light-wide.png), [Midnight](screenshots/docker/docker-midnight-wide.png) and their `-compact` versions).
+
 ## Jira board and work item redesign (2026-12-15)
 
 `npm run check`, `npm test` (239 tests, all pass) and `npm run verify:jira` passed. Benchmarks were not run (on request only).

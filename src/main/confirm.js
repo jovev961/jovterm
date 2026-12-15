@@ -87,6 +87,10 @@ const kinds = {
     title: 'Remove image', message: 'Remove the image ' + name + '?',
     detail: 'An image with several tags loses only this tag. Docker refuses images that containers still use.', action: 'Remove',
   }),
+  'docker-compose-down': name => ({
+    title: 'Compose down', message: 'Stop and remove the Compose project ' + name + '?',
+    detail: 'Its containers and networks are removed; volumes and images stay. Up starts it again from its compose files.', action: 'Down',
+  }),
   'github-merge': name => ({
     title: 'Merge pull request', message: 'Merge ' + name + '?',
     detail: 'The change lands on the base branch on GitHub for everyone. It is refused if the branch moved since the list was read.', action: 'Merge',

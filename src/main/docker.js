@@ -10,6 +10,9 @@ const { dockerProbe, dockerCommand } = require('./ssh-exec');
 const idPattern = /^[a-z0-9][a-z0-9_.:/@-]{0,254}$/i;
 const logLimit = 512 * 1024;
 const leaseLimit = 32;
+const pullLimit = 4;
+// A stats row unseen this long belongs to a container that stopped.
+const usageStale = 4000;
 const local = 'local';
 const actions = {
   start: ['start'], stop: ['stop'], restart: ['restart'], pause: ['pause'], unpause: ['unpause'],
@@ -28,12 +31,78 @@ function parseLines(text) {
   return rows;
 }
 
+// `docker ps` joins labels with commas, and a label value may hold commas too (Compose's config_files):
+// a piece that does not start like `key=` continues the previous value.
+function parseLabels(text) {
+  const labels = {};
+  let last;
+  for (const piece of String(text || '').split(',')) {
+    const match = /^([a-z0-9][a-z0-9._-]*)=(.*)$/i.exec(piece);
+    if (match) labels[last = match[1]] = match[2];
+    else if (last) labels[last] += ',' + piece;
+  }
+  return labels;
+}
+
+// A path Docker reported, passed on as one argument value: bounded, one line.
+const validPath = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[\0\r\n]/.test(value);
+
 function container(row) {
+  const labels = parseLabels(row.Labels);
+  const files = String(labels['com.docker.compose.project.config_files'] || '').split(',').filter(validPath);
+  const dir = labels['com.docker.compose.project.working_dir'];
   return {
     id: String(row.ID || ''), name: String(row.Names || '').split(',')[0], image: String(row.Image || ''),
     state: String(row.State || '').toLowerCase(), status: String(row.Status || ''), ports: String(row.Ports || ''),
     created: String(row.RunningFor || row.CreatedAt || ''), command: String(row.Command || '').replace(/^"|"$/g, ''),
-    compose: String(row.Labels || '').match(/com\.docker\.compose\.project=([^,]+)/)?.[1] || null,
+    compose: labels['com.docker.compose.project'] || null,
+    composeDir: validPath(dir) ? dir : null, composeFiles: files.slice(0, 16),
+  };
+}
+
+// Compose projects named by the listed containers, with the folder and files their labels give.
+function composeProjects(rows) {
+  const projects = new Map();
+  for (const row of rows) {
+    if (!row.compose || !validTarget(row.compose)) continue;
+    const project = projects.get(row.compose) || { dir: null, files: [] };
+    project.dir ||= row.composeDir;
+    if (!project.files.length) project.files = row.composeFiles;
+    projects.set(row.compose, project);
+  }
+  return projects;
+}
+
+// The Compose CLI words for one project action. Up needs the compose files; the others find the
+// project's containers by label.
+const composeVerbs = { up: ['up', '-d'], start: ['start'], stop: ['stop'], restart: ['restart'], down: ['down'] };
+function composeArgs(action, name, project) {
+  if (!Object.hasOwn(composeVerbs, action)) throw new Error('Choose a supported Compose action.');
+  const args = ['compose', '-p', name];
+  if (action === 'up') {
+    if (!project?.files?.length) throw new Error('Docker did not record the compose files of ' + name + ', so it cannot be started from here.');
+    if (project.dir) args.push('--project-directory', project.dir);
+    for (const file of project.files) args.push('-f', file);
+  }
+  return [...args, ...composeVerbs[action]];
+}
+
+// An image reference for `docker pull`: [registry[:port]/]path[:tag][@sha256:digest]. It starts with a
+// letter or digit, so it cannot be read as an option.
+const imagePattern = /^(?:[a-z0-9][a-z0-9.-]*(?::\d{1,5})?\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*(?::[a-z0-9_][a-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$/i;
+const validImage = value => typeof value === 'string' && value.length <= 255 && imagePattern.test(value);
+
+// One row of `docker stats --format "{{json .}}"`. The stream redraws with terminal escapes between frames.
+const stripEscapes = text => String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+function statsRow(row) {
+  const [mem, memLimit] = String(row.MemUsage || '').split('/').map(value => value.trim());
+  const percent = value => {
+    const number = Number.parseFloat(String(value || '').replace('%', ''));
+    return Number.isFinite(number) ? number : null;
+  };
+  return {
+    id: String(row.ID || row.Container || ''), cpu: percent(row.CPUPerc), memPct: percent(row.MemPerc),
+    mem: mem || '', memLimit: memLimit || '', net: String(row.NetIO || ''), block: String(row.BlockIO || ''), pids: String(row.PIDs || ''),
   };
 }
 
@@ -61,6 +130,9 @@ function dockerError(error, fallback, host) {
       ? 'NODAEMON: The Docker engine on ' + host + ' is not running, or this user cannot reach it. ' + text
       : 'NODAEMON: The Docker engine is not running. Start Docker Desktop, then retry.');
   }
+  if (/'compose' is not a docker command|unknown command:? "?(docker )?compose|unknown shorthand flag: 'p' in -p/i.test(text)) {
+    return new Error('NOCOMPOSE: The Docker Compose plugin is not installed' + (host ? ' on ' + host : '') + '.');
+  }
   return new Error(text);
 }
 
@@ -74,13 +146,21 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
   const subscriptions = new Map();
   // A remote block's connection lease → host key. Calls name the block's lease to reach its host.
   const remoteBlocks = new Map();
+  // Usage subscriptions → engine key, and running pulls by block lease.
+  const usageLeases = new Map();
+  const pulls = new Map();
   let confirming = false;
 
   function engine(key) {
     let value = engines.get(key);
     if (!value) {
       // Names from the latest listings: actions accept only listed items, and confirmations name them.
-      value = { key, known: { containers: new Map(), images: new Map() }, leases: new Set(), events: undefined, starting: undefined, exitedAt: -Infinity, timer: undefined };
+      value = {
+        key, known: { containers: new Map(), images: new Map(), projects: new Map(), short: new Map() },
+        leases: new Set(), events: undefined, starting: undefined, exitedAt: -Infinity, timer: undefined,
+        // The `docker stats` stream, read only while a visible block shows usage.
+        usage: { leases: new Set(), reader: undefined, starting: undefined, exitedAt: -Infinity, rows: new Map(), buffer: '', timer: undefined, sent: 0 },
+      };
       engines.set(key, value);
     }
     return value;
@@ -122,6 +202,8 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     const item = resolve(target);
     const rows = parseLines((await docker(item, ['ps', '-a', '--no-trunc', '--format', '{{json .}}'])).stdout).map(container).filter(row => validTarget(row.id));
     item.known.containers = new Map(rows.map(row => [row.id, row.name || row.id.slice(0, 12)]));
+    item.known.short = new Map(rows.map(row => [row.id.slice(0, 12), row.id]));
+    item.known.projects = composeProjects(rows);
     return rows;
   });
   handle('docker:images', async target => {
@@ -159,6 +241,88 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     const text = stdout + (stderr ? (stdout ? '\n' : '') + stderr : '');
     return { text: text.slice(-logLimit), truncated: text.length > logLimit };
   });
+  // Up, Start, Stop, Restart or Down for a Compose project from the latest listing. Down asks first;
+  // returns false when the user cancels.
+  handle('docker:compose', async (target, action, name) => {
+    const item = resolve(target);
+    if (!Object.hasOwn(composeVerbs, action)) throw new Error('Choose a supported Compose action.');
+    if (!validTarget(name) || !item.known.projects.has(name)) throw new Error('Refresh the list, then choose the project again.');
+    const args = composeArgs(action, name, item.known.projects.get(name));
+    if (action === 'down') {
+      if (confirming) return false;
+      confirming = true;
+      try {
+        if (!(await confirm('docker-compose-down', name + (item.key === local ? '' : ' on ' + hostName(item))))) return false;
+      } finally {
+        confirming = false;
+      }
+      resolve(target);
+    }
+    await docker(item, args, { timeout: 180000, fallback: 'Docker Compose could not complete the operation.' });
+    return true;
+  });
+
+  // Pulls one image. Progress lines go to the block as `docker:pull-progress`; Cancel stops the CLI.
+  // Resolves true when pulled, false when cancelled.
+  handle('docker:pull', async (target, lease, ref) => {
+    const item = resolve(target);
+    if (!util.isId(lease) || pulls.has(lease)) throw new Error('A pull is already running in this block.');
+    if (pulls.size >= pullLimit) throw new Error('Wait for another pull to finish, then try again.');
+    if (!validImage(ref)) throw new Error('Enter an image name such as nginx:latest.');
+    const file = item.key === local ? await executable() : undefined;
+    return new Promise((done, fail) => {
+      let stderr = '';
+      let latest = '';
+      let timer;
+      let cancelled = false;
+      const progress = chunk => {
+        const lines = stripEscapes(chunk).split(/[\r\n]+/).map(line => line.trim()).filter(Boolean);
+        if (!lines.length) return;
+        latest = lines.at(-1).slice(0, 240);
+        timer ??= setTimeout(() => { timer = undefined; send('docker:pull-progress', { lease, line: latest }); }, 100);
+      };
+      const finish = code => {
+        if (!pulls.has(lease)) return;
+        pulls.delete(lease);
+        clearTimeout(timer);
+        if (code === 0) done(true);
+        else if (cancelled) done(false);
+        else fail(dockerError({ stderr: stderr || latest }, 'Docker could not pull ' + ref + '.', hostName(item)));
+      };
+      let reader;
+      if (item.key === local) {
+        const child = spawn(file, ['pull', ref], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        reader = { stop: () => child.kill() };
+        child.stdout?.on('data', progress);
+        child.stderr?.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4096); });
+        child.on('error', error => { stderr ||= error.message; });
+        child.on('exit', code => finish(code));
+      } else {
+        reader = sshExec.stream(item.key, dockerCommand(['pull', ref]), {
+          onData: progress,
+          onExit: (code, text) => { stderr = String(text || ''); finish(code); },
+        });
+      }
+      pulls.set(lease, { stop() { cancelled = true; reader.stop(); } });
+    });
+  });
+  handle('docker:pull-cancel', lease => { pulls.get(lease)?.stop(); });
+
+  // Resource usage: one `docker stats` stream per engine, shared by the visible blocks that show it.
+  handle('docker:stats-subscribe', async (lease, target) => {
+    if (!util.isId(lease) || (!usageLeases.has(lease) && usageLeases.size >= leaseLimit)) return false;
+    const item = resolve(target);
+    const previous = usageLeases.get(lease);
+    if (previous && previous !== item.key) unsubscribeUsage(lease);
+    usageLeases.set(lease, item.key);
+    item.usage.leases.add(lease);
+    // A host that asks for a password would ask again for the stream.
+    if (item.key !== local && sshExec.askedSecret(item.key)) return false;
+    await startUsage(item);
+    return true;
+  });
+  handle('docker:stats-unsubscribe', lease => unsubscribeUsage(lease));
+
   handle('docker:subscribe', async (lease, target) => {
     if (!util.isId(lease) || (!subscriptions.has(lease) && subscriptions.size >= leaseLimit)) return false;
     const item = resolve(target);
@@ -201,7 +365,9 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     for (const item of engines.values()) {
       if (item.key === local || (open.has(item.key) && sshExec?.hasHost(item.key))) continue;
       stopEvents(item);
+      stopUsage(item);
       for (const lease of item.leases) subscriptions.delete(lease);
+      for (const lease of item.usage.leases) usageLeases.delete(lease);
       engines.delete(item.key);
     }
   }
@@ -259,17 +425,110 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, tools
     }
   }
 
+  function unsubscribeUsage(lease) {
+    const key = usageLeases.get(lease);
+    usageLeases.delete(lease);
+    const item = key && engines.get(key);
+    if (!item) return;
+    item.usage.leases.delete(lease);
+    if (!item.usage.leases.size) stopUsage(item);
+  }
+
+  // `docker stats` without --no-stream prints every running container about once a second. Rows are kept
+  // by container and sent at most once a second, for listed containers only.
+  async function startUsage(item) {
+    const usage = item.usage;
+    if (usage.reader || usage.starting) return usage.starting;
+    usage.starting = (async () => {
+      if (Date.now() - usage.exitedAt < 3000) return;
+      const args = ['stats', '--format', '{{json .}}'];
+      if (item.key === local) {
+        const file = await which('docker');
+        if (!file || !usage.leases.size || usage.reader) return;
+        const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        const reader = { stop: () => child.kill() };
+        usage.reader = reader;
+        child.stdout?.on('data', chunk => readUsage(item, chunk));
+        child.on('error', () => {});
+        child.on('exit', () => usageEnded(item, reader));
+        return;
+      }
+      if (!sshExec.hasHost(item.key) || sshExec.askedSecret(item.key) || !usage.leases.size) return;
+      let reader;
+      reader = sshExec.stream(item.key, dockerCommand(args), {
+        onData: chunk => readUsage(item, chunk),
+        onExit: () => usageEnded(item, reader),
+      });
+      usage.reader = reader;
+    })().finally(() => { usage.starting = undefined; });
+    return usage.starting;
+  }
+
+  function readUsage(item, chunk) {
+    const usage = item.usage;
+    const text = usage.buffer + stripEscapes(chunk);
+    const end = text.lastIndexOf('\n');
+    // A line longer than any stats row is noise; drop it rather than grow.
+    usage.buffer = (end < 0 ? text : text.slice(end + 1)).slice(-65536);
+    if (end < 0) return;
+    const now = Date.now();
+    for (const row of parseLines(text.slice(0, end))) {
+      const value = statsRow(row);
+      const id = item.known.containers.has(value.id) ? value.id : item.known.short.get(value.id.slice(0, 12));
+      if (id) usage.rows.set(id, { ...value, id, seen: now });
+    }
+    if (usage.timer) return;
+    usage.timer = setTimeout(() => {
+      usage.timer = undefined;
+      if (!usage.reader) return;
+      const fresh = Date.now() - usageStale;
+      for (const [id, row] of usage.rows) if (row.seen < fresh) usage.rows.delete(id);
+      usage.sent++;
+      send('docker:stats', { key: item.key, rows: [...usage.rows.values()].map(({ seen, ...row }) => row) });
+    }, usage.sent ? 1000 : 100);
+  }
+
+  function usageEnded(item, reader) {
+    const usage = item.usage;
+    if (usage.reader !== reader) return;
+    usage.reader = undefined;
+    usage.exitedAt = Date.now();
+    clearTimeout(usage.timer);
+    usage.timer = undefined;
+    usage.rows.clear();
+    // Blocks clear their usage columns; the engine's own state shows through the listing.
+    if (usage.leases.size) send('docker:stats', { key: item.key, rows: [], ended: true });
+  }
+
+  function stopUsage(item) {
+    const usage = item.usage;
+    clearTimeout(usage.timer);
+    usage.timer = undefined;
+    usage.buffer = '';
+    usage.rows.clear();
+    usage.sent = 0;
+    if (usage.reader) {
+      const reader = usage.reader;
+      usage.reader = undefined;
+      reader.stop();
+    }
+  }
+
   return {
     stopAll() {
-      for (const item of engines.values()) stopEvents(item);
+      for (const item of engines.values()) { stopEvents(item); stopUsage(item); }
+      for (const pull of pulls.values()) pull.stop();
+      pulls.clear();
       engines.clear();
       subscriptions.clear();
+      usageLeases.clear();
       for (const lease of remoteBlocks.keys()) sshExec?.release(lease);
       remoteBlocks.clear();
     },
     stats: () => ({
       leases: subscriptions.size, eventsProcess: Boolean(engines.get(local)?.events),
       engines: engines.size, remoteBlocks: remoteBlocks.size, readers: [...engines.values()].filter(item => item.events).length,
+      usageLeases: usageLeases.size, usageReaders: [...engines.values()].filter(item => item.usage.reader).length, pulls: pulls.size,
     }),
   };
 };
@@ -278,3 +537,8 @@ module.exports.container = container;
 module.exports.image = image;
 module.exports.validTarget = validTarget;
 module.exports.dockerError = dockerError;
+module.exports.parseLabels = parseLabels;
+module.exports.composeArgs = composeArgs;
+module.exports.validImage = validImage;
+module.exports.statsRow = statsRow;
+module.exports.stripEscapes = stripEscapes;
