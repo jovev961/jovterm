@@ -525,3 +525,32 @@ test('remote builds take an absolute host path and merge stderr into the stream'
   streams[0].handlers.onExit(0, '');
   assert.equal((await built).built, true);
 });
+
+test('Docker contexts: listed from the CLI, every call and reader prefixed, separate engines, missing ones named', async () => {
+  const { call, runs, children, docker } = service({
+    outputs: {
+      context: [{ Name: 'default', Current: true, DockerEndpoint: 'npipe:////./pipe/docker_engine' },
+        { Name: 'lab-tls', Current: false, Description: 'Lab', DockerEndpoint: 'tcp://10.0.0.5:2376' }, { Name: '-bad' }].map(row => JSON.stringify(row)).join('\n'),
+      '--context': args => args[1] === 'gone' ? Object.assign(new Error('exit 1'), { stderr: 'context "gone" does not exist' }) : containerRow('c9', 'api'),
+    },
+  });
+  assert.deepEqual(await call('docker:contexts'), [
+    { name: 'default', description: '', endpoint: 'npipe:////./pipe/docker_engine', current: true },
+    { name: 'lab-tls', description: 'Lab', endpoint: 'tcp://10.0.0.5:2376', current: false },
+  ]);
+  for (const context of ['-H', '--host=x', '', 'a b', 42]) await assert.rejects(call('docker:containers', { context }), /valid Docker context/);
+  const rows = await call('docker:containers', { context: 'lab-tls' });
+  assert.deepEqual(rows.map(row => row.id), ['c9']);
+  assert.deepEqual(runs.at(-1), ['--context', 'lab-tls', 'ps', '-a', '--no-trunc', '--format', '{{json .}}']);
+  // Items listed on a context are not items of the default engine.
+  await assert.rejects(call('docker:action', null, 'start', 'c9'), /Refresh the list/);
+  assert.equal(await call('docker:action', { context: 'lab-tls' }, 'remove', 'c9'), true);
+  assert.deepEqual(runs.slice(-2), [['confirm', 'docker-remove', 'api on context lab-tls'], ['--context', 'lab-tls', 'rm', '-f', 'c9']]);
+  await call('docker:subscribe', lease(1), { context: 'lab-tls' });
+  await call('docker:subscribe', lease(2), null);
+  assert.deepEqual(children.map(child => child.args), [['--context', 'lab-tls', 'events', '--format', '{{.Type}}'], ['events', '--format', '{{.Type}}']]);
+  call('docker:unsubscribe', lease(1));
+  call('docker:unsubscribe', lease(2));
+  assert.equal(docker.stats().readers, 0);
+  await assert.rejects(call('docker:containers', { context: 'gone' }), /^Error: NOCONTEXT: /);
+});

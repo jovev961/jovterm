@@ -32,9 +32,11 @@ function registerDockerWidget() {
   registerWidget('docker', {
     label: 'Docker', short: 'docker', icon: 'docker', contexts: ['local', 'ssh'], settings: true,
     contextFor: fileContext,
-    heading: config => [config.remote ? 'Docker · ' + config.remote.name : 'Docker', 'docker'],
+    heading: config => [config.remote ? 'Docker · ' + config.remote.name : config.context ? 'Docker · ' + config.context : 'Docker', 'docker'],
     validate: config => ({
       ...(sshRemote(config?.remote) ? { remote: sshRemote(config.remote) } : {}),
+      // A Docker context of this PC's CLI: another engine, such as a remote TCP or TLS daemon.
+      ...(!sshRemote(config?.remote) && dockerContextName(config?.context) ? { context: config.context } : {}),
       view: dockerViewNames.includes(config?.view) ? config.view : 'containers',
       showStopped: config?.showStopped !== false,
       groupCompose: config?.groupCompose !== false,
@@ -50,6 +52,7 @@ function registerDockerWidget() {
   });
 }
 
+const dockerContextName = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
 const dockerBuildText = (value, limit) => typeof value === 'string' && value.length <= limit && !/[\0-\x1f]/.test(value) ? value.trim() : '';
 
 function dockerRecord(config) {
@@ -57,24 +60,26 @@ function dockerRecord(config) {
   return widgetRecord('docker', validated, fileContext(validated));
 }
 
-function openDockerWidget(tab, view, remote) {
-  return addWidget(tab, dockerRecord({ ...(view ? { view } : {}), ...(remote ? { remote } : {}) }));
+function openDockerWidget(tab, view, remote, context) {
+  return addWidget(tab, dockerRecord({ ...(view ? { view } : {}), ...(remote ? { remote } : {}), ...(context ? { context } : {}) }));
 }
 
 // The engine a block talks to. On this PC calls go straight to main; on an SSH host each call first opens
 // this block's lease on the host (once), and the lease ends with the block. `key` names the engine in
 // change events: 'local' or the host's key.
-function dockerService(remote, signal) {
+function dockerService(remote, signal, context) {
   if (!remote) {
+    // This PC's default engine, or one of its CLI's Docker contexts.
+    const target = context ? { context } : null;
     return {
-      key: 'local', remote: null, connect: async () => null,
-      containers: () => window.jov.dockerContainers(null), images: () => window.jov.dockerImages(null),
-      volumes: () => window.jov.dockerVolumes(null), networks: () => window.jov.dockerNetworks(null), volumeSizes: () => window.jov.dockerVolumeSizes(null),
-      create: (kind, name, options) => window.jov.dockerCreate(null, kind, name, options), prune: kind => window.jov.dockerPrune(null, kind),
-      action: (action, id) => window.jov.dockerAction(null, action, id), logs: (id, tail) => window.jov.dockerLogs(null, id, tail),
-      compose: (action, project) => window.jov.dockerCompose(null, action, project), pull: (lease, ref) => window.jov.dockerPull(null, lease, ref),
-      build: (lease, request) => window.jov.dockerBuild(null, lease, request),
-      subscribe: lease => window.jov.dockerSubscribe(lease, null), usage: lease => window.jov.dockerStatsSubscribe(lease, null),
+      key: context ? 'context:' + context : 'local', remote: null, context, connect: async () => null,
+      containers: () => window.jov.dockerContainers(target), images: () => window.jov.dockerImages(target),
+      volumes: () => window.jov.dockerVolumes(target), networks: () => window.jov.dockerNetworks(target), volumeSizes: () => window.jov.dockerVolumeSizes(target),
+      create: (kind, name, options) => window.jov.dockerCreate(target, kind, name, options), prune: kind => window.jov.dockerPrune(target, kind),
+      action: (action, id) => window.jov.dockerAction(target, action, id), logs: (id, tail) => window.jov.dockerLogs(target, id, tail),
+      compose: (action, project) => window.jov.dockerCompose(target, action, project), pull: (lease, ref) => window.jov.dockerPull(target, lease, ref),
+      build: (lease, request) => window.jov.dockerBuild(target, lease, request),
+      subscribe: lease => window.jov.dockerSubscribe(lease, target), usage: lease => window.jov.dockerStatsSubscribe(lease, target),
     };
   }
   const lease = crypto.randomUUID();
@@ -115,14 +120,15 @@ function dockerCommand(action) {
 // Docker reports errors as text; main prefixes the two it can name.
 function dockerProblem(error) {
   const text = errorText(error);
-  const code = /^(NODOCKER|NODAEMON|NOCOMPOSE): /.exec(text)?.[1];
+  const code = /^(NODOCKER|NODAEMON|NOCOMPOSE|NOCONTEXT): /.exec(text)?.[1];
   return { code, text: code ? text.slice(code.length + 2) : text };
 }
 
 function initializeDocker({ tab, pane, record, signal }) {
   const config = record.config;
   const remote = config.remote;
-  const service = dockerService(remote, signal);
+  const context = config.context;
+  const service = dockerService(remote, signal, context);
   pane.classList.add('docker-block');
   const host = uiElement('div', 'docker-widget');
   const panel = widgetPanel(pane, 'Docker settings');
@@ -143,15 +149,15 @@ function initializeDocker({ tab, pane, record, signal }) {
   search.spellcheck = false;
   const searchField = uiElement('label', 'pane-search');
   searchField.append(icon('search'), search);
-  // Over SSH a chip names the host; on This PC the connection choice is a plain header tool.
-  const connection = remote ? connectionChip(remote, chip => connectionMenu(chip)) : toolButton('laptop', 'Connection: This PC', () => connectionMenu());
-  if (remote) pane.querySelector('.pane-title').after(connection, switcher, searchField);
+  // Over SSH or on a Docker context a chip names the engine; on This PC the connection choice is a plain header tool.
+  const connection = remote ? connectionChip(remote, chip => connectionMenu(chip)) : context ? contextChip() : toolButton('laptop', 'Connection: This PC', () => connectionMenu());
+  if (remote || context) pane.querySelector('.pane-title').after(connection, switcher, searchField);
   else pane.querySelector('.pane-title').after(switcher, searchField);
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
   const pullTool = toolButton('fetch', 'Pull Image…', () => showPull());
   const createTool = toolButton('plus', 'New Volume…', () => showCreate());
   const buildTool = toolButton('build', 'Build Image…', () => showBuild());
-  paneTools(pane).append(pullTool, buildTool, createTool, ...(remote ? [] : [connection]), refresh, panel.button);
+  paneTools(pane).append(pullTool, buildTool, createTool, ...(remote || context ? [] : [connection]), refresh, panel.button);
 
   const stoppedSwitch = uiSwitch('Show stopped containers', config.showStopped, value => {
     config.showStopped = value;
@@ -170,7 +176,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     rebuild(false);
   }, 'CPU and memory of running containers, read while this block is in view.');
   panel.element.append(stoppedSwitch, composeSwitch, usageSwitch,
-    uiActions(button('Connection…', () => connectionMenu(panel.button), 'This PC or an SSH profile')),
+    uiActions(button('Connection…', () => connectionMenu(panel.button), 'This PC, an SSH profile or a Docker context')),
     uiSetting('Clean up', uiActions(
       button('Prune Volumes…', () => prune('volumes'), 'Remove every volume no container uses'),
       button('Prune Networks…', () => prune('networks'), 'Remove every network no container is attached to'),
@@ -219,6 +225,8 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (item?.kind !== 'container') return;
     openCommands({ name: item.row.name, container: { id: item.row.name || item.row.id, shell: config.shell }, ...(remote ? { remote } : {}) });
   }, 'Save a command that runs in this container');
+  // Saved commands run on this PC or an SSH host, not on a Docker context.
+  newCommand.hidden = Boolean(context);
   shellRow.append(shellSelect, openShell, newCommand);
   const logs = uiElement('div', 'docker-logs');
   const logHead = uiElement('div', 'docker-logs-head');
@@ -503,6 +511,13 @@ function initializeDocker({ tab, pane, record, signal }) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker CLI not found on ' + remote.name, detail: 'Install Docker on the host, or put docker on the login shell’s PATH, then choose Retry.', actions: [retry] });
       } else if (problem.code === 'NODOCKER') {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker CLI not found', detail: 'Install Docker Desktop or put docker.exe on PATH, then restart JovTerm.' });
+      } else if (problem.code === 'NOCONTEXT') {
+        const local = button('Use This PC', () => connectionMenuChoice());
+        local.className = 'primary';
+        state.show({ symbol: 'docker', tone: 'error', title: 'Docker context ' + context + ' not found', detail: 'Create it with docker context create, or switch this block to This PC.',
+          actions: [local, button('Retry', () => load(true))] });
+      } else if (problem.code === 'NODAEMON' && context) {
+        state.show({ symbol: 'docker', tone: 'error', title: 'Engine of context ' + context + ' unreachable', detail: problem.text.replace(/^The Docker engine on context \S+ is not running, or this user cannot reach it\. /, ''), actions: [retry] });
       } else if (problem.code === 'NODAEMON' && remote) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine unavailable on ' + remote.name, detail: 'Start the engine there, or add this user to the docker group, then choose Retry.', actions: [retry] });
       } else if (problem.code === 'NODAEMON') {
@@ -790,16 +805,53 @@ function initializeDocker({ tab, pane, record, signal }) {
     const item = selectedItem();
     if (item?.kind !== 'container' || item.row.state !== 'running') return;
     layoutChanged();
-    addTerminal(tab, 'horizontal', { profile: 'powershell', ...(remote ? { remote } : {}), container: { id: item.row.id, name: item.row.name || item.row.id.slice(0, 12), shell: config.shell } });
+    addTerminal(tab, 'horizontal', { profile: 'powershell', ...(remote ? { remote } : {}),
+      container: { id: item.row.id, name: item.row.name || item.row.id.slice(0, 12), shell: config.shell, ...(context ? { context } : {}) } });
   }
 
-  // This PC or an SSH profile: switching puts a new Docker block in this one's place.
-  function connectionMenu(anchor) {
-    showConnectionMenu(anchor?.isConnected ? anchor : panel.button, remote, choice => {
-      if ((choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
-      const { remote: _, ...settings } = config;
-      replaceWidget(tab, pane, dockerRecord({ ...settings, ...(choice ? { remote: choice } : {}) }));
+  // Moves this block back to This PC's default engine.
+  function connectionMenuChoice() {
+    const { remote: _, context: __, ...rest } = config;
+    replaceWidget(tab, pane, dockerRecord(rest));
+  }
+
+  // The chip of a block on a Docker context.
+  function contextChip() {
+    const chip = uiElement('button', 'connection-chip');
+    chip.type = 'button';
+    chip.dataset.tooltip = 'On the Docker context ' + context + '. Choose another connection.';
+    chip.setAttribute('aria-label', 'Connection: Docker context ' + context);
+    chip.append(icon('docker'), uiElement('span', '', context));
+    chip.onclick = () => connectionMenu(chip);
+    return chip;
+  }
+
+  // This PC, an SSH profile or a Docker context: switching puts a new Docker block in this one's place.
+  // Contexts are read from the CLI each time the menu opens, for at most a few seconds.
+  let contextsRead;
+  async function connectionMenu(anchor) {
+    const target = anchor?.isConnected ? anchor : panel.button;
+    let contexts = [];
+    try {
+      contextsRead ||= Promise.race([window.jov.dockerContexts(), new Promise(done => setTimeout(() => done([]), 3000))]);
+      contexts = await contextsRead;
+    } catch {}
+    contextsRead = undefined;
+    if (signal.aborted || !target.isConnected) return;
+    const replace = settings => {
+      const { remote: _, context: __, ...rest } = config;
+      replaceWidget(tab, pane, dockerRecord({ ...rest, ...settings }));
+    };
+    // The default context and the CLI's current one are This PC.
+    const extra = contexts.filter(row => row.name !== 'default' && !row.current).map(row => {
+      const node = actionRow('docker', row.name, () => { if (row.name !== context) replace({ context: row.name }); }, row.endpoint || row.description);
+      if (row.name === context) node.setAttribute('aria-current', 'true');
+      return node;
     });
+    showConnectionMenu(target, remote, choice => {
+      if (!context && (choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
+      replace(choice ? { remote: choice } : {});
+    }, { extra, away: Boolean(context) });
   }
 
   // Reads the list for the current view. Replies for an older request or a hidden block are dropped.

@@ -85,6 +85,10 @@ function remoteContainerCommandLaunch(profile, id, shell, command) {
   return [path.join(system, 'System32/OpenSSH/ssh.exe'), ['-t', ...sshArgs(profile), 'exec ' + words.map(posixQuote).join(' ')]];
 }
 
+function validContext(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
+}
+
 function validContainer(value) {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value);
 }
@@ -185,12 +189,14 @@ module.exports = function registerTerminals({ handle, send }) {
       return commandLaunch(options.profile, options.command);
     }
     if (options.container) {
-      const { id, shell } = options.container;
+      const { id, shell, context } = options.container;
       if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
+      // A container on another engine of this PC's CLI: its Docker context goes first.
+      if (context !== undefined && (options.ssh || !validContext(context))) throw new Error('Choose a valid Docker context.');
       if (options.ssh) return remoteContainerLaunch(options.ssh, id, shell);
       const docker = await which('docker');
       if (!docker) throw new Error('Docker CLI was not found on PATH.');
-      return [docker, ['exec', '-it', id, shell]];
+      return [docker, [...(context ? ['--context', context] : []), 'exec', '-it', id, shell]];
     }
     if (options.ssh) return [path.join(system, 'System32/OpenSSH/ssh.exe'), sshArgs(options.ssh)];
     if (!Object.hasOwn(profiles, options.profile)) throw new Error('Unknown shell profile.');

@@ -127,8 +127,10 @@ contextBridge.exposeInMainWorld('jov', {
     return () => ipcRenderer.removeListener('git:console', listener);
   },
   sshConfigHosts: () => ipcRenderer.invoke('ssh:config-hosts'),
-  // `target` is null for this PC, or a block's lease from dockerSshConnect for an SSH host.
+  // `target` is null for this PC, { context } for one of its CLI's Docker contexts, or a block's lease from
+  // dockerSshConnect for an SSH host.
   dockerInfo: target => ipcRenderer.invoke('docker:info', target ?? null),
+  dockerContexts: () => ipcRenderer.invoke('docker:contexts'),
   dockerContainers: target => ipcRenderer.invoke('docker:containers', target ?? null),
   dockerImages: target => ipcRenderer.invoke('docker:images', target ?? null),
   dockerVolumes: target => ipcRenderer.invoke('docker:volumes', target ?? null),

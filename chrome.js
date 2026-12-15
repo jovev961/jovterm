@@ -188,19 +188,22 @@ function actionRow(name, label, action, detail) {
 
 // This PC and the SSH profiles, shared by every block that can switch connection (Explorer, Git,
 // Terminal). `remote` is the block's current profile copy; `choose` gets a validated copy or undefined.
-function showConnectionMenu(anchor, remote, choose) {
-  const current = remote ? sshFileKey(remote) : '';
+// `options.extra` adds rows after the SSH profiles (the Docker block's contexts); `options.away` says the block
+// is on none of the listed choices, so This PC is not marked and choosing it switches.
+function showConnectionMenu(anchor, remote, choose, options = {}) {
+  const current = options.away ? null : remote ? sshFileKey(remote) : '';
   const rows = [];
   const add = (symbol, label, key, action, detail) => {
     const row = actionRow(symbol, label, action, detail);
     if (key === current) row.setAttribute('aria-current', 'true');
     rows.push(row);
   };
-  add('laptop', 'This PC', '', () => { if (current) choose(undefined); });
+  add('laptop', 'This PC', '', () => { if (current !== '') choose(undefined); });
   for (const profile of sshProfiles) {
     const choice = sshRemote(profile);
     if (choice) add('remote', choice.name, sshFileKey(choice), () => { if (sshFileKey(choice) !== current) choose(choice); }, (choice.user ? choice.user + '@' : '') + choice.host);
   }
+  if (options.extra?.length) rows.push(...options.extra);
   rows.push(actionRow('settings', 'Manage SSH Profiles…', () => openSsh()));
   const box = anchor.getBoundingClientRect();
   showMenu($('widget-menu'), rows, box.left, box.bottom + 2);

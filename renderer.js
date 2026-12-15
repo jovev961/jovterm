@@ -562,8 +562,10 @@ function terminalConfig(value) {
   }
   if (value?.container && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value.container.id) && containerShells.includes(value.container.shell)) {
     // A shell inside a Docker container, on this PC or (with remote) on an SSH host. Only its id, name and shell are kept.
-    const { id, name, shell } = value.container;
+    const { id, name, shell, context } = value.container;
     config.container = { id, name: typeof name === 'string' && name ? name.slice(0, 255) : id.slice(0, 12), shell };
+    // A container on a Docker context of this PC's CLI (never with an SSH host).
+    if (!config.remote && typeof context === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(context)) config.container.context = context;
   }
   return config;
 }
@@ -571,6 +573,7 @@ function terminalConfig(value) {
 function terminalContext(config) {
   if (config.container && config.remote) return executionContext('container', (config.remote.host + '/' + config.container.id).slice(0, 255));
   if (config.remote) return executionContext('ssh', config.remote.host);
+  if (config.container?.context) return executionContext('container', (config.container.context + '/' + config.container.id).slice(0, 255));
   return config.container ? executionContext('container', config.container.id) : executionContext('local');
 }
 
@@ -882,7 +885,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     session.state = 'Starting';
     describe();
     started = window.jov.start(id, { profile, command, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
-      container: container && { id: container.id, shell: container.shell } }).then(directory => {
+      container: container && { id: container.id, shell: container.shell, ...(container.context ? { context: container.context } : {}) } }).then(directory => {
       if (signal.aborted) return;
       updateDirectory(session.directory || directory || '');
       if (!away && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));

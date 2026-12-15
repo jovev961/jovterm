@@ -209,6 +209,17 @@ function parseBuildArgs(value) {
   });
 }
 
+// A Docker context name as the CLI allows it; it cannot start with a dash.
+const validContext = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
+
+// One row of `docker context ls`. Endpoints are shown, never used: the CLI resolves them itself.
+function contextRow(row) {
+  return {
+    name: String(row.Name || ''), description: String(row.Description || '').slice(0, 200),
+    endpoint: String(row.DockerEndpoint || '').slice(0, 300), current: row.Current === true || String(row.Current) === 'true',
+  };
+}
+
 function validTarget(value) {
   return typeof value === 'string' && idPattern.test(value);
 }
@@ -220,6 +231,9 @@ function dockerError(error, fallback, host) {
     return new Error(host
       ? 'NODAEMON: The Docker engine on ' + host + ' is not running, or this user cannot reach it. ' + text
       : 'NODAEMON: The Docker engine is not running. Start Docker Desktop, then retry.');
+  }
+  if (/context "?[^"\s]*"?\s*(?:does not exist|not found)/i.test(text)) {
+    return new Error('NOCONTEXT: ' + text);
   }
   if (/'compose' is not a docker command|unknown command:? "?(docker )?compose|unknown shorthand flag: 'p' in -p/i.test(text)) {
     return new Error('NOCOMPOSE: The Docker Compose plugin is not installed' + (host ? ' on ' + host : '') + '.');
@@ -257,18 +271,30 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
     return value;
   }
 
-  // `target` is null for this PC, otherwise the connection lease of a block on an SSH host.
+  // `target` is null for this PC, { context } for a Docker context of this PC's CLI, otherwise the
+  // connection lease of a block on an SSH host.
   function resolve(target) {
     if (target == null) return engine(local);
+    if (typeof target === 'object') {
+      if (!validContext(target.context)) throw new Error('Choose a valid Docker context.');
+      if (!engines.has('context:' + target.context) && engines.size >= leaseLimit * 2) throw new Error('Close some Docker blocks, then try again.');
+      const item = engine('context:' + target.context);
+      item.context = target.context;
+      return item;
+    }
     const key = util.isId(target) ? remoteBlocks.get(target) : undefined;
     if (!key || !sshExec?.hasHost(key)) throw new Error('Not connected to this SSH host. Choose Retry to connect again.');
     return engine(key);
   }
 
-  // Words in front of every local CLI call for an engine (a Docker context, in a later slice: none yet).
-  const cliPrefix = () => [];
+  // Engines reached through this PC's CLI: the default one and Docker contexts. A context's name goes in
+  // front of every call; the name pattern keeps it from being read as an option.
+  const onThisPC = item => item.key === local || Boolean(item.context);
+  const cliPrefix = item => (item.context ? ['--context', item.context] : []);
 
-  const hostName = item => (item.key === local ? undefined : sshExec.nameOf(item.key) || item.key);
+  // Names the engine in messages: nothing for this PC, the context, or the SSH host.
+  const hostName = item => (item.key === local ? undefined : item.context ? 'context ' + item.context : sshExec.nameOf(item.key) || item.key);
+  const onName = item => (item.key === local ? '' : ' on ' + hostName(item));
 
   async function executable() {
     const file = await which('docker');
@@ -279,14 +305,19 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   async function docker(item, args, options = {}) {
     const limits = { timeout: options.timeout ?? 20000, maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024 };
     try {
-      if (item.key !== local) return await sshExec.docker(item.key, args, limits);
-      return await run(await executable(), args, limits);
+      if (!onThisPC(item)) return await sshExec.docker(item.key, args, limits);
+      return await run(await executable(), [...cliPrefix(item), ...args], limits);
     } catch (error) {
       if (/^NODOCKER: /.test(error.message)) throw error;
       throw dockerError(error, options.fallback || 'Docker could not complete the operation.', hostName(item));
     }
   }
 
+  // The CLI's contexts on this PC: other engines (remote TCP or TLS, SSH, Colima…) a block can target.
+  handle('docker:contexts', async () => {
+    const { stdout } = await docker(engine(local), ['context', 'ls', '--format', '{{json .}}'], { timeout: 10000 });
+    return parseLines(stdout).map(contextRow).filter(row => validContext(row.name)).slice(0, 64);
+  });
   handle('docker:info', async target => {
     const { stdout } = await docker(resolve(target), ['version', '--format', '{{json .}}'], { timeout: 10000 });
     const value = JSON.parse(stdout);
@@ -360,7 +391,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
     if (action === 'remove-network' && builtinNetworks.has(id)) throw new Error('Docker’s own networks cannot be removed.');
     const list = item.known[actionList[action] || 'containers'];
     if (!validTarget(id) || !list.has(id)) throw new Error('Refresh the list, then choose the item again.');
-    if (Object.hasOwn(removals, action) && !(await ask(item, target, removals[action], list.get(id) + (item.key === local ? '' : ' on ' + hostName(item))))) return false;
+    if (Object.hasOwn(removals, action) && !(await ask(item, target, removals[action], list.get(id) + onName(item)))) return false;
     await docker(item, [...actions[action], id], { timeout: 60000 });
     return true;
   });
@@ -392,7 +423,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
     if (!Object.hasOwn(composeVerbs, action)) throw new Error('Choose a supported Compose action.');
     if (!validTarget(name) || !item.known.projects.has(name)) throw new Error('Refresh the list, then choose the project again.');
     const args = composeArgs(action, name, item.known.projects.get(name));
-    if (action === 'down' && !(await ask(item, target, 'docker-compose-down', name + (item.key === local ? '' : ' on ' + hostName(item))))) return false;
+    if (action === 'down' && !(await ask(item, target, 'docker-compose-down', name + onName(item)))) return false;
     await docker(item, args, { timeout: 180000, fallback: 'Docker Compose could not complete the operation.' });
     return true;
   });
@@ -403,7 +434,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   async function runJob(item, lease, args, { merge = false, timeout = 0 } = {}) {
     if (!util.isId(lease) || jobs.has(lease)) throw new Error('Another pull or build is running in this block.');
     if (jobs.size >= jobLimit) throw new Error('Wait for another pull or build to finish, then try again.');
-    const file = item.key === local ? await executable() : undefined;
+    const file = onThisPC(item) ? await executable() : undefined;
     if (jobs.has(lease) || jobs.size >= jobLimit) throw new Error('Wait for another pull or build to finish, then try again.');
     return new Promise(done => {
       let log = '';
@@ -429,7 +460,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
         done({ ok: code === 0 && !cancelled, cancelled: cancelled && !expired, expired, log, error: stderr || latest });
       };
       let reader;
-      if (item.key === local) {
+      if (onThisPC(item)) {
         const child = spawn(file, [...cliPrefix(item), ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
         reader = { stop: () => child.kill() };
         child.stdout?.on('data', output);
@@ -486,7 +517,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
     const pairs = parseBuildArgs(request.args);
     let dir;
     let file = typeof request.file === 'string' ? request.file.trim() : '';
-    if (item.key === local) {
+    if (onThisPC(item)) {
       if (!grants || typeof request.dir !== 'string' || !path.isAbsolute(request.dir)) throw new Error('Choose the folder to build with Browse.');
       dir = await grants.check(request.dir);
       if (file) {
@@ -523,7 +554,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
     usageLeases.set(lease, item.key);
     item.usage.leases.add(lease);
     // A host that asks for a password would ask again for the stream.
-    if (item.key !== local && sshExec.askedSecret(item.key)) return false;
+    if (!onThisPC(item) && sshExec.askedSecret(item.key)) return false;
     await startUsage(item);
     return true;
   });
@@ -569,7 +600,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   function forgetClosedHosts() {
     const open = new Set(remoteBlocks.values());
     for (const item of engines.values()) {
-      if (item.key === local || (open.has(item.key) && sshExec?.hasHost(item.key))) continue;
+      if (onThisPC(item) || (open.has(item.key) && sshExec?.hasHost(item.key))) continue;
       stopEvents(item);
       stopUsage(item);
       for (const lease of item.leases) subscriptions.delete(lease);
@@ -584,11 +615,11 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
       // A reader that exited by itself is started again after a few seconds at the earliest, so a
       // failing engine cannot cause a respawn loop; Refresh still reads.
       if (Date.now() - item.exitedAt < 3000) return;
-      if (item.key === local) {
+      if (onThisPC(item)) {
         const file = await which('docker');
         // Every lease may have been released while the CLI was being located.
         if (!file || !item.leases.size || item.events) return;
-        const child = spawn(file, ['events', '--format', '{{.Type}}'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        const child = spawn(file, [...cliPrefix(item), 'events', '--format', '{{.Type}}'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
         const reader = { stop: () => child.kill() };
         item.events = reader;
         child.stdout?.on('data', () => changed(item));
@@ -648,10 +679,10 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
     usage.starting = (async () => {
       if (Date.now() - usage.exitedAt < 3000) return;
       const args = ['stats', '--format', '{{json .}}'];
-      if (item.key === local) {
+      if (onThisPC(item)) {
         const file = await which('docker');
         if (!file || !usage.leases.size || usage.reader) return;
-        const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        const child = spawn(file, [...cliPrefix(item), ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
         const reader = { stop: () => child.kill() };
         usage.reader = reader;
         child.stdout?.on('data', chunk => readUsage(item, chunk));
@@ -753,4 +784,6 @@ module.exports.volumeUsers = volumeUsers;
 module.exports.createArgs = createArgs;
 module.exports.volumeSizes = volumeSizes;
 module.exports.parseBuildArgs = parseBuildArgs;
+module.exports.validContext = validContext;
+module.exports.contextRow = contextRow;
 module.exports.stripEscapes = stripEscapes;

@@ -48,6 +48,15 @@ const fake = {
   which: async () => mode === 'nodocker' ? null : 'C:\\fake\\docker.exe',
   run: async (file, args) => {
     ran.push(args.join(' '));
+    // Docker contexts: `lab-tls` reaches the same scripted engine; `gone` does not exist.
+    if (args[0] === '--context') {
+      if (args[1] === 'gone') throw Object.assign(new Error('exit 1'), { stderr: 'context "gone" does not exist' });
+      args = args.slice(2);
+    }
+    if (args[0] === 'context') {
+      return { stdout: [{ Name: 'default', Current: true, DockerEndpoint: 'npipe:////./pipe/docker_engine' },
+        { Name: 'lab-tls', Current: false, Description: 'Lab engine', DockerEndpoint: 'tcp://10.0.0.5:2376' }].map(row => JSON.stringify(row)).join('\n'), stderr: '' };
+    }
     if (mode === 'nodaemon') throw Object.assign(new Error('exit 1'), { stderr: 'error during connect: this error may indicate that the docker daemon is not running' });
     const [verb] = args;
     const target = args.at(-1);
@@ -112,6 +121,7 @@ const fake = {
     child.args = args;
     child.killed = false;
     child.kill = () => { child.killed = true; setImmediate(() => child.emit('exit', null)); };
+    if (args[0] === '--context') args = args.slice(2);
     if (args[0] === 'pull') {
       reader.pulls.push(child);
       return child;
@@ -458,6 +468,44 @@ require.cache[modulePath].exports = options => {
         await shot('docker-shell');
         await js('closePane(active, shellPane)');
 
+        // Docker contexts: the connection menu lists them; a context block reads through `--context` and its own readers.
+        await js(`dockerPane.querySelector('.pane-tools [data-icon="laptop"]').click()`);
+        await until(() => js('Array.from(document.querySelectorAll("#widget-menu button")).some(node => node.textContent.includes("lab-tls"))'));
+        assert.match(await js('$("widget-menu").textContent'), /lab-tls.*tcp:\/\/10\.0\.0\.5:2376/s);
+        assert.doesNotMatch(await js('$("widget-menu").textContent'), /default/);
+        await shot('docker-context-menu');
+        await js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.includes("lab-tls")).click()`);
+        await until(() => js('active.page.querySelector(".pane.docker-block .connection-chip")?.textContent === "lab-tls"'));
+        await js('window.contextPane = active.page.querySelector(".pane.docker-block"); 0');
+        await until(() => js('contextPane.querySelectorAll(".docker-row:not([hidden])").length > 0'));
+        assert.ok(ran.includes('--context lab-tls ps -a --no-trunc --format {{json .}}'));
+        await until(() => reader.children.some(child => child.args[0] === '--context' && child.args[2] === 'events' && !child.killed));
+        assert.equal(await js('contextPane.querySelector(".pane-title > span").textContent'), 'Docker · lab-tls');
+        assert.deepEqual(await js('workspaceWidgets.get(contextPane).serialize().config.context'), 'lab-tls');
+        await js(`Array.from(contextPane.querySelectorAll('.docker-row:not([hidden])')).find(row => row.textContent.includes('web')).click()`);
+        assert.equal(await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'New Command…').hidden`), true);
+        await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'Open Shell').click()`);
+        await until(() => js('workspaceWidgets.get(active.current)?.record.context?.kind === "container"'));
+        assert.equal(await js('workspaceWidgets.get(active.current).serialize().config.container.context'), 'lab-tls');
+        assert.equal(await js('workspaceWidgets.get(active.current).record.context.reference'), 'lab-tls/' + hex('web'));
+        await js('closePane(active, active.current)');
+        await shot('docker-context');
+        // A context that no longer exists says so and offers This PC.
+        await js('window.gonePane = openDockerWidget(active, null, null, "gone"); 0');
+        await until(() => js('gonePane.querySelector(".widget-state:not([hidden])")?.textContent.includes("Docker context gone not found")'));
+        await shot('docker-context-missing');
+        await js(`Array.from(gonePane.querySelectorAll('.widget-state button')).find(node => node.textContent === 'Use This PC').click()`);
+        await until(() => js('!gonePane.isConnected'));
+        await js('closePane(active, active.current)');
+        // Back to This PC for the rest.
+        await js(`focusPane(active, contextPane); contextPane.querySelector('.connection-chip').click()`);
+        await until(() => js('Array.from(document.querySelectorAll("#widget-menu button")).some(node => node.textContent.includes("This PC"))'));
+        await js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.includes("This PC")).click()`);
+        await until(() => js('!contextPane.isConnected && active.page.querySelector(".pane.docker-block") && !active.page.querySelector(".pane.docker-block .connection-chip")'));
+        await js('window.dockerPane = active.page.querySelector(".pane.docker-block"); 0');
+        await until(async () => (await rows()).length > 0);
+        await until(() => !reader.children.some(child => child.args[0] === '--context' && !child.killed));
+
         // Themes, wide and compact.
         await js('closePane(active, active.page.querySelector("[data-terminal]")); focusPane(active, dockerPane)');
         await click('db');
@@ -515,7 +563,7 @@ require.cache[modulePath].exports = options => {
         assert.equal(docker.stats().eventsProcess, false);
         await js('closePane(active, missingPane)');
         await until(() => docker.stats().leases === 0);
-        console.log('PASS docker listing, compose groups and project actions, usage, pull, build, volumes, networks, prune, actions, confirmations, logs, shell, states, themes, leases');
+        console.log('PASS docker listing, compose groups and project actions, usage, pull, build, volumes, contexts, networks, prune, actions, confirmations, logs, shell, states, themes, leases');
         win.close();
       } catch (error) {
         console.error(error);
