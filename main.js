@@ -160,8 +160,6 @@ const git = registerGit({
 const docker = registerDocker({ handle, send, confirm, sshExec });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
 const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
-// Jira block: the Atlassian CLI (acli), which keeps the sign-in.
-const jira = registerJira({ handle, confirm });
 // Phone access: off until turned on in Settings; terminals are shared one by one from their header.
 // Verification harnesses set JOVTERM_SHARE_PORT and JOVTERM_SHARE_TAILSCALE=off, so a run never takes the port of a
 // JovTerm already open or changes the user's Tailscale Serve settings.
@@ -185,6 +183,9 @@ const browser = registerBrowser({
   getSession: name => session.fromPartition(name),
   openExternal: url => shell.openExternal(url),
 });
+// Jira block: the Atlassian CLI (acli), which keeps the sign-in. Attachment previews read images with the
+// Browser block partition's Atlassian sign-in; the session is opened on the first preview request.
+const jira = registerJira({ handle, confirm, previewSession: () => session.fromPartition(registerBrowser.partition) });
 // No web contents may attach a <webview>; the app's window has the tag disabled and Browser blocks use views.
 app.on('web-contents-created', (_event, contents) => {
   contents.on('will-attach-webview', event => event.preventDefault());

@@ -1,0 +1,506 @@
+{
+  "changelog": null,
+  "editmeta": null,
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "fields": {
+    "assignee": {
+      "accountId": "acct-28420",
+      "accountType": "atlassian",
+      "active": true,
+      "avatarUrls": {
+        "48x48": "https://avatars.example.invalid/a.png"
+      },
+      "displayName": "Person 1",
+      "emailAddress": "person0@example.invalid",
+      "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A66ad8d62-cc01-40f8-b4a4-839a04021b40",
+      "timeZone": "UTC"
+    },
+    "comment": {
+      "comments": [
+        {
+          "author": {
+            "accountId": "acct-28420",
+            "accountType": "atlassian",
+            "active": true,
+            "avatarUrls": {
+              "48x48": "https://avatars.example.invalid/a.png"
+            },
+            "displayName": "Person 1",
+            "emailAddress": "person0@example.invalid",
+            "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A66ad8d62-cc01-40f8-b4a4-839a04021b40",
+            "timeZone": "UTC"
+          },
+          "body": {
+            "content": [
+              {
+                "attrs": {
+                  "localId": "00000000-0000-0000-0000-000000000013"
+                },
+                "content": [
+                  {
+                    "text": "xxx xx xxxxx xxxxxxx xx xxxxxx xx xxxxxxxxxxxx xxxxxx x xxxxxxxxxxxx xxxx x xxxxxxx xxxxxxxxxxx xx xx xxxxxxx xx xxxxxx xxxxxxx xx xxxxxxxxx xxxxxx xx xxxxxxx xxxxxxxxx xxxxx xx xxxxxxxxxxxx x xxxxxxx xx xxxxxx xxxxxxx xxx xxxxxx x xxx xxxxxxxx xxxxxxxx xx xx xxxxxxx",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "localId": "00000000-0000-0000-0000-000000000014"
+                },
+                "content": [
+                  {
+                    "text": " ",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "localId": "00000000-0000-0000-0000-000000000015"
+                },
+                "content": [
+                  {
+                    "text": "xxx xxxxxxxxxxxx xxxxx xxx xxxxxx xx xx xxxxxxxxx xxxxxxxx xxxxxxxx xxxx xxxxxxx xx xx xxxxxxxx xxxxxxxxxxxx",
+                    "type": "text"
+                  },
+                  {
+                    "type": "hardBreak"
+                  },
+                  {
+                    "type": "hardBreak"
+                  },
+                  {
+                    "text": "xxxxxxx x xxxxxxxxx xxxx xx xxxxxx xx xxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxx xx xxxxxxxx xx xxxxxxxxx x xx xxxx xxxxx xxxxxxx xxxxxxxxxx",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc",
+            "version": 1
+          },
+          "created": "2026-12-09T13:49:25.817+0100",
+          "id": "27163",
+          "jsdPublic": true,
+          "self": "https://api.example.invalid/rest/api/3/issue/10001/comment/27163",
+          "updateAuthor": {
+            "accountId": "acct-28420",
+            "accountType": "atlassian",
+            "active": true,
+            "avatarUrls": {
+              "48x48": "https://avatars.example.invalid/a.png"
+            },
+            "displayName": "Person 1",
+            "emailAddress": "person0@example.invalid",
+            "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A66ad8d62-cc01-40f8-b4a4-839a04021b40",
+            "timeZone": "UTC"
+          },
+          "updated": "2026-12-09T13:49:25.817+0100"
+        }
+      ],
+      "maxResults": 1,
+      "self": "https://api.example.invalid/rest/api/3/issue/10001/comment",
+      "startAt": 0,
+      "total": 1
+    },
+    "created": "2026-12-07T09:56:57.784+0100",
+    "description": {
+      "type": "doc",
+      "version": 1,
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Goal"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Export invoices as "
+            },
+            {
+              "type": "text",
+              "text": "CSV",
+              "marks": [
+                {
+                  "type": "strong"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " — see "
+            },
+            {
+              "type": "text",
+              "text": "the spec",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://example.com/spec"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " and "
+            },
+            {
+              "type": "text",
+              "text": "not this",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "javascript:alert(1)"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": ". Ask "
+            },
+            {
+              "type": "mention",
+              "attrs": {
+                "id": "acct-2",
+                "text": "@Person 2"
+              }
+            },
+            {
+              "type": "text",
+              "text": "."
+            }
+          ]
+        },
+        {
+          "type": "panel",
+          "attrs": {
+            "panelType": "warning"
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Keep <b>markup</b> as text"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "taskList",
+          "attrs": {
+            "localId": "t"
+          },
+          "content": [
+            {
+              "type": "taskItem",
+              "attrs": {
+                "localId": "a",
+                "state": "DONE"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Header row"
+                }
+              ]
+            },
+            {
+              "type": "taskItem",
+              "attrs": {
+                "localId": "b",
+                "state": "TODO"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "UTF-8 output"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "table",
+          "content": [
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableHeader",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Column"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableHeader",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Source"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableCell",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Total"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "invoice.amount",
+                          "marks": [
+                            {
+                              "type": "code"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "codeBlock",
+          "attrs": {
+            "language": "sql"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "SELECT * FROM invoices;"
+            }
+          ]
+        },
+        {
+          "type": "mediaSingle",
+          "attrs": {
+            "layout": "align-start",
+            "width": 489,
+            "widthType": "pixel"
+          },
+          "content": [
+            {
+              "type": "media",
+              "attrs": {
+                "alt": "image-20261209-135000.png",
+                "collection": "",
+                "height": 390,
+                "id": "acf78312-9fdd-432b-8c30-cc3e55c57330",
+                "type": "file",
+                "width": 489
+              }
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "status",
+              "attrs": {
+                "text": "In review",
+                "color": "blue"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "inlineCard",
+              "attrs": {
+                "url": "https://example.com/browse/ABC-1"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "issuetype": {
+      "avatarId": 10318,
+      "description": "Sample description 277",
+      "entityId": "00000000-0000-0000-0000-000000000278",
+      "hierarchyLevel": 0,
+      "iconUrl": "https://api.example.invalid/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+      "id": "10496",
+      "name": "Task",
+      "self": "https://api.example.invalid/rest/api/3/issuetype/10001",
+      "subtask": false
+    },
+    "labels": [],
+    "priority": {
+      "iconUrl": "https://api.example.invalid/images/icons/priorities/medium_new.svg",
+      "id": "3",
+      "name": "Medium",
+      "self": "https://api.example.invalid/rest/api/3/priority/3"
+    },
+    "project": {
+      "avatarUrls": {
+        "48x48": "https://avatars.example.invalid/a.png"
+      },
+      "id": "10383",
+      "key": "ABC",
+      "name": "Sample Project",
+      "projectTypeKey": "software",
+      "self": "https://api.example.invalid/rest/api/3/project/10001",
+      "simplified": true
+    },
+    "reporter": {
+      "accountId": "acct-20444",
+      "accountType": "atlassian",
+      "active": true,
+      "avatarUrls": {
+        "48x48": "https://avatars.example.invalid/a.png"
+      },
+      "displayName": "Person 2",
+      "self": "https://api.example.invalid/rest/api/3/user?accountId=712020%3A8a31811b-85dd-4aac-98af-9d7cfa15c213",
+      "timeZone": "UTC"
+    },
+    "status": {
+      "description": "Sample description 279",
+      "iconUrl": "https://api.example.invalid/images/icons/statuses/generic.png",
+      "id": "10523",
+      "name": "In Progress",
+      "self": "https://api.example.invalid/rest/api/3/status/10001",
+      "statusCategory": {
+        "colorName": "yellow",
+        "id": 4,
+        "key": "indeterminate",
+        "name": "In Progress",
+        "self": "https://api.example.invalid/rest/api/3/statuscategory/4"
+      }
+    },
+    "summary": "Sample summary 280",
+    "updated": "2026-12-14T11:53:06.691+0100",
+    "attachment": [
+      {
+        "author": {
+          "accountId": "acct-1",
+          "accountType": "atlassian",
+          "active": true,
+          "avatarUrls": {
+            "48x48": "https://avatars.example.invalid/a.png"
+          },
+          "displayName": "Person 1",
+          "self": "https://api.example.invalid/rest/api/3/user?accountId=acct-1",
+          "timeZone": "UTC"
+        },
+        "content": "https://api.example.invalid/rest/api/3/attachment/content/19981",
+        "created": "2026-12-09T14:52:27.895+0100",
+        "filename": "image-20261209-135000.png",
+        "id": "19981",
+        "mimeType": "image/png",
+        "self": "https://api.example.invalid/rest/api/3/attachment/19981",
+        "size": 41463,
+        "thumbnail": "https://api.example.invalid/rest/api/3/attachment/thumbnail/19981"
+      },
+      {
+        "author": {
+          "accountId": "acct-2",
+          "accountType": "atlassian",
+          "active": true,
+          "avatarUrls": {
+            "48x48": "https://avatars.example.invalid/a.png"
+          },
+          "displayName": "Person 2",
+          "self": "https://api.example.invalid/rest/api/3/user?accountId=acct-2",
+          "timeZone": "UTC"
+        },
+        "content": "https://api.example.invalid/rest/api/3/attachment/content/20021",
+        "created": "2026-12-14T09:00:00.000+0100",
+        "filename": "Invoice-layout.docx",
+        "id": "20021",
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "self": "https://api.example.invalid/rest/api/3/attachment/20021",
+        "size": 265599
+      },
+      {
+        "author": {
+          "accountId": "acct-2",
+          "accountType": "atlassian",
+          "active": true,
+          "avatarUrls": {
+            "48x48": "https://avatars.example.invalid/a.png"
+          },
+          "displayName": "Person 2",
+          "self": "https://api.example.invalid/rest/api/3/user?accountId=acct-2",
+          "timeZone": "UTC"
+        },
+        "content": "https://api.example.invalid/rest/api/3/attachment/content/20030",
+        "created": "2026-12-14T10:00:00.000+0100",
+        "filename": "diagram.svg",
+        "id": "20030",
+        "mimeType": "image/svg+xml",
+        "self": "https://api.example.invalid/rest/api/3/attachment/20030",
+        "size": 1200
+      }
+    ]
+  },
+  "fieldsToInclude": null,
+  "id": "30774",
+  "key": "ABC-13",
+  "names": null,
+  "operations": null,
+  "properties": null,
+  "renderedFields": null,
+  "schema": null,
+  "self": "https://api.example.invalid/rest/api/3/issue/10001",
+  "transitions": null,
+  "versionedRepresentations": null
+}

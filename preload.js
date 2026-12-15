@@ -205,6 +205,10 @@ contextBridge.exposeInMainWorld('jov', {
   jiraAssign: (key, assignee) => ipcRenderer.invoke('jira:assign', key, assignee),
   jiraComment: (key, body) => ipcRenderer.invoke('jira:comment', key, body),
   jiraCreate: request => ipcRenderer.invoke('jira:create', request),
+  jiraBoards: () => ipcRenderer.invoke('jira:boards'),
+  jiraSprints: board => ipcRenderer.invoke('jira:sprints', board),
+  jiraBoardItems: request => ipcRenderer.invoke('jira:board-items', request),
+  jiraAttachmentPreview: (key, id, size) => ipcRenderer.invoke('jira:attachment-preview', key, id, size),
   // The callback gets the engine that changed: 'local' or an SSH host's key.
   onDockerChanged: callback => {
     const listener = (_event, key) => callback(typeof key === 'string' ? key : 'local');

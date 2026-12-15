@@ -7,7 +7,8 @@ const registerJira = require('../src/main/jira');
 const { confirmation } = require('../src/main/confirm');
 const {
   issueKey, projectKey, siteName, jqlText, summaryText, bodyText, viewJql, adfText, workItem, workItemDetail, project, workTypes,
-  parseAuthStatus, createdKey, jiraError, installPaths, acliEnvironment,
+  parseAuthStatus, createdKey, jiraError, installPaths, acliEnvironment, adfTree, attachment, board, sprint, jsonValues, issueList,
+  typeKind, priorityRank, imageType, previewHost,
 } = registerJira;
 
 // Fixtures are anonymised copies of real acli 1.3 output (search, view, project view, recent projects).
@@ -17,13 +18,14 @@ const signedIn = '✓ Authenticated\n  Site: ' + site + '\n  Email: me@example.c
 const signedOut = Object.assign(new Error('Command failed'), { stderr: "✗ Error: unauthorized: use 'acli jira auth login' to authenticate\n", code: 1 });
 
 // A service with a scripted acli. `outputs` maps the acli verb ("workitem search") to stdout, an Error or a function.
-function service({ which = async () => 'C:\\acli.exe', exists = async () => false, confirm = async () => true, outputs = {} } = {}) {
+function service({ which = async () => 'C:\\acli.exe', exists = async () => false, confirm = async () => true, outputs = {}, previewSession } = {}) {
   const handlers = new Map();
   const runs = [];
   const prompts = [];
   const jira = registerJira({
     handle: (channel, action) => handlers.set(channel, action),
     confirm: async (...args) => { prompts.push(args); return confirm(...args); },
+    previewSession,
     tools: {
       which, exists, home: 'C:\\Users\\me', env: { PATH: 'x', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' }, now: () => service.clock,
       run: async (file, args, options) => {
@@ -85,13 +87,15 @@ test('views build their JQL; only listed views and valid project keys are accept
 test('search rows from real acli output become safe values with browse links', () => {
   const rows = JSON.parse(fixture('search')).map(raw => workItem(raw, site));
   assert.equal(rows.length, 3);
-  assert.deepEqual(Object.keys(rows[0]).sort(), ['assignee', 'assigneeId', 'category', 'key', 'labels', 'priority', 'project', 'reporter', 'status', 'subtask', 'summary', 'type', 'url'].sort());
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['assignee', 'assigneeId', 'category', 'key', 'kind', 'labels', 'priority', 'project', 'rank', 'reporter', 'status', 'subtask', 'summary', 'type', 'url'].sort());
   assert.equal(rows[0].key, 'ABC-13');
   assert.equal(rows[0].project, 'ABC');
   assert.equal(rows[0].status, 'In Progress');
   assert.equal(rows[0].category, 'indeterminate');
   assert.equal(rows[0].type, 'Task');
   assert.equal(rows[0].priority, 'Medium');
+  assert.equal(rows[0].kind, 'task');
+  assert.equal(rows[0].rank, 3);
   assert.equal(rows[0].assignee, 'Person 1');
   assert.equal(rows[0].url, 'https://' + site + '/browse/ABC-13');
   assert.equal(workItem({ key: 'bad key' }, site), null);
@@ -148,7 +152,7 @@ test('ADF becomes plain text with lists, tables, mentions and line breaks', () =
 test('projects, work types and the sign-in status parse from real output', () => {
   const rows = JSON.parse(fixture('projects')).map(project).filter(Boolean);
   assert.equal(rows.length, 3);
-  assert.deepEqual(rows[0], { key: 'ABC', name: 'Project 1' });
+  assert.deepEqual(rows[0], { key: 'ABC', name: 'Project 1', type: 'software' });
   assert.equal(project({ key: 'X', archived: true }), null);
   assert.deepEqual(workTypes(JSON.parse(fixture('project'))), ['Epic', 'Task', 'Incident', 'Service Request', 'Support']);
   assert.deepEqual(parseAuthStatus(signedIn), { site, email: 'me@example.com', method: 'oauth' });
@@ -324,4 +328,163 @@ test('the unassign confirmation is worded in main', () => {
   assert.equal(options.buttons[1], 'Unassign');
   assert.match(options.message, /ABC-13/);
   assert.equal(options.cancelId, 0);
+});
+
+// ---- Boards, rich text and attachments ----
+
+test('rich text keeps known nodes, drops unsafe links and stays bounded', () => {
+  const detail = workItemDetail(JSON.parse(fixture('view-rich')), site);
+  const tree = detail.descriptionTree;
+  const types = tree.map(node => node.type);
+  assert.deepEqual(types, ['heading', 'paragraph', 'panel', 'taskList', 'table', 'codeBlock', 'mediaGroup', 'paragraph']);
+  const words = tree[1].content;
+  assert.deepEqual(words.find(node => node.text === 'CSV').marks, ['strong']);
+  assert.equal(words.find(node => node.text === 'the spec').href, 'https://example.com/spec');
+  assert.equal(words.find(node => node.text === 'not this').href, undefined);
+  assert.deepEqual(words.find(node => node.type === 'mention'), { type: 'mention', text: 'Person 2' });
+  assert.equal(tree[2].kind, 'warning');
+  assert.equal(tree[2].content[0].content[0].text, 'Keep <b>markup</b> as text');
+  assert.deepEqual(tree[3].content.map(item => item.done), [true, false]);
+  assert.equal(tree[4].content[0].content[0].header, true);
+  assert.equal(tree[5].language, 'sql');
+  assert.deepEqual(tree[6].content[0], { type: 'media', name: 'image-20261209-135000.png', width: 489, height: 390 });
+  assert.deepEqual(tree[7].content[0], { type: 'status', text: 'In review', color: 'blue' });
+  assert.deepEqual(tree[7].content[2], { type: 'card', url: 'https://example.com/browse/ABC-1' });
+  // Unknown nodes keep their children; unknown marks and attributes are dropped.
+  assert.deepEqual(adfTree({ type: 'doc', content: [{ type: 'mystery', content: [{ type: 'text', text: 'kept', marks: [{ type: 'textColor' }] }] }] }), [{ type: 'text', text: 'kept' }]);
+  assert.deepEqual(adfTree({ type: 'paragraph', content: [{ type: 'inlineCard', attrs: { url: 'file:///C:/x' } }] }), [{ type: 'paragraph', content: [] }]);
+  assert.deepEqual(adfTree(null), []);
+  // Bounds: deep nesting stops, text and node counts are capped.
+  let deep = { type: 'text', text: 'end' };
+  for (let i = 0; i < 5000; i++) deep = { type: 'blockquote', content: [deep] };
+  assert.ok(!JSON.stringify(adfTree({ type: 'doc', content: [deep] })).includes('end'));
+  const long = adfTree({ type: 'doc', content: Array.from({ length: 20 }, () => ({ type: 'paragraph', content: [{ type: 'text', text: 'x'.repeat(10000) }] })) });
+  assert.ok(JSON.stringify(long).length < 70 * 1024);
+  const many = adfTree({ type: 'doc', content: Array.from({ length: 9000 }, () => ({ type: 'rule' })) });
+  assert.ok(many.length < 5000);
+  // Comments carry a tree as well as their plain text.
+  assert.ok(Array.isArray(detail.comments[0].tree) && detail.comments[0].tree.length > 0);
+});
+
+test('attachments, boards and sprints parse from real acli shapes', () => {
+  const detail = workItemDetail(JSON.parse(fixture('view-rich')), site);
+  assert.deepEqual(detail.attachments.map(entry => [entry.id, entry.name, entry.image]), [
+    ['20030', 'diagram.svg', false], ['20021', 'Invoice-layout.docx', false], ['19981', 'image-20261209-135000.png', true],
+  ]);
+  assert.equal(detail.attachments[2].size, 41463);
+  assert.equal(detail.attachments[2].author, 'Person 1');
+  assert.equal(attachment({ id: 'x' }), null);
+  assert.equal(attachment({ id: 12, filename: 'a.gif', mimeType: 'image/gif' }).image, true);
+  const boards = JSON.parse(fixture('boards')).values.map(board);
+  assert.deepEqual(boards[0], { id: '15', name: 'ABC board', type: 'simple', project: 'ABC', projectName: 'Sample Project' });
+  assert.equal(boards[1].project, 'FIN');
+  assert.equal(boards[1].projectName, '1.Accounts and finance');
+  assert.equal(board({ id: -1 }), null);
+  assert.equal(board({ id: 7, location: 'No key here' }).project, '');
+  const sprints = JSON.parse(fixture('sprints')).sprints.map(sprint);
+  assert.equal(sprints[0].state, 'active');
+  assert.equal(sprints[0].goal, 'Ship the invoice export');
+  assert.ok(Number.isFinite(sprints[0].start) && Number.isFinite(sprints[0].end));
+  assert.equal(sprints[2].end, null);
+  assert.equal(typeKind({ name: 'Bug' }), 'bug');
+  assert.equal(typeKind({ name: 'Sub-task', subtask: true }), 'subtask');
+  assert.equal(typeKind({ name: 'Feature', hierarchyLevel: 1 }), 'epic');
+  assert.equal(typeKind({ name: 'Story' }), 'story');
+  assert.equal(typeKind({}), 'task');
+  assert.deepEqual(['Highest', 'High', 'Medium', 'Low', 'Lowest', 'Blocker', 'Minor', 'Custom'].map(name => priorityRank({ name })), [1, 2, 3, 4, 5, 1, 4, 0]);
+});
+
+test('paged acli output is read value by value', () => {
+  assert.deepEqual(jsonValues('{"a":1}'), [{ a: 1 }]);
+  assert.deepEqual(jsonValues('{"issues":[{"key":"A-1"}]}\n{"issues":[{"key":"A-2","s":"}{"}]}'), [{ issues: [{ key: 'A-1' }] }, { issues: [{ key: 'A-2', s: '}{' }] }]);
+  assert.deepEqual(issueList([[{ key: 'A-1' }], { issues: [{ key: 'A-2' }] }, { other: true }]).map(row => row.key), ['A-1', 'A-2']);
+  assert.deepEqual(jsonValues(''), []);
+  assert.throws(() => jsonValues('not json'), /unexpected answer/);
+});
+
+test('boards, sprints and board work items accept only listed boards and sprints', async () => {
+  const outputs = {
+    'board search': fixture('boards'),
+    'board list-sprints': args => (args.includes('--id=350') ? Object.assign(new Error('failed'), { stdout: '✗ The board does not support sprints\n', stderr: '✗ Error: command execution failed\n' }) : fixture('sprints')),
+    'sprint list-workitems': fixture('sprint-items'),
+  };
+  const { call, runs } = service({ outputs });
+  await assert.rejects(call('jira:sprints', '15'), /Choose a board/);
+  const boards = await call('jira:boards');
+  assert.deepEqual(boards.map(row => row.id), ['15', '350', '383']);
+  const sprints = await call('jira:sprints', '15');
+  assert.deepEqual(sprints.map(row => [row.id, row.state]), [['358', 'active'], ['401', 'future']]);
+  assert.ok(runs.at(-1).args.includes('--state=active,future'));
+  assert.equal(await call('jira:sprints', '350'), null);
+  await assert.rejects(call('jira:board-items', { board: '15', sprint: '193' }), /Choose a sprint/);
+  await assert.rejects(call('jira:board-items', { board: '99' }), /Choose a board/);
+  const items = await call('jira:board-items', { board: '15', sprint: '358', mine: true });
+  assert.equal(items.items.length, 3);
+  assert.equal(items.items[0].url, 'https://' + site + '/browse/ABC-13');
+  const sprintRun = runs.find(run => run.args[2] === 'list-workitems');
+  assert.ok(sprintRun.args.includes('--board=15') && sprintRun.args.includes('--sprint=358') && sprintRun.args.includes('--jql=assignee = currentUser()'));
+  // A board without sprints shows its project's open work and the last two weeks of done.
+  await call('jira:board-items', { board: '350' });
+  const search = runs.filter(run => run.args[2] === 'search').at(-1);
+  assert.ok(search.args.includes('--jql=project = "FIN" AND (statusCategory != Done OR resolved >= -14d) ORDER BY updated DESC'));
+  // Listed items can be moved.
+  assert.equal(await call('jira:transition', 'ABC-13', 'Done'), true);
+});
+
+test('attachment previews read images through the preview session, bounded and checked', async () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)]);
+  const requests = [];
+  let mode = 'ok';
+  const previewSession = () => ({
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      const at = new URL(url);
+      if (mode === 'login') return new Response(null, { status: 302, headers: { location: 'https://id.atlassian.com/login?continue=x' } });
+      if (mode === 'away') return new Response(null, { status: 302, headers: { location: 'https://evil.example.com/a.png' } });
+      if (mode === 'denied') return new Response('{}', { status: 403, headers: { 'content-type': 'application/json' } });
+      if (mode === 'notacceptable') return new Response('', { status: 406 });
+      if (mode === 'html') return new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      if (mode === 'notimage') return new Response('GIF-ish but not', { status: 200, headers: { 'content-type': 'image/png' } });
+      if (mode === 'large') return new Response(Buffer.alloc(600 * 1024), { status: 200, headers: { 'content-type': 'image/png' } });
+      if (at.hostname === site) return new Response(null, { status: 303, headers: { location: 'https://api.media.atlassian.com/file/abc/image?token=t' } });
+      return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } });
+    },
+  });
+  const outputs = { 'workitem view': fixture('view-rich') };
+  const { call } = service({ outputs, previewSession });
+  await assert.rejects(call('jira:attachment-preview', 'ABC-13', '19981', 'thumb'), /Refresh the list/);
+  await call('jira:item', 'ABC-13');
+  const result = await call('jira:attachment-preview', 'ABC-13', '19981', 'thumb');
+  assert.ok(result.url.startsWith('data:image/png;base64,'));
+  assert.equal(requests[0].url, 'https://' + site + '/rest/api/3/attachment/thumbnail/19981');
+  assert.equal(requests[0].options.redirect, 'manual');
+  assert.equal(requests[0].options.credentials, 'include');
+  assert.equal(requests[0].options.headers, undefined);
+  assert.equal(requests[1].url, 'https://api.media.atlassian.com/file/abc/image?token=t');
+  await call('jira:attachment-preview', 'ABC-13', '19981', 'full');
+  assert.equal(requests.at(-2).url, 'https://' + site + '/rest/api/3/attachment/content/19981');
+  await assert.rejects(call('jira:attachment-preview', 'ABC-13', '20021', 'thumb'), /Only images/);
+  await assert.rejects(call('jira:attachment-preview', 'ABC-13', '20030', 'thumb'), /Only images/);
+  await assert.rejects(call('jira:attachment-preview', 'ABC-13', '99999', 'thumb'), /Refresh the list/);
+  await assert.rejects(call('jira:attachment-preview', 'ABC-13', '19981', 'huge'), /preview size/);
+  for (const [value, pattern] of [['login', /^Error: NOSESSION: /], ['denied', /^Error: NOSESSION: /], ['notacceptable', /^Error: NOSESSION: /], ['html', /^Error: NOSESSION: /], ['away', /pointed away/], ['notimage', /not an image/], ['large', /too large/]]) {
+    mode = value;
+    await assert.rejects(call('jira:attachment-preview', 'ABC-13', '19981', 'thumb'), error => pattern.test(String(error)), value);
+  }
+  // Without a preview session previews report a missing sign-in.
+  const bare = service({ outputs });
+  await bare.call('jira:item', 'ABC-13');
+  await assert.rejects(bare.call('jira:attachment-preview', 'ABC-13', '19981', 'thumb'), /NOSESSION/);
+});
+
+test('image types and preview hosts are checked', () => {
+  assert.equal(imageType(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])), 'image/jpeg');
+  assert.equal(imageType(Buffer.from('GIF89a......')), 'image/gif');
+  assert.equal(imageType(Buffer.from('RIFF....WEBPVP8 ')), 'image/webp');
+  assert.equal(imageType(Buffer.from('<svg xmlns=..>')), null);
+  assert.equal(imageType(Buffer.alloc(4)), null);
+  assert.ok(previewHost(site, site));
+  assert.ok(previewHost('api.media.atlassian.com', site));
+  assert.ok(!previewHost('atlassian.com.evil.net', site));
+  assert.ok(!previewHost('example.com', site));
 });

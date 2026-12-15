@@ -26,7 +26,17 @@ const bodyLimit = 16000;
 const textLimit = 64 * 1024;
 const commentLimit = 100;
 const searchFields = 'key,summary,status,assignee,issuetype,priority,reporter,labels';
-const detailFields = 'key,issuetype,summary,status,assignee,reporter,priority,created,updated,labels,project,parent,description,comment';
+const detailFields = 'key,issuetype,summary,status,assignee,reporter,priority,created,updated,labels,project,parent,description,comment,attachment';
+const boardLimit = 200;
+const boardItemLimit = 500;
+const attachmentLimit = 100;
+const treeNodes = 5000;
+// Attachment previews: the Browser block's partition carries the Atlassian sign-in (acli's token is not
+// reachable). Thumbnails and full images only, bounded, image types checked by their first bytes.
+const previewTimeout = 15000;
+const previewLimits = { thumb: 512 * 1024, full: 15 * 1024 * 1024 };
+const previewParallel = 4;
+const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 // Preset views. `done` keeps finished work items; JQL views are used as written.
 const presets = {
   assigned: 'assignee = currentUser()',
@@ -171,6 +181,194 @@ function adfText(node, limit = textLimit, start = 0) {
   return out.join('').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '');
 }
 
+// http(s) addresses only, for links and cards in rich text.
+function webAddress(value) {
+  if (typeof value !== 'string' || value.length > 2000) return '';
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+const panelKinds = new Set(['info', 'note', 'warning', 'success', 'error', 'tip']);
+const statusColors = new Set(['neutral', 'purple', 'blue', 'red', 'yellow', 'green']);
+const markKinds = new Set(['strong', 'em', 'strike', 'underline', 'code', 'subsup']);
+
+// Atlassian Document Format → a small tree of known node kinds the block draws with text nodes only.
+// Unknown nodes keep their children; links and cards keep http(s) addresses only; media keep a file name
+// (matched to the work item's attachments by the block). Depth, node count and text are bounded.
+function adfTree(root, textBudget = textLimit) {
+  let nodes = 0;
+  let size = 0;
+  const kids = (item, depth) => {
+    const list = [];
+    for (const child of Array.isArray(item?.content) ? item.content : []) {
+      const value = walk(child, depth + 1);
+      if (Array.isArray(value)) list.push(...value);
+      else if (value) list.push(value);
+    }
+    return list;
+  };
+  function words(value, limit) {
+    if (typeof value !== 'string' || size >= textBudget) return '';
+    const part = value.slice(0, Math.min(limit, textBudget - size));
+    size += part.length;
+    return part;
+  }
+  function walk(item, depth) {
+    if (!item || typeof item !== 'object' || depth > 40 || nodes >= treeNodes || size >= textBudget) return null;
+    nodes++;
+    const attrs = item.attrs && typeof item.attrs === 'object' ? item.attrs : {};
+    switch (item.type) {
+      case 'doc': return kids(item, depth);
+      case 'text': {
+        const value = words(item.text, textBudget);
+        if (!value) return null;
+        const node = { type: 'text', text: value };
+        const marks = [];
+        for (const mark of Array.isArray(item.marks) ? item.marks : []) {
+          if (mark?.type === 'link') {
+            const href = webAddress(mark.attrs?.href);
+            if (href) node.href = href;
+          } else if (markKinds.has(mark?.type) && !marks.includes(mark.type)) marks.push(mark.type === 'subsup' ? (mark.attrs?.type === 'sup' ? 'sup' : 'sub') : mark.type);
+        }
+        if (marks.length) node.marks = marks;
+        return node;
+      }
+      case 'hardBreak': return { type: 'br' };
+      case 'rule': return { type: 'rule' };
+      case 'mention': return { type: 'mention', text: words(text(attrs.text, 200).replace(/^@/, ''), 200) || 'someone' };
+      case 'emoji': return { type: 'text', text: words(text(attrs.text, 20) || text(attrs.shortName, 60), 60) };
+      case 'date': {
+        const when = Number(attrs.timestamp);
+        return Number.isFinite(when) ? { type: 'date', value: when } : null;
+      }
+      case 'status': return { type: 'status', text: words(text(attrs.text, 100), 100), color: statusColors.has(attrs.color) ? attrs.color : 'neutral' };
+      case 'inlineCard': case 'blockCard': case 'embedCard': {
+        const url = webAddress(attrs.url);
+        return url ? { type: item.type === 'inlineCard' ? 'card' : 'blockCard', url: words(url, 2000) } : null;
+      }
+      case 'paragraph': return { type: 'paragraph', content: kids(item, depth) };
+      case 'heading': return { type: 'heading', level: Math.min(6, Math.max(1, Number(attrs.level) || 1)), content: kids(item, depth) };
+      case 'bulletList': return { type: 'bulletList', content: kids(item, depth) };
+      case 'orderedList': return { type: 'orderedList', order: Number.isSafeInteger(attrs.order) && attrs.order > 0 ? attrs.order : 1, content: kids(item, depth) };
+      case 'listItem': return { type: 'listItem', content: kids(item, depth) };
+      case 'taskList': case 'decisionList': return { type: 'taskList', content: kids(item, depth) };
+      case 'taskItem': return { type: 'taskItem', done: attrs.state === 'DONE', content: kids(item, depth) };
+      case 'decisionItem': return { type: 'taskItem', decision: true, content: kids(item, depth) };
+      case 'blockquote': return { type: 'blockquote', content: kids(item, depth) };
+      case 'codeBlock': return { type: 'codeBlock', language: text(attrs.language, 40).replace(/[^\w+#.-]/g, ''), content: kids(item, depth).filter(child => child.type === 'text').map(child => ({ type: 'text', text: child.text })) };
+      case 'panel': return { type: 'panel', kind: panelKinds.has(attrs.panelType) ? attrs.panelType : 'info', content: kids(item, depth) };
+      case 'expand': case 'nestedExpand': return { type: 'expand', title: words(text(attrs.title, 200), 200), content: kids(item, depth) };
+      case 'table': return { type: 'table', content: kids(item, depth).filter(child => child.type === 'tableRow') };
+      case 'tableRow': return { type: 'tableRow', content: kids(item, depth).filter(child => child.type === 'tableCell') };
+      case 'tableCell': case 'tableHeader': return { type: 'tableCell', header: item.type === 'tableHeader', content: kids(item, depth) };
+      case 'mediaSingle': case 'mediaGroup': return { type: 'mediaGroup', content: kids(item, depth).filter(child => child.type === 'media') };
+      case 'media': case 'mediaInline': {
+        const width = Number(attrs.width);
+        const height = Number(attrs.height);
+        return { type: 'media', name: words(text(attrs.alt, 255), 255), ...(width > 0 && height > 0 && width < 1e5 && height < 1e5 ? { width, height } : {}) };
+      }
+      default: return kids(item, depth);
+    }
+  }
+  const result = walk(root, 0);
+  return Array.isArray(result) ? result : result ? [result] : [];
+}
+
+// A work item's attachment: id, name, type, size, date and author. Previews are offered for raster images.
+function attachment(raw) {
+  const id = typeof raw?.id === 'string' && /^\d{1,20}$/.test(raw.id) ? raw.id : typeof raw?.id === 'number' && Number.isSafeInteger(raw.id) ? String(raw.id) : null;
+  if (!id) return null;
+  const mime = text(raw.mimeType, 100).toLowerCase();
+  const size = Number(raw.size);
+  return {
+    id, name: text(raw.filename, 255) || 'attachment', mime, size: Number.isSafeInteger(size) && size >= 0 ? size : null,
+    created: time(raw.created), author: name(raw.author), image: imageTypes.has(mime),
+  };
+}
+
+// Boards from `board search`: the location reads "Project name (KEY)".
+function board(raw) {
+  const id = Number(raw?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const location = text(raw.location, 300);
+  const key = projectKey(/\(([A-Z][A-Z0-9_]{0,49})\)\s*$/.exec(location)?.[1]);
+  return {
+    id: String(id), name: text(raw.name, 200) || 'Board ' + id, type: ['scrum', 'kanban', 'simple'].includes(raw.type) ? raw.type : 'kanban',
+    project: key || '', projectName: key ? location.replace(/\s*\([A-Z][A-Z0-9_]{0,49}\)\s*$/, '') : location,
+  };
+}
+
+function sprint(raw) {
+  const id = Number(raw?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  return {
+    id: String(id), name: text(raw.name, 200) || 'Sprint ' + id, state: ['active', 'future', 'closed'].includes(raw.state) ? raw.state : 'future',
+    start: time(raw.startDate), end: time(raw.endDate), goal: text(raw.goal, 2000),
+  };
+}
+
+// acli prints one JSON value, or one per page with --paginate. Reads every top-level value in order.
+function jsonValues(stdout) {
+  const source = String(stdout).replace(/^﻿/, '').trim();
+  if (!source) return [];
+  try { return [JSON.parse(source)]; } catch {}
+  const values = [];
+  let depth = 0;
+  let start = -1;
+  let quoted = false;
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (quoted) {
+      if (char === '\\') i++;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === '{' || char === '[') { if (!depth++) start = i; }
+    else if (char === '}' || char === ']') {
+      if (!--depth && start >= 0) {
+        try { values.push(JSON.parse(source.slice(start, i + 1))); } catch { throw new Error('The Atlassian CLI returned an unexpected answer.'); }
+        start = -1;
+      }
+    }
+  }
+  if (!values.length) throw new Error('The Atlassian CLI returned an unexpected answer.');
+  return values;
+}
+
+// Work items from search, sprint and page outputs: arrays, or objects holding `issues`.
+function issueList(values) {
+  const list = [];
+  for (const value of values) {
+    if (Array.isArray(value)) list.push(...value);
+    else if (Array.isArray(value?.issues)) list.push(...value.issues);
+  }
+  return list;
+}
+
+// The kind of icon a work type gets, and a sortable priority rank (1 highest, 5 lowest, 0 unknown).
+function typeKind(type) {
+  if (type?.subtask === true) return 'subtask';
+  const value = text(type?.name, 60).toLowerCase();
+  if (/bug|defect|incident/.test(value)) return 'bug';
+  if (/epic/.test(value) || type?.hierarchyLevel === 1) return 'epic';
+  if (/story/.test(value)) return 'story';
+  if (/sub-?task/.test(value)) return 'subtask';
+  return 'task';
+}
+
+function priorityRank(value) {
+  const label = text(value?.name, 40).toLowerCase();
+  if (/blocker|highest|critical|urgent/.test(label)) return 1;
+  if (/high|major/.test(label)) return 2;
+  if (/medium|normal/.test(label)) return 3;
+  if (/lowest|trivial/.test(label)) return 5;
+  if (/low|minor/.test(label)) return 4;
+  return 0;
+}
+
 function status(value) {
   const category = text(value?.statusCategory?.key, 20);
   return { name: text(value?.name, 100), category: categories.has(category) ? category : 'new' };
@@ -188,7 +386,8 @@ function workItem(raw, site) {
   const state = status(fields.status);
   return {
     key, project: key.slice(0, key.lastIndexOf('-')), summary: text(fields.summary, 500), type: text(fields.issuetype?.name, 60),
-    subtask: fields.issuetype?.subtask === true, status: state.name, category: state.category, priority: text(fields.priority?.name, 40),
+    subtask: fields.issuetype?.subtask === true, kind: typeKind(fields.issuetype), status: state.name, category: state.category,
+    priority: text(fields.priority?.name, 40), rank: priorityRank(fields.priority),
     assignee: name(fields.assignee), assigneeId: text(fields.assignee?.accountId, 128), reporter: name(fields.reporter), labels: labels(fields.labels),
     url: site ? 'https://' + site + '/browse/' + key : '',
   };
@@ -197,7 +396,10 @@ function workItem(raw, site) {
 function comment(raw) {
   const id = typeof raw?.id === 'string' && /^\d{1,20}$/.test(raw.id) ? raw.id : null;
   if (!id) return null;
-  return { id, author: name(raw.author) || text(raw.author, 100), created: time(raw.created), updated: time(raw.updated), body: adfText(raw.body, textLimit) };
+  return {
+    id, author: name(raw.author) || text(raw.author, 100), created: time(raw.created), updated: time(raw.updated),
+    body: adfText(raw.body, textLimit), tree: adfTree(raw.body, 16 * 1024),
+  };
 }
 
 function workItemDetail(raw, site) {
@@ -208,15 +410,35 @@ function workItemDetail(raw, site) {
   const total = Number.isSafeInteger(fields.comment?.total) ? fields.comment.total : comments.length;
   return {
     ...row, project: projectKey(fields.project?.key) || row.project, projectName: text(fields.project?.name, 200), parent: issueKey(fields.parent?.key) || '',
+    parentSummary: text(fields.parent?.fields?.summary, 300),
     created: time(fields.created), updated: time(fields.updated), description: adfText(fields.description, textLimit),
-    comments: comments.slice(-commentLimit), commentTotal: Math.max(total, comments.length),
+    descriptionTree: adfTree(fields.description), comments: comments.slice(-commentLimit), commentTotal: Math.max(total, comments.length),
+    attachments: (Array.isArray(fields.attachment) ? fields.attachment : []).map(attachment).filter(Boolean)
+      .sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, attachmentLimit),
   };
 }
 
 function project(raw) {
   const key = projectKey(raw?.key);
   if (!key || raw.archived === true) return null;
-  return { key, name: text(raw.name, 200) || key };
+  const kind = text(raw.projectTypeKey, 40);
+  return { key, name: text(raw.name, 200) || key, type: ['software', 'business', 'service_desk', 'product_discovery'].includes(kind) ? kind : '' };
+}
+
+// The first bytes of a PNG, JPEG, GIF or WebP image, or null.
+function imageType(bytes) {
+  if (!bytes || bytes.length < 12) return null;
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
+  if (String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+// Hosts a preview request may reach: the signed-in site and Atlassian's own (media and sign-in) hosts.
+function previewHost(host, site) {
+  const value = String(host || '').toLowerCase();
+  return value === site || /\.(?:atlassian\.net|atlassian\.com|atl-paas\.net|atlassian-us-gov-mod\.com)$/.test(value);
 }
 
 // Work types a project offers for New Work Item: not sub-tasks, which need a parent.
@@ -286,8 +508,10 @@ function acliEnvironment(env) {
 }
 
 const refuse = () => new Error('Refresh the list, then choose the work item again.');
+// Errors the preview reader raises itself pass through as they are; anything else becomes OFFLINE.
+const fail = message => Object.assign(new Error(message), { preview: true });
 
-module.exports = function registerJira({ handle, confirm, tools = {} }) {
+module.exports = function registerJira({ handle, confirm, previewSession, tools = {} }) {
   const which = tools.which || util.which;
   const run = tools.run || util.run;
   const exists = tools.exists || (file => fs.stat(file).then(info => info.isFile(), () => false));
@@ -300,6 +524,12 @@ module.exports = function registerJira({ handle, confirm, tools = {} }) {
   const statuses = new Map();
   const types = new Map();
   const inflight = new Map();
+  // Boards from the latest board search, sprints per board, and attachments per work item detail.
+  const boards = new Map();
+  const sprints = new Map();
+  const attachments = new Map();
+  const previews = new Set();
+  const waiting = [];
   let account = null;
   let accountAt = 0;
   let lookup;
@@ -325,6 +555,11 @@ module.exports = function registerJira({ handle, confirm, tools = {} }) {
     try {
       return await run(file, args, { cwd: home, env: acliEnvironment(env), timeout: options.timeout ?? readTimeout, maxBuffer: options.maxBuffer ?? outputLimit });
     } catch (error) {
+      // acli prints some reasons on standard output ("✗ The board does not support sprints") and only a
+      // generic line on standard error; keep both.
+      if (error && typeof error.stdout === 'string' && /^[✗×]/m.test(error.stdout)) {
+        error.stderr = error.stdout.trim().slice(-2000) + '\n' + (error.stderr || '');
+      }
       throw jiraError(error, options.fallback);
     }
   }
@@ -411,7 +646,162 @@ module.exports = function registerJira({ handle, confirm, tools = {} }) {
     const detail = workItemDetail(parseJson((await shared(args.join('\0'), () => acli(args))).stdout), where);
     if (!detail || detail.key !== value) throw new Error('NOTFOUND: Jira did not return ' + value + '.');
     remember(detail);
+    attachments.delete(value);
+    attachments.set(value, new Map(detail.attachments.map(entry => [entry.id, entry])));
+    if (attachments.size > commentLimit) attachments.delete(attachments.keys().next().value);
     return detail;
+  });
+
+  handle('jira:boards', async () => {
+    await signedIn(false);
+    const args = ['jira', 'board', 'search', '--limit=' + boardLimit, '--json'];
+    const values = jsonValues((await shared(args.join('\0'), () => acli(args))).stdout);
+    const rows = [];
+    for (const value of values) for (const raw of Array.isArray(value?.values) ? value.values : Array.isArray(value) ? value : []) {
+      const row = board(raw);
+      if (row && !rows.some(entry => entry.id === row.id)) rows.push(row);
+    }
+    boards.clear();
+    for (const row of rows.slice(0, boardLimit)) boards.set(row.id, row);
+    return rows.slice(0, boardLimit);
+  });
+
+  // Active and future sprints of a board, or null for a board without sprints.
+  handle('jira:sprints', async id => {
+    const entry = typeof id === 'string' && boards.get(id);
+    if (!entry) throw new Error('Choose a board from the list.');
+    const args = ['jira', 'board', 'list-sprints', '--id=' + entry.id, '--state=active,future', '--limit=50', '--json'];
+    let values;
+    try {
+      values = jsonValues((await shared(args.join('\0'), () => acli(args))).stdout);
+    } catch (error) {
+      if (/does not support sprints/i.test(error.message)) {
+        sprints.set(entry.id, null);
+        return null;
+      }
+      throw error;
+    }
+    const list = [];
+    for (const value of values) for (const raw of Array.isArray(value?.sprints) ? value.sprints : Array.isArray(value?.values) ? value.values : []) {
+      const row = sprint(raw);
+      if (row && row.state !== 'closed' && !list.some(item => item.id === row.id)) list.push(row);
+    }
+    list.sort((a, b) => (a.state === b.state ? (a.start || Infinity) - (b.start || Infinity) : a.state === 'active' ? -1 : 1));
+    sprints.set(entry.id, new Set(list.map(row => row.id)));
+    return list.slice(0, 50);
+  });
+
+  // A board's work items: a sprint's for boards with sprints, otherwise the board project's open items and
+  // those resolved in the last two weeks. `mine` keeps the ones assigned to the signed-in account.
+  handle('jira:board-items', async request => {
+    const entry = typeof request?.board === 'string' && boards.get(request.board);
+    if (!entry) throw new Error('Choose a board from the list.');
+    const mine = request.mine === true;
+    const where = await site();
+    let args;
+    if (request.sprint != null) {
+      if (typeof request.sprint !== 'string' || !sprints.get(entry.id)?.has(request.sprint)) throw new Error('Choose a sprint of the board.');
+      args = ['jira', 'sprint', 'list-workitems', '--board=' + entry.id, '--sprint=' + request.sprint, '--fields=' + searchFields,
+        '--limit=' + boardItemLimit, '--paginate', ...(mine ? ['--jql=assignee = currentUser()'] : []), '--json'];
+    } else {
+      if (!entry.project) throw new Error('NOTFOUND: The project of ' + entry.name + ' could not be read.');
+      const jql = 'project = "' + entry.project + '" AND (statusCategory != Done OR resolved >= -14d)' + (mine ? ' AND assignee = currentUser()' : '') + ' ORDER BY updated DESC';
+      args = ['jira', 'workitem', 'search', '--jql=' + jql, '--fields=' + searchFields, '--limit=' + boardItemLimit, '--paginate', '--json'];
+    }
+    const rows = [];
+    for (const raw of issueList(jsonValues((await shared(args.join('\0'), () => acli(args))).stdout))) {
+      const row = workItem(raw, where);
+      if (row && !rows.some(item => item.key === row.key)) rows.push(row);
+      if (rows.length >= boardItemLimit) break;
+    }
+    for (const row of rows) remember(row);
+    return { items: rows, more: rows.length >= boardItemLimit };
+  });
+
+  // One request at a time per slot; at most `previewParallel` run at once.
+  async function slot(action) {
+    if (previews.size >= previewParallel) await new Promise(resolve => waiting.push(resolve));
+    const token = {};
+    previews.add(token);
+    try {
+      return await action();
+    } finally {
+      previews.delete(token);
+      waiting.shift()?.();
+    }
+  }
+
+  async function readBody(response, limit) {
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > limit) throw fail('The image is too large to preview.');
+    const reader = response.body?.getReader();
+    if (!reader) return Buffer.alloc(0);
+    const parts = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) {
+        reader.cancel().catch(() => {});
+        throw fail('The image is too large to preview.');
+      }
+      parts.push(Buffer.from(value));
+    }
+    return Buffer.concat(parts);
+  }
+
+  // An image attachment of a listed work item, as a data address, read with the Browser block's sign-in.
+  handle('jira:attachment-preview', async (key, id, size) => {
+    const value = issueKey(key);
+    const entry = value && typeof id === 'string' && attachments.get(value)?.get(id);
+    if (!entry) throw refuse();
+    if (!entry.image) throw fail('Only images can be previewed.');
+    if (size !== 'thumb' && size !== 'full') throw fail('Choose a preview size.');
+    if (!previewSession) throw fail('NOSESSION: Previews are not available.');
+    const where = (await signedIn(false)).site;
+    const limit = previewLimits[size];
+    return slot(async () => {
+      const session = previewSession();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), previewTimeout);
+      try {
+        let address = 'https://' + where + '/rest/api/3/attachment/' + (size === 'thumb' ? 'thumbnail' : 'content') + '/' + entry.id;
+        for (let hop = 0; hop < 6; hop++) {
+          const url = new URL(address);
+          if (url.protocol !== 'https:' || !previewHost(url.hostname, where)) throw fail('The preview was refused: it pointed away from Atlassian.');
+          if (url.hostname === 'id.atlassian.com' || /\/login\b/i.test(url.pathname)) throw fail('NOSESSION: Sign in to Atlassian in a Browser block to preview images.');
+          const response = await session.fetch(url.href, { redirect: 'manual', credentials: 'include', signal: controller.signal });
+          if (response.status >= 300 && response.status < 400) {
+            const next = response.headers.get('location');
+            response.body?.cancel?.().catch(() => {});
+            if (!next) throw fail('The preview could not be read.');
+            address = new URL(next, url).href;
+            continue;
+          }
+          // Signed out, Jira answers 401, 403, or 406 when it cannot send its JSON error as an image.
+          if (response.status === 401 || response.status === 403 || response.status === 406) {
+            response.body?.cancel?.().catch(() => {});
+            throw fail('NOSESSION: Sign in to Atlassian in a Browser block to preview images.');
+          }
+          if (response.status === 404) throw fail('NOTFOUND: The attachment was not found.');
+          if (!response.ok) throw fail('The preview could not be read (HTTP ' + response.status + ').');
+          const declaredType = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          if (/text\/html/.test(declaredType)) throw fail('NOSESSION: Sign in to Atlassian in a Browser block to preview images.');
+          const bytes = await readBody(response, limit);
+          const kind = imageType(bytes);
+          if (!kind) throw fail('The attachment is not an image that can be previewed.');
+          return { url: 'data:' + kind + ';base64,' + bytes.toString('base64'), bytes: bytes.length };
+        }
+        throw fail('The preview could not be read: too many redirects.');
+      } catch (error) {
+        if (controller.signal.aborted) throw fail('OFFLINE: The preview did not load in time.');
+        if (error.preview) throw error;
+        throw new Error('OFFLINE: ' + redactText(util.errorText(error, 'The preview could not be read.')));
+      } finally {
+        clearTimeout(timer);
+      }
+    });
   });
 
   // Statuses used in a work item's project, for Transition: acli has no list of a work item's transitions,
@@ -502,6 +892,9 @@ module.exports = function registerJira({ handle, confirm, tools = {} }) {
       statuses.clear();
       types.clear();
       inflight.clear();
+      boards.clear();
+      sprints.clear();
+      attachments.clear();
       account = null;
     },
     stats: () => ({ known: known.size, inflight: inflight.size, statuses: statuses.size }),
@@ -509,6 +902,7 @@ module.exports = function registerJira({ handle, confirm, tools = {} }) {
 };
 
 Object.assign(module.exports, {
-  issueKey, projectKey, siteName, jqlText, summaryText, bodyText, choiceName, viewJql, adfText, workItem, workItemDetail, project, workTypes,
+  issueKey, projectKey, siteName, jqlText, summaryText, bodyText, choiceName, viewJql, adfText, adfTree, workItem, workItemDetail, project, workTypes,
+  attachment, board, sprint, jsonValues, issueList, typeKind, priorityRank, imageType, previewHost, webAddress,
   parseAuthStatus, createdKey, jiraError, installPaths, acliEnvironment, redactText, searchFields, detailFields, bodyLimit, presets,
 });

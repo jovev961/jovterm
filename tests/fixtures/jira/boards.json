@@ -1,0 +1,11 @@
+{
+  "isLast": true,
+  "maxResults": 50,
+  "startAt": 0,
+  "total": 3,
+  "values": [
+    { "id": 15, "location": "Sample Project (ABC)", "name": "ABC board", "type": "simple" },
+    { "id": 350, "location": "1.Accounts and finance (FIN)", "name": "FIN board", "type": "kanban" },
+    { "id": 383, "location": "2.Commercial – Sales (SAL)", "name": "SAL board", "type": "scrum" }
+  ]
+}
