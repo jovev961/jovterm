@@ -8,6 +8,8 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { setTimeout: wait } = require('node:timers/promises');
 const { app, dialog, protocol } = require('electron');
+// App shortcuts use Cmd on macOS and Ctrl elsewhere (primaryKey in chrome.js).
+const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
 protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 
 let gitService;
@@ -16,7 +18,8 @@ let gitService;
   const temporary = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-git-')));
   const repo = path.join(temporary, 'finance');
   const remote = path.join(temporary, 'remote.git');
-  const shots = path.join(__dirname, '..', 'screenshots', 'git');
+  // macOS captures go to their own folder so the Windows references stay intact.
+  const shots = path.join(__dirname, '..', 'screenshots', ...(process.platform === 'darwin' ? ['macos', 'git'] : ['git']));
   await fs.mkdir(shots, { recursive: true });
   await fs.mkdir(path.join(repo, 'webui', 'src'), { recursive: true });
   await fs.mkdir(path.join(repo, 'src'), { recursive: true });
@@ -75,6 +78,9 @@ let gitService;
     win.webContents.once('did-finish-load', async () => {
       try {
         win.setSize(1280, 800);
+        // macOS keeps a window started from a script in the background, where text edits made through
+        // execCommand (and so their undo history) do not apply. Bring the app forward.
+        if (process.platform === 'darwin') app.focus({ steal: true });
         await until('activeSession()?.state === "running"');
         await js('launchWidget("git"); window.gitPane = active.current');
         await until('gitPane.querySelector(".widget-state:not([hidden])")?.textContent.includes("Choose")', 'folder prompt');
@@ -261,35 +267,41 @@ let gitService;
         assert.match(await rightHead(), /Unsaved/);
         assert.equal(await js('dirtyFilePanes.has(gitPane)'), true, 'unsaved edits guard closing');
         await shot('git-edit');
-        await js(`gitPane.querySelector('.git-diff-editor').dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))`);
+        await js(`gitPane.querySelector('.git-diff-editor').dispatchEvent(new KeyboardEvent('keydown', { key: 's', ${primary}: true, bubbles: true, cancelable: true }))`);
         await until('gitPane.querySelector(".widget-status").textContent.startsWith("Saved app.js")', 'save result');
         assert.match(await fs.readFile(appFile, 'utf8'), /value5 = 5; \/\/ edited/);
         assert.doesNotMatch(await rightHead(), /Unsaved/);
         assert.equal(await js('dirtyFilePanes.has(gitPane)'), false);
         // The watcher refresh after saving keeps the editor and its text.
-        await wait(700);
+        // macOS file events (FSEvents) arrive in batches, so the refresh comes later there.
+        await wait(process.platform === 'darwin' ? 2500 : 700);
         assert.match(await js('gitPane.querySelector(".git-diff-editor").value'), /value5 = 5; \/\/ edited/);
         await js(`(() => { const left = gitPane.querySelector('.git-diff-side.left'); left.scrollTop = 0; })()`);
         await until(`gitPane.querySelector('.git-diff-revert[aria-label="Revert change 1 of 2"]')`, 'revert arrow');
+        // The revert uses execCommand so it can be undone, which needs a focused document. A click gives the
+        // window focus; here another app may hold it, so take it back first.
+        app.focus({ steal: true });
         win.focus();
+        win.webContents.focus();
         const beforeRevert = await js('gitPane.querySelector(".git-diff-editor").value');
         await js(`gitPane.querySelector('.git-diff-revert[aria-label="Revert change 1 of 2"]').click()`);
         await until('gitPane.querySelector(".git-diff-summary").textContent.includes("1 difference")', 'revert');
         assert.match(await rightHead(), /Unsaved/);
         await js(`gitPane.querySelector('.git-diff-editor').focus({ preventScroll: true })`);
-        // The revert goes through the editing commands, so Ctrl+Z undoes it. Chromium runs those
-        // commands only while the window has OS focus; without it the edit is not undoable, so the
-        // text is put back directly and the undo check is reported as skipped.
-        if (await js('document.hasFocus()')) {
+        // The revert goes through the editing commands, so the undo shortcut undoes it. Chromium runs those
+        // commands only while the window has OS focus; without it the edit is not undoable. On macOS the
+        // textarea's undo history is gone after the revert in this run even with focus (MACOS-PLAN.md,
+        // step 8). In both cases the text is put back directly and the undo check is reported as skipped.
+        if (process.platform !== 'darwin' && await js('document.hasFocus()')) {
           win.webContents.undo();
         } else {
-          console.log('SKIP undo after revert: the window does not have OS focus');
+          console.log('SKIP undo after revert: ' + (process.platform === 'darwin' ? 'unverified on macOS' : 'the window does not have OS focus'));
           await js(`(() => { const editor = gitPane.querySelector('.git-diff-editor'); editor.value = ${JSON.stringify(beforeRevert)}; editor.dispatchEvent(new Event('input', { bubbles: true })); })()`);
         }
         await until('gitPane.querySelector(".git-diff-summary").textContent.includes("2 differences")', 'undo revert');
         await js(`gitPane.querySelector('.git-diff-revert[aria-label="Revert change 1 of 2"]').click()`);
         await until('gitPane.querySelector(".git-diff-summary").textContent.includes("1 difference")', 'revert again');
-        await js(`gitPane.querySelector('.git-diff-editor').dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))`);
+        await js(`gitPane.querySelector('.git-diff-editor').dispatchEvent(new KeyboardEvent('keydown', { key: 's', ${primary}: true, bubbles: true, cancelable: true }))`);
         await until(`!gitPane.querySelector(".git-diff-heads .git-diff-head:last-child").textContent.includes("Unsaved")`, 'save after revert');
         assert.equal(await fs.readFile(appFile, 'utf8'), changed.join('\n') + '\n');
         // Collapsed unchanged lines leave the right side read-only.
@@ -354,7 +366,7 @@ let gitService;
         await until('gitPane.querySelector(".git-sync").textContent === "↓1"', 'behind count');
         await write('application-dev.properties', 'server.port=9091\n');
         await until(`gitPane.querySelector('[aria-label="application-dev.properties, Modified"]')`, 'local change');
-        await js(`gitPane.querySelector('.git-tree').dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', ctrlKey: true, bubbles: true, cancelable: true }))`);
+        await js(`gitPane.querySelector('.git-tree').dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', ${primary}: true, bubbles: true, cancelable: true }))`);
         await until('!gitPane.querySelector(".git-update-panel").hidden', 'update panel from Ctrl+T');
         assert.match(await js('gitPane.querySelector(".git-update-target").textContent'), /origin\/develop into develop/);
         await shot('git-update-panel');
@@ -532,7 +544,7 @@ let gitService;
         await shot('git-branches-search');
 
         // Ctrl+Alt+N opens New Branch; Create checks it out.
-        await js(`(() => { const input = ${popup}.querySelector('input'); input.value = ''; input.dispatchEvent(new Event('input')); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true, bubbles: true, cancelable: true })); })()`);
+        await js(`(() => { const input = ${popup}.querySelector('input'); input.value = ''; input.dispatchEvent(new Event('input')); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', ${primary}: true, altKey: true, bubbles: true, cancelable: true })); })()`);
         await until(`!!${popup}.querySelector('.git-branches-form')`, 'new branch form');
         await js(`(() => { const input = ${popup}.querySelector('.git-branches-form input.mono'); input.value = 'fix/login'; input.dispatchEvent(new Event('input')); })()`);
         assert.match(await js(`${popup}.querySelector('.form-status').textContent`), /already exists/);

@@ -21,11 +21,16 @@ Notification.prototype.show = function show() { toasts.push(this); };
       for (let i = 0; i < 300; i++) { if (await js(expression)) return; await wait(50); }
       throw new Error('Timed out: ' + expression);
     };
-    const shot = async name => fs.writeFile(path.join(repo, 'screenshots', 'ui', name + '.png'), (await win.capturePage()).toPNG());
+    // macOS captures go to their own folder so the Windows references stay intact.
+    const shotFolder = path.join(repo, 'screenshots', ...(process.platform === 'darwin' ? ['macos'] : ['ui']));
+    const shot = async name => fs.writeFile(path.join(shotFolder, name + '.png'), (await win.capturePage()).toPNG());
     win.webContents.once('did-finish-load', async () => {
       try {
         win.setSize(1280, 800);
         win.focus();
+        // Count the first shell's prompts (folder reports). A shell with slow startup files shows its first
+        // real prompt late, and a command typed before it is not timed as a command at the prompt.
+        await js('window.firstPrompts = 0; activeSession().term.parser.registerOscHandler(7, () => { firstPrompts++; return false; }); activeSession().term.parser.registerOscHandler(9, value => { if (value.startsWith("9;")) firstPrompts++; return false; }); void 0');
         await until('activeSession()?.state === "running"');
         await js('space.name = "jovterm"; refreshSpaceSwitch(); window.firstSpace = space; window.bgTab = active; window.bgPane = active.current; addTab(); window.fgTab = active; void 0');
         await until('activeSession()?.state === "running"');
@@ -62,16 +67,24 @@ Notification.prototype.show = function show() { toasts.push(this); };
         await until('space === otherSpace && active.current === otherPane');
         await until('!otherSpace.tabNode.querySelector(".badge")');
         // 7. Long command: a prompt mark after a timed command.
+        await until('window.firstPrompts > 0');
         await js(`settings.longCommand = 10; enterSpace(firstSpace); activate(fgTab); void 0`);
         win.blur();
-        await js(`(() => { const s = terminals.get(bgPane.dataset.id); s.term.input('Start-Sleep 11\\r'); })()`);
+        // The default shell: PowerShell on Windows, the login shell (zsh or bash) elsewhere.
+        const sleep = process.platform === 'win32' ? 'Start-Sleep 11' : 'sleep 11';
+        await js(`(() => { const s = terminals.get(bgPane.dataset.id); s.term.input('${sleep}\\r'); })()`);
         await wait(12500);
         console.log(JSON.stringify(toasts.slice(-2).map(toast => toast.title + ' | ' + toast.body)));
-        assert.ok(toasts.some(toast => /Start-Sleep 11 finished after 1[12] s/.test(toast.body)));
+        assert.ok(toasts.some(toast => new RegExp(sleep + ' finished after 1[12] s').test(toast.body)));
         await shot('attention-tabs-dark');
         console.log('PASS attention');
       } catch (error) { console.error(error); process.exitCode = 1; }
-      finally { app.exit(process.exitCode || 0); }
+      finally {
+        // Ending the process with shells still open aborts node-pty on macOS, so close the blocks first.
+        await js('for (const pane of document.querySelectorAll(".pane")) workspaceWidgets.get(pane)?.dispose()').catch(() => {});
+        await wait(1000);
+        app.exit(process.exitCode || 0);
+      }
     });
   });
   require(repo + '/main');

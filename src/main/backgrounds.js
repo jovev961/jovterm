@@ -131,6 +131,10 @@ function registerBackgrounds({ handle, protocol, dialog, getWindow, directory })
 }
 
 registerBackgrounds.scheme = scheme;
+registerBackgrounds.idPattern = idPattern;
+registerBackgrounds.types = types;
+registerBackgrounds.byteRange = byteRange;
+registerBackgrounds.mediaKind = mediaKind;
 // Must be registered before the app is ready. `stream` lets video seek and loop through range requests.
 registerBackgrounds.privilegedScheme = { scheme, privileges: { standard: true, secure: true, stream: true } };
 registerBackgrounds.byteRange = byteRange;

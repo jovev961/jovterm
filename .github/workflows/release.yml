@@ -1,5 +1,5 @@
-# Builds the Windows installer and publishes it to GitHub Releases when a version tag is pushed.
-# Release with: npm version patch && git push --follow-tags
+# Builds the Windows installer and the unsigned macOS app, then publishes both to one GitHub Release when a
+# version tag is pushed. Release with: npm version patch && git push --follow-tags
 name: Release
 
 on:
@@ -45,14 +45,87 @@ jobs:
       - name: Build
         run: npx electron-builder --win nsis --publish never
 
-      # One release with every file, created in a single step. Letting the builder publish uploads files in
-      # parallel, and each upload can create its own release for the same tag.
-      - name: Publish
+      - name: Collect
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $files = @("dist/JovTerm-Setup-$version.exe", "dist/JovTerm-Setup-$version.exe.blockmap", 'dist/latest.yml')
           foreach ($file in $files) { if (-not (Test-Path $file)) { throw "Missing $file" } }
-          gh release create "${{ github.ref_name }}" @files --title $version --generate-notes --verify-tag
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item $files release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: release/
+          if-no-files-found: error
+
+  # Ad-hoc signed, not notarized: JovTerm is a personal project without an Apple Developer ID. The app
+  # updates itself through src/main/mac-updater.js, which reads latest-mac.yml and the zip.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "${{ github.ref_name }}" ]; then
+            echo "Tag ${{ github.ref_name }} does not match package.json version $version. Use npm version to create tags." >&2
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Check
+        run: npm run check
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
+
+      - name: Collect
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir release
+          for file in "dist/JovTerm-$version-arm64.dmg" "dist/JovTerm-$version-arm64.zip" "dist/JovTerm-$version-arm64.zip.blockmap" dist/latest-mac.yml; do
+            if [ ! -f "$file" ]; then echo "Missing $file" >&2; exit 1; fi
+            cp "$file" release/
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: release/
+          if-no-files-found: error
+
+  # One release with every file, created in a single step. Letting the builder publish uploads files in
+  # parallel, and each upload can create its own release for the same tag.
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          ls -l release
+          gh release create "${{ github.ref_name }}" release/* --title "$version" --generate-notes --verify-tag

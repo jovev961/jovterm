@@ -611,7 +611,7 @@ function gitLogView(host) {
     const name = file.path.slice(file.path.lastIndexOf('/') + 1);
     // Over SSH the root is `ssh://<key><path>`; File Viewer opens the path on that host.
     if (host.sshHost) dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.slice(gitRemotePrefix(host.sshHost).length).replace(/\/+$/, '') + '/' + file.path, name, remote: host.sshHost });
-    else dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.replace(/[\\/]$/, '') + '\\' + file.path.replaceAll('/', '\\'), name });
+    else dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.replace(/[\\/]$/, '') + pathSeparator + file.path.replaceAll('/', pathSeparator), name });
   }
 
   function selectHash(hash) {

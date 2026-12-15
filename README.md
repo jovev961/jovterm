@@ -1,17 +1,19 @@
 # JovTerm
 
-A Windows desktop terminal with resizable panes, saved workspaces, OpenSSH profiles, and a local file explorer. Terminals, files, and monitors are blocks you arrange side by side. The widget bar on the right opens blocks, the workspace switcher beside the tabs changes projects, and the command palette reaches every action from the keyboard.
+A desktop terminal for Windows and macOS with resizable panes, saved workspaces, OpenSSH profiles, and a local file explorer. Terminals, files, and monitors are blocks you arrange side by side. The widget bar on the right opens blocks, the workspace switcher beside the tabs changes projects, and the command palette reaches every action from the keyboard.
 
 ## Run from source
 
-Use an active Node.js 22 installation with npm. From this folder, run:
+Use an active Node.js 22 installation with npm. On macOS also install the Xcode Command Line Tools (`xcode-select --install`). From this folder, run:
 
 ```powershell
 npm install
 npm start
 ```
 
-Choose PowerShell, Command Prompt, or WSL from the dropdown next to the new-tab button. Set the shell for the new-tab button, keyboard shortcut, and new splits in **Settings → Terminal**. New shells inherit the focused terminal's last reported folder when it is compatible with the selected profile. Windows PowerShell and Command Prompt report folder changes at the prompt. WSL requires a configured distribution and a shell that emits OSC 7 or OSC 9;9 for live directory tracking.
+The shells follow the system. On Windows, choose PowerShell, Command Prompt, or WSL from the dropdown next to the new-tab button. On macOS the dropdown lists your login shell (the default) and whichever of zsh, bash, fish, Nushell and PowerShell (`pwsh`) are installed, including Homebrew copies; zsh, bash, fish and `pwsh` report folder changes at the prompt through JovTerm's own startup hooks, which run your usual startup files and change nothing in your home folder. Set the shell for the new-tab button, keyboard shortcut, and new splits in **Settings → Terminal**. New shells inherit the focused terminal's last reported folder when it is compatible with the selected profile. Windows PowerShell and Command Prompt report folder changes at the prompt. WSL requires a configured distribution and a shell that emits OSC 7 or OSC 9;9 for live directory tracking.
+
+On macOS every **Ctrl+Shift** shortcut below is **⇧⌘** (Cmd+Shift), and Ctrl stays with the terminal; **⌘C**, **⌘V** and **⌘K** copy, paste and clear, and **⌘-click** opens links. Tooltips and the palette show the Mac keys.
 
 - **Ctrl+Shift+T** opens a tab. **Ctrl+Shift+W** closes the focused block.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle tabs. **F2** renames the active tab. Drag tabs to reorder them, use the tab context menu, or press **Alt+Left/Right** while a tab is focused.
@@ -63,16 +65,31 @@ npm run icon      # re-renders build\icon.png from the mark
 
 The installer is not code-signed, so Windows SmartScreen asks for confirmation on first run (More info › Run anyway). The installed app and `npm start` are separate apps: the installed one keeps its data in `%APPDATA%\jovterm`, while `npm start` uses `%APPDATA%\jovterm-dev` and its window is named **JovTerm Dev**. They run side by side with their own settings, workspaces, session and backgrounds, so you can run `npm start` from a terminal inside the installed app.
 
+## Build the macOS app
+
+```bash
+npm run dist:mac  # dist/JovTerm-<version>-arm64.dmg and .zip (Apple silicon)
+npm run pack:mac  # dist/mac-arm64/JovTerm.app without a disk image
+```
+
+The app is ad-hoc signed and not notarized (JovTerm has no Apple Developer ID). Open the DMG, drag JovTerm to Applications, then clear the download quarantine once:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/JovTerm.app
+```
+
+or open it, and when macOS refuses, choose **Open Anyway** in System Settings › Privacy & Security. The installed app keeps its data in `~/Library/Application Support/jovterm`, and `npm start` in `~/Library/Application Support/jovterm-dev`. Settings → Phone shares chosen terminals with your iPhone or iPad through Tailscale (see [IOS-PLAN.md](IOS-PLAN.md)). System Monitor, Process Manager and the Network block read this Mac without root; CPU temperature and GPU load are not available (see [MACOS-PLAN.md](MACOS-PLAN.md)).
+
 ## Release an update
 
-Installed copies check [GitHub Releases](https://github.com/jovev961/jovterm/releases) at launch and every six hours (Settings › About can turn this off or check now). A newer version downloads in the background and installs when you restart or quit.
+Installed copies check [GitHub Releases](https://github.com/jovev961/jovterm/releases) at launch and every six hours (Settings › About can turn this off or check now). A newer version downloads in the background and installs when you restart or quit. On macOS this needs JovTerm in a folder you can write to, such as Applications; a copy running from the disk image does not update.
 
 1. Raise the version and tag it: `npm version patch` (or `minor`). Installed copies only update to a higher version.
 2. Push the commit and tag: `git push --follow-tags`.
 
-The [Release workflow](.github/workflows/release.yml) then checks that the tag matches `package.json`, runs `npm run check` and `npm test`, builds the installer on a Windows runner, and publishes it with `latest.yml` using the workflow's own token. Follow it under the repository's Actions tab. Releases are published only by the workflow, so every release carries the installer, `latest.yml` and the block map together.
+The [Release workflow](.github/workflows/release.yml) then checks that the tag matches `package.json`, runs `npm run check` and `npm test`, builds the installer on a Windows runner and the DMG and zip on a macOS runner, and publishes everything to one release with `latest.yml` and `latest-mac.yml` using the workflow's own token. Follow it under the repository's Actions tab. Releases are published only by the workflow, so every release carries the installer, `latest.yml` and the block map together.
 
-Updates are verified against the SHA-512 in `latest.yml` and downloaded over HTTPS. The app is not code-signed, so a signature is not checked; anyone who can publish releases on the repository can ship an update.
+Updates are verified against the SHA-512 in `latest.yml` (`latest-mac.yml` on macOS) and downloaded over HTTPS. On macOS JovTerm also checks that the download is JovTerm at the announced version and that its ad-hoc signature is intact, then replaces the app after it quits (electron-updater's macOS path needs a Developer ID signature, so `src/main/mac-updater.js` does this instead). The app is not code-signed with a publisher identity, so anyone who can publish releases on the repository can ship an update.
 
 ## License
 
@@ -80,4 +97,4 @@ Updates are verified against the SHA-512 in `latest.yml` and downloaded over HTT
 
 ## Development
 
-Run `npm run check` to syntax-check the application and `npm test` for unit tests. On Windows, run `npm run verify:shell`, `npm run verify:widgets` and `npm run verify:git` and `npm run verify:git-ssh` for the desktop suites, `npm run verify:monitoring` for the monitoring integration suite, `npm run verify:serial` for the Serial block, `npm run verify:network` for the Network block, `npm run verify:github` for the GitHub block, `npm run verify:jira` for the Jira block, `npm run verify:browser` for the Browser block and `npm run benchmark -- --check` for the terminal performance gate. Add `--monitoring` to measure the monitoring workloads. See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), [PERFORMANCE.md](PERFORMANCE.md), [ROADMAP.md](ROADMAP.md), and [VERIFICATION.md](VERIFICATION.md).
+Run `npm run check` to syntax-check the application and `npm test` for unit tests (both run on Windows and macOS). On macOS, `npm run verify:git`, `npm run verify:attention` and `npm run verify:share` run too, and `npm run capture:macos` captures the title bar, the monitoring blocks and settings into `screenshots/macos/` (it needs Screen Recording permission for the terminal you run it from). On Windows, run `npm run verify:shell`, `npm run verify:widgets` and `npm run verify:git` and `npm run verify:git-ssh` for the desktop suites, `npm run verify:monitoring` for the monitoring integration suite, `npm run verify:serial` for the Serial block, `npm run verify:network` for the Network block, `npm run verify:github` for the GitHub block, `npm run verify:jira` for the Jira block, `npm run verify:browser` for the Browser block and `npm run benchmark -- --check` for the terminal performance gate. Add `--monitoring` to measure the monitoring workloads. See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), [PERFORMANCE.md](PERFORMANCE.md), [ROADMAP.md](ROADMAP.md), and [VERIFICATION.md](VERIFICATION.md).

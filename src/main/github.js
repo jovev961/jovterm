@@ -404,12 +404,18 @@ function listOf(stdout) {
   return Array.isArray(value) ? value : [];
 }
 
-// Where winget, the MSI and scoop put gh, for a gh installed after JovTerm started (PATH is read at start).
-function installPaths(env) {
+// Where gh is usually installed, for a gh installed after JovTerm started (PATH is read at start): winget, the MSI
+// and scoop on Windows; Homebrew and user folders elsewhere.
+function installPaths(env, platform = process.platform) {
   const list = [];
-  for (const base of [env.ProgramFiles, env.ProgramW6432]) if (base) list.push(path.join(base, 'GitHub CLI', 'gh.exe'));
-  if (env.LOCALAPPDATA) list.push(path.join(env.LOCALAPPDATA, 'Programs', 'GitHub CLI', 'gh.exe'), path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'gh.exe'));
-  if (env.USERPROFILE) list.push(path.join(env.USERPROFILE, 'scoop', 'shims', 'gh.exe'));
+  if (platform === 'win32') {
+    const join = path.win32.join;
+    for (const base of [env.ProgramFiles, env.ProgramW6432]) if (base) list.push(join(base, 'GitHub CLI', 'gh.exe'));
+    if (env.LOCALAPPDATA) list.push(join(env.LOCALAPPDATA, 'Programs', 'GitHub CLI', 'gh.exe'), join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'gh.exe'));
+    if (env.USERPROFILE) list.push(join(env.USERPROFILE, 'scoop', 'shims', 'gh.exe'));
+  } else {
+    for (const directory of util.posixToolDirectories(env)) list.push(path.posix.join(directory, 'gh'));
+  }
   return [...new Set(list)];
 }
 

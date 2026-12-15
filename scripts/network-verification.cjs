@@ -181,7 +181,12 @@ for (const [name, set] of [['../src/main/metrics', value => { monitoring = value
         await until(async () => (await rows('netPane')).length > 0, 'listening ports');
         assert.match(await js('netPane.querySelector(".pane-meta").textContent'), /^\d+ listening$/);
         await search('netPane', String(fixturePort));
-        await until(async () => (await rows('netPane')).some(row => row[1] === '127.0.0.1:' + fixturePort && row[3] === String(fixture.pid)), 'fixture listener with PID');
+        // Rows repaint a frame after the search filters them; click only once the filtered rows are drawn.
+        await until(async () => {
+          const shown = await rows('netPane');
+          return shown.length && shown.every(row => row.join(' ').includes(String(fixturePort))) &&
+            shown.some(row => row[1] === '127.0.0.1:' + fixturePort && row[3] === String(fixture.pid));
+        }, 'fixture listener with PID');
         await clickRow('netPane', '127.0.0.1:' + fixturePort);
         assert.match(await js('netPane.querySelector(".network-details .monitor-detail").textContent'), new RegExp('TCP · 127\\.0\\.0\\.1:' + fixturePort + ' · Listening · .* · PID ' + fixture.pid));
         assert.equal(await js('netPane.querySelector(".network-details button.danger").disabled'), false);

@@ -96,6 +96,12 @@ button .icon { pointer-events: none; }
 .skip:focus { transform: none; opacity: 1; }
 .titlebar { height: var(--title-height); flex: none; display: flex; align-items: stretch; background: var(--chrome); padding-right: calc(100% - env(titlebar-area-width, calc(100% - var(--caption-width)))); -webkit-app-region: drag; }
 .titlebar button, #space-tabs { -webkit-app-region: no-drag; }
+/* macOS: the traffic lights sit at the left of the title bar (main.js places them), and the caption overlay
+   on the right does not exist. Fullscreen hides the lights, so their room goes too. */
+:root[data-platform="darwin"] { --caption-width: 0px; --traffic-width: 78px; --ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; --mono: Menlo, "SF Mono", Monaco, monospace; }
+:root[data-platform="darwin"] .titlebar { padding-left: var(--traffic-width); }
+:root[data-platform="darwin"][data-fullscreen] .titlebar { padding-left: 0; }
+:root[data-platform="linux"] { --ui: system-ui, "Ubuntu", "Cantarell", sans-serif; --mono: "DejaVu Sans Mono", "Liberation Mono", monospace; }
 .brand { display: flex; align-items: center; padding: 0 var(--s2) 0 var(--s3); }
 /* Workspaces are the top row of tabs: icon in the workspace color, name, badge, and close on hover. */
 /* Both rows are flat strips of plain items split by short hairlines. Hover and selection paint one rounded
@@ -1654,3 +1660,22 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @container (max-width: 300px) {
   .browser-controls [data-icon="forward"] { display: none; }
 }
+
+/* Phone access (phone.js). The header tool shows the share mode; Settings → Phone holds pairing and devices. */
+.phone-tool[hidden] { display: none; }
+.phone-tool[data-phone="read"], .phone-tool[data-phone="type"] { color: var(--accent); }
+.phone-tool[data-phone="type"] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.phone-tool.phone-typing { box-shadow: var(--ring); }
+.phone-code { display: flex; gap: var(--s4); align-items: center; padding: var(--s3) 0; border-bottom: 1px solid var(--edge); }
+.phone-code canvas { flex: none; width: 168px; height: 168px; border-radius: var(--radius); image-rendering: pixelated; }
+.phone-code canvas.expired { opacity: .25; }
+.phone-code > div { display: grid; gap: var(--s2); min-width: 0; }
+.phone-code p { margin: 0; color: var(--fg); }
+.phone-code code { font-family: var(--mono); font-size: var(--text-meta); color: var(--muted); overflow-wrap: anywhere; user-select: all; }
+.phone-code small { color: var(--muted); }
+.phone-list { list-style: none; margin: 0; padding: 0; }
+.phone-list > .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 46px; border-bottom: 1px solid var(--edge); }
+.phone-list > .setting-row > span:first-child { display: grid; gap: 2px; }
+.phone-list > .setting-row small { color: var(--muted); font-size: var(--text-meta); }
+.phone-empty { padding: var(--s2) 0; color: var(--muted); }
+.phone-log .phone-event { padding: 3px 0; font-family: var(--mono); font-size: var(--text-meta); color: var(--muted); white-space: pre-wrap; }

@@ -4,8 +4,12 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const { randomUUID } = require('node:crypto');
-const { system, isId, isLocalPath, run, which, errorText } = require('./util');
+const { isId, isLocalPath, pathKey, run, stopTree, which, searchEnv, errorText } = require('./util');
 const { isRemoteRoot, parseRemoteRoot, remoteRoot, isRemotePath } = require('./ssh-exec');
+
+const windows = process.platform === 'win32';
+// Git reports paths with forward slashes; Windows accepts either separator.
+const gitSlashes = value => (windows ? value.replaceAll('\\', '/') : value);
 
 const versionLimit = 2 * 1024 * 1024;
 const commitContentLimit = 32 * 1024 * 1024;
@@ -262,7 +266,8 @@ function remoteUrl(value) {
   if (/^[a-z][a-z0-9+.-]*::/i.test(value)) return false;
   if (/^(https?|ssh|git|file):\/\/[^\s]+$/i.test(value)) return true;
   if (/^([^\s@/\\:]+@)?[^\s@/\\:]{2,}:[^\s\\]+$/.test(value)) return true;
-  return /^[a-z]:[\\/][^\x00-\x1f<>"|?*:]*$/i.test(value);
+  // A local repository: a drive path, or a rooted path on systems that have them.
+  return /^[a-z]:[\\/][^\x00-\x1f<>"|?*:]*$/i.test(value) || (!windows && isLocalPath(value));
 }
 
 // A remote URL as the UI shows it: any user information in an http(s) URL may be a token.
@@ -329,7 +334,7 @@ function parseRefs({ heads = '', remotes = '', tags = '', reflog = '', root = ''
     const [name, upstream, track, date, head, worktree] = line.split('\x1f');
     const ahead = Number(/ahead (\d+)/.exec(track || '')?.[1] || 0);
     const behind = Number(/behind (\d+)/.exec(track || '')?.[1] || 0);
-    const elsewhere = worktree && path.resolve(worktree).toLowerCase() !== path.resolve(root).toLowerCase() ? path.resolve(worktree) : null;
+    const elsewhere = worktree && pathKey(path.resolve(worktree)) !== pathKey(path.resolve(root)) ? path.resolve(worktree) : null;
     return { name, upstream: upstream || null, gone: track === 'gone', ahead, behind, date: Number(date) * 1000 || 0, current: head === '*', worktree: elsewhere };
   }).filter(branch => branch.name);
   const remote = remotes.split('\n').filter(Boolean).map(line => line.split('\x1f')).filter(([name, symref]) => name && !symref && name.includes('/'))
@@ -379,7 +384,7 @@ function baseArgs(root, { hooks = true, filters = [], hooksPath = noHooks } = {}
 }
 
 function gitEnv(extra) {
-  return { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_LITERAL_PATHSPECS: '1', LC_ALL: 'C', ...extra };
+  return { ...searchEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_LITERAL_PATHSPECS: '1', LC_ALL: 'C', ...extra };
 }
 
 // Splits paths into groups whose command line stays under the Windows length limit.
@@ -419,7 +424,7 @@ function commitRequest(value) {
       total += entry.content.length;
       if (total > commitContentLimit) throw new Error('The selected changes are too large to commit here.');
     }
-    const key = entry.path.toLowerCase();
+    const key = pathKey(entry.path);
     if (seen.has(key)) throw new Error('Each file can be committed once.');
     seen.add(key);
     return { path: entry.path, orig: entry.orig, mode: entry.mode, content: entry.mode === 'content' ? entry.content : undefined };
@@ -665,9 +670,9 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     return isRemoteRoot(root) ? parseRemoteRoot(root) : null;
   }
 
-  // Local paths compare without case, as Windows does; paths on an SSH host keep their case.
+  // Local paths compare as this system does (without case on Windows); paths on an SSH host keep their case.
   function rootKey(root) {
-    return isRemoteRoot(root) ? root : root.toLowerCase();
+    return isRemoteRoot(root) ? root : pathKey(root);
   }
 
   function localOnly(root) {
@@ -682,7 +687,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   async function git(root, args, options = {}) {
     const remote = remoteOf(root);
     const executable = remote ? null : await which('git');
-    if (!remote && !executable) throw new Error('Git was not found on PATH. Install Git for Windows to use the Git manager.');
+    if (!remote && !executable) throw new Error('Git was not found on PATH. Install Git to use the Git manager.');
     if (remote && !sshExec?.hasHost(remote.key)) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
     const entry = options.op;
     if (entry?.cancelled) throw new Error('Cancelled.');
@@ -697,7 +702,8 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
       };
       const result = remote
         ? await sshExec.git(remote.key, [...baseArgs(remote.path, { ...options, hooksPath: remoteNoHooks }), ...args], { ...settings, env: { ...remoteEnv, ...options.env } })
-        : await run(executable, [...baseArgs(root, options), ...args], { ...settings, env: gitEnv(options.env) });
+        // Its own process group lets a cancel stop the helpers it starts too.
+        : await run(executable, [...baseArgs(root, options), ...args], { ...settings, env: gitEnv(options.env), detached: Boolean(entry) });
       if (options.log) record(root, args, String(result.stderr || '') + String(result.stdout || ''), true);
       return result;
     } catch (error) {
@@ -722,9 +728,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
   }
 
   // Stops a process and the helpers it started (remote helpers, ssh).
-  function killTree(pid) {
-    run(path.join(system, 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { timeout: 5000 }).catch(() => {});
-  }
+  const killTree = stopTree;
 
   function operation(op) {
     if (op == null) return undefined;
@@ -821,7 +825,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     if (isRemoteRoot(directory)) return remoteRepository(directory);
     if (!isLocalPath(directory)) throw new Error('Choose a local folder.');
     const real = await grants.check(directory);
-    const key = real.toLowerCase();
+    const key = pathKey(real);
     if (!inflight.has(key)) {
       inflight.set(key, git(real, ['rev-parse', '--show-toplevel']).then(({ stdout }) => path.resolve(stdout.trim()))
         .finally(() => setTimeout(() => inflight.delete(key), 0)));
@@ -984,7 +988,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
       for (const entry of stdout.split('\0')) {
         const match = /^\d+ [0-9a-f]+ ([123])\t([^]+)$/.exec(entry);
         if (!match) continue;
-        const key = match[2].toLowerCase();
+        const key = pathKey(match[2]);
         if (!stages.has(key)) stages.set(key, new Set());
         stages.get(key).add(match[1]);
       }
@@ -1042,7 +1046,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     }
     if (!info.isFile()) return { buffer: null, size: 0, special: true };
     const real = await grants.check(target);
-    if (real.toLowerCase() !== path.resolve(target).toLowerCase()) return { buffer: null, size: 0, special: true };
+    if (pathKey(real) !== pathKey(path.resolve(target))) return { buffer: null, size: 0, special: true };
     if (info.size > versionLimit) return { buffer: null, size: info.size, revision: fileRevision(info) };
     return { buffer: await fs.readFile(real), size: info.size, revision: fileRevision(info) };
   }
@@ -1167,7 +1171,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const found = new Map();
     const add = folder => {
       const relative = folder.replace(/\/+$/, '');
-      if (found.size < nestedLimit && validRelative(relative) && !found.has(relative.toLowerCase())) found.set(relative.toLowerCase(), relative);
+      if (found.size < nestedLimit && validRelative(relative) && !found.has(pathKey(relative))) found.set(pathKey(relative), relative);
     };
     const folders = status.files.filter(file => file.kind === 'untracked' && file.path.endsWith('/')).slice(0, 200);
     const repositories = new Set();
@@ -1486,10 +1490,10 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const found = new Set();
     for (const group of chunkPaths(paths)) {
       const { stdout } = await git(root, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...group]);
-      for (const name of stdout.split('\0')) if (name) found.add(name.toLowerCase());
+      for (const name of stdout.split('\0')) if (name) found.add(pathKey(name));
     }
     return paths.filter(item => {
-      const key = item.replaceAll('\\', '/').toLowerCase().replace(/\/+$/, '');
+      const key = pathKey(gitSlashes(item)).replace(/\/+$/, '');
       return found.has(key) || [...found].some(name => name.startsWith(key + '/'));
     });
   }
@@ -1498,9 +1502,9 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const tracked = new Set();
     for (const group of chunkPaths(paths)) {
       const { stdout } = await git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...group]);
-      for (const name of stdout.split('\0')) if (name) tracked.add(name.toLowerCase());
+      for (const name of stdout.split('\0')) if (name) tracked.add(pathKey(name));
     }
-    return item => tracked.has(item.replaceAll('\\', '/').toLowerCase());
+    return item => tracked.has(pathKey(gitSlashes(item)));
   }
 
   // Removes a file or folder inside the repository, never through a link.
@@ -1508,7 +1512,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const target = path.resolve(root, file);
     let real;
     try { real = await grants.check(target); } catch { return; }
-    if (real.toLowerCase() !== target.replace(/[\\/]+$/, '').toLowerCase()) throw new Error('Stashing through links is unavailable.');
+    if (pathKey(real) !== pathKey(target.replace(/[\\/]+$/, ''))) throw new Error('Stashing through links is unavailable.');
     await fs.rm(real, { recursive: true, force: true });
   }
 
@@ -1755,14 +1759,14 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const bytes = encodeText(text, encoding);
     if (bytes.length > versionLimit) throw new Error('The merge result is larger than 2 MiB.');
     const stages = await conflictStages(root, [file]);
-    if (!stages.has(file.replaceAll('\\', '/').toLowerCase())) throw new Error('This file is not in conflict.');
+    if (!stages.has(pathKey(gitSlashes(file)))) throw new Error('This file is not in conflict.');
     await exclusive(root, async () => {
       const target = path.join(root, file);
       if (await worktreeRevision(root, file) !== revision) throw new Error('The file changed on disk. Open the merge again to see the new version.');
       if (revision !== 'missing') {
         const info = await fs.lstat(target);
         const real = await grants.check(target);
-        if (!info.isFile() || real.toLowerCase() !== path.resolve(target).toLowerCase()) throw new Error('Merging through links is unavailable.');
+        if (!info.isFile() || pathKey(real) !== pathKey(path.resolve(target))) throw new Error('Merging through links is unavailable.');
       }
       if (remove) {
         await inChunks(root, ['rm', '-q', '--force', '--ignore-unmatch'], [file], { log: true });
@@ -1790,7 +1794,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     const paths = validPaths(files, 'Choose files in conflict.');
     const stages = await conflictStages(root, paths);
     for (const file of paths) {
-      if (!stages.has(file.replaceAll('\\', '/').toLowerCase())) throw new Error(path.basename(file) + ' is not in conflict.');
+      if (!stages.has(pathKey(gitSlashes(file)))) throw new Error(path.basename(file) + ' is not in conflict.');
     }
     if (!await confirm('git-accept-' + side, path.basename(paths[0]), paths.length)) return false;
     await exclusive(root, async () => {
@@ -1800,7 +1804,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
       const keep = [];
       const remove = [];
       for (const file of paths) {
-        const found = current.get(file.replaceAll('\\', '/').toLowerCase());
+        const found = current.get(pathKey(gitSlashes(file)));
         if (!found) continue;
         (found.has(stage) ? keep : remove).push(file);
       }
@@ -2409,11 +2413,11 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
       if (await hasHead(root)) {
         for (const group of chunkPaths(paths)) {
           const { stdout } = await git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...group]);
-          for (const name of stdout.split('\0')) if (name) tracked.add(name.toLowerCase());
+          for (const name of stdout.split('\0')) if (name) tracked.add(pathKey(name));
         }
       }
-      const restore = paths.filter(item => tracked.has(item.replaceAll('\\', '/').toLowerCase()));
-      const added = paths.filter(item => !tracked.has(item.replaceAll('\\', '/').toLowerCase()));
+      const restore = paths.filter(item => tracked.has(pathKey(gitSlashes(item))));
+      const added = paths.filter(item => !tracked.has(pathKey(gitSlashes(item))));
       if (added.length) await inChunks(root, ['rm', '--cached', '-q', '-r', '--ignore-unmatch'], added, { log: true });
       if (restore.length) await inChunks(root, ['restore', '--source=HEAD', '--staged', '--worktree'], restore, { log: true });
     });
@@ -2430,7 +2434,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
       for (const file of paths) {
         const target = path.resolve(root, file);
         const real = await grants.check(target);
-        if (real.toLowerCase() !== target.toLowerCase()) throw new Error('Operations through links are unavailable.');
+        if (pathKey(real) !== pathKey(target)) throw new Error('Operations through links are unavailable.');
         await trash(real);
       }
     });
@@ -2458,7 +2462,7 @@ module.exports = function registerGit({ handle, send, grants, confirm, trash, ch
     release(lease);
     // Nothing on an SSH host is watched; the block refreshes when it is shown and after its own actions.
     if (isRemoteRoot(root)) return root;
-    const key = root.toLowerCase();
+    const key = pathKey(root);
     let entry = watchers.get(key);
     if (!entry) {
       let timer;

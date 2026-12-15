@@ -171,10 +171,12 @@ test('acli failures become coded messages without emails or tokens', () => {
 });
 
 test('install paths and environment', () => {
-  const paths = installPaths({ LOCALAPPDATA: 'C:\\L', USERPROFILE: 'C:\\U' });
+  const paths = installPaths({ LOCALAPPDATA: 'C:\\L', USERPROFILE: 'C:\\U' }, 'win32');
   assert.ok(paths.includes('C:\\L\\Microsoft\\WindowsApps\\acli.exe'));
   assert.ok(paths.includes('C:\\U\\scoop\\shims\\acli.exe'));
-  assert.deepEqual(installPaths({}), []);
+  assert.deepEqual(installPaths({}, 'win32'), []);
+  assert.deepEqual(installPaths({ HOME: '/Users/me' }, 'darwin'),
+    ['/opt/homebrew/bin/acli', '/usr/local/bin/acli', '/Users/me/.local/bin/acli', '/Users/me/bin/acli']);
   const env = acliEnvironment({ PATH: 'x' });
   assert.equal(env.NO_COLOR, '1');
   assert.equal(env.PATH, 'x');

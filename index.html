@@ -115,7 +115,7 @@
         <label class="row">Icon <select id="saved-command-icon" name="saved-command-icon"></select></label>
         <label class="row switch-row"><span>Show in widget bar<small>Adds a button that runs this command.</small></span><input id="saved-command-bar" name="saved-command-bar" type="checkbox" role="switch"></label>
         <label class="row switch-row"><span>Run when a workspace reopens<small>Otherwise the block waits for Run.</small></span><input id="saved-command-autorun" name="saved-command-autorun" type="checkbox" role="switch"></label>
-        <p class="form-note">Commands are saved as plain text on this PC. Leave out passwords and tokens.</p>
+        <p class="form-note">Commands are saved as plain text on this computer. Leave out passwords and tokens.</p>
       </div>
     </div>
     <footer class="sheet-foot">
@@ -141,7 +141,7 @@
         <label class="row">Name <input id="snippet-name" name="snippet-name" maxlength="48" placeholder="Tail web logs…"></label>
         <div class="row stacked"><label for="snippet-text">Text</label><textarea id="snippet-text" name="snippet-text" class="mono" rows="6" spellcheck="false" maxlength="8000" placeholder="docker logs --tail 100 -f web…"></textarea></div>
         <label class="row">Project <select id="snippet-project" name="snippet-project"></select></label>
-        <p class="form-note">Snippets are saved as plain text on this PC. Leave out passwords and tokens.</p>
+        <p class="form-note">Snippets are saved as plain text on this computer. Leave out passwords and tokens.</p>
       </div>
     </div>
     <footer class="sheet-foot">
@@ -182,7 +182,7 @@
 <dialog id="ssh-dialog" class="sheet library" aria-labelledby="ssh-heading" aria-describedby="ssh-description">
   <form id="ssh-form" autocomplete="off" novalidate>
     <header class="sheet-head">
-      <div><h2 id="ssh-heading">SSH profiles</h2><p id="ssh-description">Windows OpenSSH handles keys and passwords. Nothing secret is stored.</p></div>
+      <div><h2 id="ssh-heading">SSH profiles</h2><p id="ssh-description">OpenSSH handles keys and passwords. Nothing secret is stored.</p></div>
       <button type="button" data-dismiss="ssh-dialog" data-icon="close" title="Close" aria-label="Close SSH profiles"></button>
     </header>
     <div class="library-body">
@@ -231,7 +231,7 @@
     <div class="sheet-fields">
       <label class="row stacked">Link <input id="link-url" name="link-url" class="mono" type="url" spellcheck="false" maxlength="4096" placeholder="https://www.pinterest.com/pin/…" required></label>
       <label class="row">Use for <select id="link-target" name="link-target"><option value="all">All tabs</option><option value="tab">This tab</option></select></label>
-      <p class="form-note">The file is downloaded once and kept on this PC. Pinterest compresses uploads, so a pin that links to its creator can offer a sharper original. Video sites other than direct links and Pinterest need yt-dlp installed.</p>
+      <p class="form-note">The file is downloaded once and kept on this computer. Pinterest compresses uploads, so a pin that links to its creator can offer a sharper original. Video sites other than direct links and Pinterest need yt-dlp installed.</p>
     </div>
     <footer class="sheet-foot">
       <output id="link-status" class="form-status" role="status"></output>
@@ -259,12 +259,12 @@
 </dialog>
 <dialog id="preferences" class="sheet" closedby="any" aria-labelledby="settings-title" aria-describedby="settings-description">
   <header class="sheet-head">
-    <div><h2 id="settings-title">Settings</h2><p id="settings-description">Changes apply right away and are saved on this PC.</p></div>
+    <div><h2 id="settings-title">Settings</h2><p id="settings-description">Changes apply right away and are saved on this computer.</p></div>
     <button type="button" data-dismiss="preferences" data-icon="close" title="Close settings" aria-label="Close settings"></button>
   </header>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="Settings categories">
-      <button data-settings="appearance">Appearance</button><button data-settings="terminal">Terminal</button><button data-settings="connections">Library</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
+      <button data-settings="appearance">Appearance</button><button data-settings="terminal">Terminal</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
     </nav>
     <div class="settings-content">
       <section data-setting-page="appearance"><h3>Appearance</h3>
@@ -291,13 +291,20 @@
         <label><span>Copy on select<small>Copies the selection to the clipboard when you release the mouse.</small></span><input id="copy-on-select" name="copy-on-select" type="checkbox" role="switch"></label>
         <label><span>Right-click paste<small>Right-click pastes the clipboard, or copies the selection if there is one. Hold Shift in programs that use the mouse.</small></span><input id="right-click-paste" name="right-click-paste" type="checkbox" role="switch"></label>
         <h4>Notifications</h4>
-        <label><span>Windows notifications<small>When a block needs attention and is out of sight or the window is in the background. Tabs and workspaces always show a badge.</small></span><input id="notify-desktop" name="notify-desktop" type="checkbox" role="switch"></label>
+        <label><span>Desktop notifications<small>When a block needs attention and is out of sight or the window is in the background. Tabs and workspaces always show a badge.</small></span><input id="notify-desktop" name="notify-desktop" type="checkbox" role="switch"></label>
         <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
-        <label><span>Long commands<small>Notify when a command at the prompt runs at least this long. PowerShell and Command Prompt.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
+        <label><span>Long commands<small>Notify when a command at the prompt runs at least this long, in shells that report their folder at each prompt.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
       </section>
       <section data-setting-page="connections" hidden><h3>Library</h3><div class="settings-actions"><button id="settings-projects">Manage Projects</button><button id="settings-commands">Manage Commands</button><button id="settings-snippets">Manage Snippets</button><button id="settings-workspaces">Manage Workspaces</button><button id="settings-ssh">Manage SSH Profiles</button></div>
         <h4>Blocks</h4>
         <label><span>Browser blocks<small>Open web pages in a block. Pages run in a separate web process with their own cookies and storage, and use more memory.</small></span><input id="browser-block" name="browser-block" type="checkbox" role="switch"></label>
+      </section>
+      <section data-setting-page="phone" hidden><h3>Phone</h3>
+        <label><span>Phone access<small>Watch and type into terminals you share, from your iPhone or iPad, through Tailscale on your own tailnet. Nothing is shared until you choose Share to Phone in a terminal's header.</small></span><input id="phone-access" name="phone-access" type="checkbox" role="switch"></label>
+        <div class="setting-row"><span>Tailscale<small id="phone-tailscale">Off.</small></span><span class="setting-controls"><button id="phone-serve" type="button" hidden>Enable Serve…</button><button id="phone-refresh" type="button">Check Again</button><button id="phone-pair" class="primary" type="button">Pair a Phone…</button></span></div>
+        <div id="phone-code" class="phone-code" hidden><canvas id="phone-qr" role="img" aria-label="Pairing code"></canvas><div><p id="phone-code-note"></p><code id="phone-url"></code><small id="phone-expiry"></small></div></div>
+        <h4>Paired devices</h4><ul id="phone-devices" class="phone-list"></ul>
+        <h4>Recent activity</h4><ul id="phone-activity" class="phone-list phone-log"></ul>
       </section>
       <section data-setting-page="shortcuts" hidden><h3>Keyboard shortcuts</h3><dl id="shortcut-list"></dl></section>
       <section data-setting-page="about" hidden><h3>About</h3>
@@ -313,6 +320,7 @@
 <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js" defer></script>
 <script src="node_modules/@xterm/addon-search/lib/addon-search.js" defer></script>
 <script src="node_modules/@xterm/addon-web-links/lib/addon-web-links.js" defer></script>
+<script src="node_modules/@xterm/addon-serialize/lib/addon-serialize.js" defer></script>
 <script src="widgets.js" defer></script>
 <script src="chrome.js" defer></script>
 <script src="spaces.js" defer></script>
@@ -340,5 +348,6 @@
 <script src="github-widget.js" defer></script>
 <script src="github-review.js" defer></script>
 <script src="jira-widget.js" defer></script>
+<script src="phone.js" defer></script>
 <script src="renderer.js" defer></script>
 </html>

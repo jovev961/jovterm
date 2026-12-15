@@ -1,32 +1,48 @@
 'use strict';
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
+const windows = process.platform === 'win32';
 const system = process.env.SystemRoot || 'C:\\Windows';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const localPathPattern = /^[a-z]:[\\/][^\x00-\x1f<>"|?*:]*$/i;
+const windowsPathPattern = /^[a-z]:[\\/][^\x00-\x1f<>"|?*:]*$/i;
+const posixPathPattern = /^\/[^\x00-\x1f\x7f]*$/;
 
 function isId(value) {
   return typeof value === 'string' && uuidPattern.test(value);
 }
 
-function isLocalPath(value) {
-  return typeof value === 'string' && value.length <= 4096 && localPathPattern.test(value) && !/[\\/]\.\.(?:[\\/]|$)/.test(value.slice(3));
+// A local absolute path for this platform: a drive path on Windows, a rooted path elsewhere.
+// Parent segments and control characters are rejected on both.
+function isLocalPath(value, platform = process.platform) {
+  if (typeof value !== 'string' || value.length > 4096) return false;
+  if (platform === 'win32') return windowsPathPattern.test(value) && !/[\\/]\.\.(?:[\\/]|$)/.test(value.slice(3));
+  return posixPathPattern.test(value) && !/\/\.\.(?:\/|$)/.test(value);
+}
+
+// The key two paths compare by. Windows paths are case-insensitive; elsewhere the file system decides,
+// so paths compare exactly.
+function pathKey(value, platform = process.platform) {
+  return platform === 'win32' ? value.toLowerCase() : value;
 }
 
 // Runs a program with an argument array and bounded output. Never uses a shell.
 // `input` is written to standard input; `encoding: 'buffer'` returns stdout as a Buffer.
 // `onSpawn(child)` and `onStderr(text)` let callers track the process and stream its progress.
+// `detached` starts the program in its own process group on POSIX, so it can be stopped with its children.
 function run(file, args, options = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile(file, args, {
+    const settings = {
       windowsHide: true,
       timeout: options.timeout ?? 15000,
       maxBuffer: options.maxBuffer ?? 4 * 1024 * 1024,
       cwd: options.cwd,
-      env: options.env ?? process.env,
+      env: options.env ?? searchEnv(),
       encoding: options.encoding ?? 'utf8',
-    }, (error, stdout, stderr) => {
+    };
+    const done = (error, stdout, stderr) => {
       if (Buffer.isBuffer(stderr)) stderr = stderr.toString('utf8');
       if (error) {
         error.stdout = stdout;
@@ -35,7 +51,9 @@ function run(file, args, options = {}) {
       } else {
         resolve({ stdout, stderr });
       }
-    });
+    };
+    // execFile does not pass `detached` on, so a program that needs its own process group is spawned here.
+    const child = options.detached && !windows ? spawnGroup(file, args, settings, done) : execFile(file, args, settings, done);
     if (child.stdin) {
       child.stdin.on('error', () => {});
       child.stdin.end(options.input ?? undefined);
@@ -46,17 +64,122 @@ function run(file, args, options = {}) {
   });
 }
 
+// The execFile contract (bounded output, timeout, error codes) for a program in its own process group.
+function spawnGroup(file, args, settings, done) {
+  const child = spawn(file, args, { cwd: settings.cwd, env: settings.env, detached: true, stdio: 'pipe' });
+  const output = { stdout: [], stderr: [] };
+  let size = 0;
+  let failure;
+  let finished = false;
+  const stop = error => {
+    failure ??= error;
+    try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+  };
+  for (const name of ['stdout', 'stderr']) {
+    child[name].on('data', chunk => {
+      size += chunk.length;
+      if (size > settings.maxBuffer) stop(Object.assign(new Error(name + ' maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }));
+      else output[name].push(chunk);
+    });
+  }
+  const timer = settings.timeout ? setTimeout(() => stop(Object.assign(new Error('Timed out.'), { killed: true, signal: 'SIGTERM' })), settings.timeout) : undefined;
+  const text = name => {
+    const buffer = Buffer.concat(output[name]);
+    return settings.encoding === 'buffer' ? buffer : buffer.toString(settings.encoding);
+  };
+  const finish = (error, code, signal) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (!error && !failure && code !== 0) {
+      error = Object.assign(new Error('Command failed: ' + file + ' ' + args.join(' ') + '\n' + text('stderr')), { code, signal, killed: Boolean(signal) });
+    }
+    done(failure || error || null, text('stdout'), text('stderr'));
+  };
+  child.on('error', error => finish(error));
+  child.on('close', (code, signal) => finish(null, code, signal));
+  return child;
+}
+
+// Stops a process and its children: the whole tree on Windows, the process group elsewhere
+// (start it with `detached: true`).
+function stopTree(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (windows) {
+    run(path.join(system, 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { timeout: 5000 }).catch(() => {});
+    return;
+  }
+  const signal = name => { try { process.kill(-pid, name); return true; } catch { return false; } };
+  if (signal('SIGTERM')) setTimeout(() => signal('SIGKILL'), 2000).unref();
+}
+
+// Apps started from the macOS Finder get a minimal PATH. Tools installed with Homebrew or similar are
+// found through the PATH that the user's login shell sets up, read once and cached.
+const extraDirectories = ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+let resolvedPath;
+
+function mergePath(...lists) {
+  return [...new Set(lists.flatMap(list => String(list || '').split(':')).filter(entry => entry.startsWith('/')))].join(':');
+}
+
+function loginPath() {
+  if (windows) return Promise.resolve(process.env.PATH || '');
+  resolvedPath ??= new Promise(resolve => {
+    const shell = process.env.SHELL && path.isAbsolute(process.env.SHELL) ? process.env.SHELL : '/bin/zsh';
+    const marker = '__JOVTERM_PATH__';
+    execFile(shell, ['-ilc', `printf '${marker}%s${marker}' "$PATH"`], {
+      timeout: 3000, maxBuffer: 256 * 1024, encoding: 'utf8', env: { ...process.env, TERM: 'dumb' },
+    }, (error, stdout) => {
+      const found = !error && new RegExp(marker + '(.*?)' + marker, 's').exec(stdout || '')?.[1];
+      resolve(mergePath(found, process.env.PATH, extraDirectories.join(':')));
+    });
+  });
+  return resolvedPath;
+}
+
+// The environment for helper programs: on POSIX, PATH includes the login shell's entries once known.
+let searchPath;
+function searchEnv() {
+  if (windows) return process.env;
+  return { ...process.env, PATH: searchPath || mergePath(process.env.PATH, extraDirectories.join(':')) };
+}
+
 const located = new Map();
 // Resolves an executable on PATH once. Returns null when it is not installed. `fresh` looks again, for a
 // Retry after the program was installed.
 function which(name, fresh = false) {
   if (fresh) located.delete(name);
   if (!located.has(name)) {
-    located.set(name, run(path.join(system, 'System32', 'where.exe'), [name], { timeout: 5000 })
-      .then(({ stdout }) => stdout.split(/\r?\n/).map(line => line.trim()).find(line => /\.(exe|cmd|bat)$/i.test(line)) || null)
-      .catch(() => null));
+    located.set(name, windows
+      ? run(path.join(system, 'System32', 'where.exe'), [name], { timeout: 5000 })
+        .then(({ stdout }) => stdout.split(/\r?\n/).map(line => line.trim()).find(line => /\.(exe|cmd|bat)$/i.test(line)) || null)
+        .catch(() => null)
+      : loginPath().then(value => {
+        searchPath = value;
+        return findExecutable(name, value);
+      }));
   }
   return located.get(name);
+}
+
+// Folders where command-line tools are installed outside Windows, for a tool installed after JovTerm started:
+// Homebrew on Apple silicon and Intel, then the user's own bin folders.
+function posixToolDirectories(env = process.env) {
+  const home = typeof env.HOME === 'string' && env.HOME.startsWith('/') ? env.HOME : null;
+  return ['/opt/homebrew/bin', '/usr/local/bin', ...(home ? [path.posix.join(home, '.local', 'bin'), path.posix.join(home, 'bin')] : [])];
+}
+
+function findExecutable(name, searchList) {
+  if (!/^[a-z0-9_.+-]+$/i.test(name)) return null;
+  for (const directory of String(searchList).split(':')) {
+    if (!directory.startsWith('/')) continue;
+    const candidate = path.join(directory, name);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
 }
 
 function errorText(error, fallback) {
@@ -72,6 +195,11 @@ function posixQuote(value) {
   return "'" + text.replaceAll("'", "'\\''") + "'";
 }
 
+// OpenSSH: the copy Windows ships in System32, and the system one elsewhere. Every ssh launch goes through this.
+function sshProgram(platform = process.platform) {
+  return platform === 'win32' ? path.win32.join(system, 'System32', 'OpenSSH', 'ssh.exe') : '/usr/bin/ssh';
+}
+
 function powershellPath() {
   return path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
@@ -80,12 +208,25 @@ function encodeScript(script) {
   return Buffer.from(script, 'utf16le').toString('base64');
 }
 
-// A new item's path in a local folder. Windows refuses reserved device names and names ending in a dot or space.
+// A file or folder name. Windows forbids reserved characters, device names and trailing dots or spaces;
+// other systems forbid only the separator and NUL. Control characters and . or .. are rejected everywhere.
+function validName(name, platform = process.platform) {
+  if (typeof name !== 'string' || !name || name.length > 255 || /[\x00-\x1f\x7f]/.test(name) || name === '.' || name === '..') return false;
+  if (platform !== 'win32') return !name.includes('/');
+  return !/[\\/:*?"<>|]/.test(name) && !/[. ]$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name);
+}
+
+// A new item's path in a local folder.
 function localChildPath(directory, name) {
-  if (!isLocalPath(directory) || typeof name !== 'string' || !name || name.length > 255 || /[\\/:*?"<>|\x00-\x1f]/.test(name) || /[. ]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) {
-    throw new Error('Enter a valid file or folder name.');
-  }
+  if (!isLocalPath(directory) || !validName(name)) throw new Error('Enter a valid file or folder name.');
   return path.join(directory, name);
 }
 
-module.exports = { system, isId, isLocalPath, localChildPath, run, which, errorText, powershellPath, encodeScript, posixQuote };
+function homeDirectory() {
+  return os.homedir();
+}
+
+module.exports = {
+  system, isId, isLocalPath, pathKey, validName, localChildPath, run, stopTree, which, findExecutable, posixToolDirectories, loginPath, searchEnv, mergePath,
+  errorText, sshProgram, powershellPath, encodeScript, posixQuote, homeDirectory,
+};

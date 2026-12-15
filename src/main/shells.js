@@ -1,0 +1,133 @@
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { system } = require('./util');
+
+// Shell profiles per platform. The renderer keeps the same ids and labels in chrome.js (`profileCatalogs`),
+// so saved profiles validate before the main process answers.
+const catalogs = {
+  win32: { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' },
+  posix: { shell: 'Login Shell', zsh: 'zsh', bash: 'bash', fish: 'fish', nu: 'Nushell', pwsh: 'PowerShell' },
+};
+const posixShells = ['zsh', 'bash', 'fish', 'nu', 'pwsh'];
+// Folders searched for shells, newest installs first: Homebrew on Apple silicon and Intel, then the system.
+const searchDirectories = ['/opt/homebrew/bin', '/usr/local/bin', '/bin', '/usr/bin'];
+const integration = path.join(__dirname, '..', '..', 'shell-integration');
+
+// PowerShell reports its folder with OSC 9;9 on Windows and OSC 7 elsewhere, after its own prompt is drawn.
+function powershellPrompt(report) {
+  return '$global:JovTermOriginalPrompt = $function:prompt; function global:prompt { ' +
+    '$text = & $global:JovTermOriginalPrompt; ' +
+    'if ($PWD.Provider.Name -eq "FileSystem") { ' + report + ' }; $text }';
+}
+const windowsReport = '[Console]::Write(([string][char]27 + "]9;9;" + $PWD.ProviderPath + [char]7))';
+const posixReport = '[Console]::Write(([string][char]27 + "]7;file://" + [System.Net.Dns]::GetHostName() + ' +
+  '(($PWD.ProviderPath -split "/" | ForEach-Object { [Uri]::EscapeDataString($_) }) -join "/") + [char]7))';
+
+const windowsProfiles = {
+  powershell: [path.join(system, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoLogo', '-NoExit', '-Command', powershellPrompt(windowsReport)]],
+  cmd: [path.join(system, 'System32/cmd.exe'), []],
+  wsl: [path.join(system, 'System32/wsl.exe'), []],
+};
+
+function catalog(platform = process.platform) {
+  return platform === 'win32' ? catalogs.win32 : catalogs.posix;
+}
+
+function defaultProfile(platform = process.platform) {
+  return platform === 'win32' ? 'powershell' : 'shell';
+}
+
+function executable(file, access = fs.accessSync) {
+  try {
+    access(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The shell a profile runs, for shells named by their file: zsh, bash, fish, nu or pwsh.
+function family(exe) {
+  const name = path.basename(String(exe || '')).replace(/-\d[\d.]*$/, '');
+  return posixShells.includes(name) ? name : 'sh';
+}
+
+// Finds the installed shells once. `system` overrides the file system, environment and user for tests.
+function detectPosix({ env = process.env, access = fs.accessSync, readFile = fs.readFileSync, user = safeUser() } = {}) {
+  let listed = [];
+  try {
+    listed = readFile('/etc/shells', 'utf8').split('\n').map(line => line.trim()).filter(line => line.startsWith('/'));
+  } catch {}
+  const login = [env.SHELL, user?.shell, '/bin/zsh', '/bin/bash', '/bin/sh']
+    .find(file => typeof file === 'string' && path.isAbsolute(file) && executable(file, access));
+  const found = { shell: { exe: login, label: catalogs.posix.shell + ' (' + path.basename(login) + ')' } };
+  for (const name of posixShells) {
+    // The login shell's own copy comes first, so "zsh" and the login shell are the same program.
+    const candidates = [
+      ...(family(login) === name ? [login] : []),
+      ...searchDirectories.map(directory => path.join(directory, name)),
+      ...listed.filter(file => path.basename(file) === name),
+    ];
+    const exe = candidates.find(file => executable(file, access));
+    if (exe) found[name] = { exe, label: catalogs.posix[name] };
+  }
+  return found;
+}
+
+function safeUser() {
+  try { return os.userInfo(); } catch { return undefined; }
+}
+
+let detected;
+// Installed profiles as { id: { exe, label } }. Windows profiles ship with the system.
+function detect(platform = process.platform) {
+  if (platform === 'win32') {
+    return Object.fromEntries(Object.entries(windowsProfiles).map(([id, [exe]]) => [id, { exe, label: catalogs.win32[id] }]));
+  }
+  detected ??= detectPosix();
+  return detected;
+}
+
+// How an interactive POSIX shell starts, with the hooks that report its folder (OSC 7) at each prompt.
+// The user's own startup files still run; nothing in their home folder changes.
+function posixLaunch(exe, env = process.env, directory = integration) {
+  switch (family(exe)) {
+    case 'zsh': {
+      // zsh reads startup files from ZDOTDIR. The JovTerm copy restores the user's ZDOTDIR first.
+      const extra = { ZDOTDIR: path.join(directory, 'zsh') };
+      if (env.ZDOTDIR !== undefined) extra.JOVTERM_ZDOTDIR = env.ZDOTDIR;
+      return { args: ['-l'], env: extra };
+    }
+    case 'bash':
+      // A login bash ignores --rcfile, so the JovTerm file reads the login files itself.
+      return { args: ['--rcfile', path.join(directory, 'bash', 'jovterm.bash'), '-i'], env: {} };
+    case 'fish':
+      return {
+        args: ['-l', '--init-command', 'function __jovterm_osc7 --on-event fish_prompt; ' +
+          'printf "\\e]7;file://%s%s\\a" (prompt_hostname) (string escape --style=url -- $PWD | string replace -a %2F /); end'],
+        env: {},
+      };
+    case 'pwsh':
+      return { args: ['-NoLogo', '-NoExit', '-Command', powershellPrompt(posixReport)], env: {} };
+    default:
+      // Nushell reports its folder by default. Other shells start as login shells without reports.
+      return { args: ['-l'], env: {} };
+  }
+}
+
+// Resolves a profile id to [executable, args, extra environment]. Throws for a shell that is not installed.
+function resolve(profile, platform = process.platform) {
+  if (platform === 'win32') {
+    if (!Object.hasOwn(windowsProfiles, profile)) throw new Error('Unknown shell profile.');
+    return [...windowsProfiles[profile], {}];
+  }
+  if (!Object.hasOwn(catalogs.posix, profile)) throw new Error('Unknown shell profile.');
+  const entry = detect(platform)[profile];
+  if (!entry) throw new Error(catalogs.posix[profile] + ' is not installed.');
+  const { args, env } = posixLaunch(entry.exe);
+  return [entry.exe, args, env];
+}
+
+module.exports = { catalog, catalogs, defaultProfile, detect, detectPosix, family, posixLaunch, resolve, windowsProfiles, integration };

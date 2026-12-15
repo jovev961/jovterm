@@ -91,7 +91,7 @@ function useSnippet(entry, run) {
   const session = activeSession();
   if (session?.state !== 'running') return report('Focus a running terminal, then choose the snippet again.');
   if (!run && !insertsSafely(entry.text, session.term.modes.bracketedPasteMode)) {
-    return report('This shell would run each line as it is inserted. Press Ctrl+Enter to run the snippet instead.');
+    return report('This shell would run each line as it is inserted. Press ' + shortcutLabel('Ctrl+Enter') + ' to run the snippet instead.');
   }
   session.term.paste(entry.text);
   if (run) session.term.input('\r');

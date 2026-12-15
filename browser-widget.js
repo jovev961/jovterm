@@ -210,7 +210,9 @@ function initializeBrowser({ pane, record, tab }) {
       if (!tabs.includes(tab) || tab !== active) return;
       if (tab.current !== pane) focusPane(tab, pane, false);
       if (code === 'KeyL' && !shift) return address.focus();
-      window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true }));
+      // The same modifier the user held: Ctrl for Ctrl+Tab, otherwise the app modifier (Cmd on macOS).
+      const command = mac && code !== 'Tab';
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, ctrlKey: !command, metaKey: command, shiftKey: shift, bubbles: true, cancelable: true }));
     },
     gate() {
       if (!settings.browserBlock && viewId) closeView();

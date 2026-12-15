@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0d0e12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e2e4ec" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="JovTerm">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/xterm.css">
+<link rel="stylesheet" href="/client.css">
+<title>JovTerm</title>
+<script src="/xterm.js" defer></script>
+<script src="/client.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <button id="back" type="button" class="icon" aria-label="Shared terminals" hidden>‹</button>
+  <h1 id="title">JovTerm</h1>
+  <span id="badge" class="badge" hidden></span>
+  <button id="view" type="button" class="icon" aria-label="Text size and full screen" aria-expanded="false" aria-controls="view-tools" hidden>Aa</button>
+</header>
+<div id="view-tools" class="view-tools" role="toolbar" aria-label="View" hidden>
+  <button id="smaller" type="button" class="icon" aria-label="Smaller text">A−</button>
+  <output id="size" aria-live="polite"></output>
+  <button id="larger" type="button" class="icon" aria-label="Larger text">A+</button>
+  <button id="fit" type="button" class="icon">Fit width</button>
+  <button id="fullscreen" type="button" class="icon">Full screen</button>
+  <button id="bg-mode" type="button" class="icon" hidden>Background: Readable</button>
+</div>
+<main>
+  <section id="list-view" aria-labelledby="title">
+    <p id="message" class="message" role="status">Connecting…</p>
+    <ul id="shares" class="shares"></ul>
+  </section>
+  <section id="terminal-view" hidden>
+    <div id="backdrop" class="backdrop" aria-hidden="true" hidden></div>
+    <div id="screen" class="screen"></div>
+    <button id="latest" type="button" class="latest" hidden>↓ Latest</button>
+    <button id="exit-full" type="button" class="exit-full" aria-label="Exit full screen" hidden>⤡</button>
+    <output id="zoom-level" class="zoom-level" hidden></output>
+    <p id="state" class="state" role="status" hidden></p>
+  </section>
+</main>
+<nav id="keys" class="keys" aria-label="Extra keys" hidden>
+  <button type="button" data-key="esc">Esc</button>
+  <button type="button" data-key="tab">Tab</button>
+  <button type="button" data-key="ctrl" aria-pressed="false">Ctrl</button>
+  <button type="button" data-key="up" aria-label="Up">↑</button>
+  <button type="button" data-key="down" aria-label="Down">↓</button>
+  <button type="button" data-key="left" aria-label="Left">←</button>
+  <button type="button" data-key="right" aria-label="Right">→</button>
+  <button type="button" data-key="|">|</button>
+  <button type="button" data-key="~">~</button>
+  <button type="button" data-key="/">/</button>
+  <button type="button" data-key="-">-</button>
+  <button type="button" data-key="keyboard" aria-label="Show keyboard">⌨</button>
+</nav>
+</body>
+</html>

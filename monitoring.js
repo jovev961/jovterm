@@ -527,14 +527,15 @@ function initializeProcessManager(environment) {
     end.disabled = !row?.canEnd || busy;
     details.hidden = !row;
     if (!row) return;
-    // Local rows carry a Windows FILETIME; rows from an SSH host carry the start time in milliseconds.
-    const date = config.remote ? (Number.isFinite(row.startedAt) ? new Date(row.startedAt) : null)
+    // Windows rows carry a FILETIME; rows from macOS and SSH hosts carry the start time in milliseconds and an owner.
+    const posix = config.remote || 'startedAt' in row;
+    const date = posix ? (Number.isFinite(row.startedAt) ? new Date(row.startedAt) : null)
       : row.started ? new Date(Number((BigInt(row.started) - 116444736000000000n) / 10000n)) : null;
     const parent = rows.find(candidate => candidate.pid === row.parent);
     const parentLabel = parent && (!parent.started || !row.started || BigInt(parent.started) <= BigInt(row.started))
       ? parent.name + ' (' + parent.pid + ')' : row.parent ?? '—';
     description.textContent = row.name + ' · PID ' + row.pid + ' · Parent ' + parentLabel +
-      (config.remote ? ' · User ' + (row.user ?? '—') : ' · Private memory ' + formatMetric(row.privateBytes, 'bytes') + ' · Session ' + (row.session ?? '—')) +
+      (posix ? ' · User ' + (row.user ?? '—') : ' · Private memory ' + formatMetric(row.privateBytes, 'bytes') + ' · Session ' + (row.session ?? '—')) +
       ' · Started ' + (date && Number.isFinite(date.getTime()) ? processDate.format(date) : '—') +
       (row.canEnd ? '' : ' · End unavailable');
   }

@@ -1,24 +1,16 @@
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { isIP } = require('node:net');
 const pty = require('node-pty');
-const { system, isId, which, encodeScript, posixQuote } = require('./util');
+const { isId, which, encodeScript, posixQuote, searchEnv, sshProgram: sshProgramFor } = require('./util');
+const shells = require('./shells');
 
 const outputIntervalMs = 4;
 const outputBatchLimit = 16 * 1024;
-const profiles = {
-  powershell: [path.join(system, 'System32/WindowsPowerShell/v1.0/powershell.exe'), [
-    '-NoLogo', '-NoExit', '-Command',
-    '$global:JovTermOriginalPrompt = $function:prompt; function global:prompt { ' +
-    '$text = & $global:JovTermOriginalPrompt; ' +
-    'if ($PWD.Provider.Name -eq "FileSystem") { ' +
-    '[Console]::Write(([string][char]27 + "]9;9;" + $PWD.ProviderPath + [char]7)) }; $text }',
-  ]],
-  cmd: [path.join(system, 'System32/cmd.exe'), []],
-  wsl: [path.join(system, 'System32/wsl.exe'), []],
-};
 const containerShells = ['sh', 'bash', 'ash', 'zsh'];
+const sshProgram = sshProgramFor();
 
 function sshArgs(profile) {
   const { host, user, port } = profile || {};
@@ -36,12 +28,22 @@ function sshArgs(profile) {
 const powershellExit = '\n$jovOk = $?; $Host.SetShouldExit($(if ($jovOk) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }))';
 
 // Runs one saved command in a visible terminal. Encoding or a raw command line keeps its quotes intact.
-function commandLaunch(profile, command) {
-  if (!Object.hasOwn(profiles, profile) || typeof command !== 'string' || !command.trim() ||
+// Windows profiles are fixed; on other systems `exe` is the installed shell the profile resolved to.
+function commandLaunch(profile, command, exe) {
+  const windowsProfile = Object.hasOwn(shells.windowsProfiles, profile);
+  if ((!windowsProfile && !Object.hasOwn(shells.catalogs.posix, profile)) || typeof command !== 'string' || !command.trim() ||
       command.length > 2000 || /[\x00-\x1f\x7f]/.test(command)) {
     throw new Error('Enter a valid one-line command.');
   }
-  const [exe] = profiles[profile];
+  if (!windowsProfile) {
+    if (typeof exe !== 'string' || !path.isAbsolute(exe)) throw new Error('Choose an installed shell.');
+    // An interactive login shell loads the user's aliases and PATH; it exits with the command's status.
+    const kind = shells.family(exe);
+    if (kind === 'pwsh') return [exe, ['-NoLogo', '-EncodedCommand', encodeScript(command + powershellExit)]];
+    if (kind === 'fish' || kind === 'nu') return [exe, ['-l', '-c', command]];
+    return [exe, ['-l', '-i', '-c', command]];
+  }
+  exe = shells.windowsProfiles[profile][0];
   if (profile === 'cmd') return [exe, '/s /c "' + command + '"'];
   // The leading space stops node-pty from splitting a command that starts and ends with a quote.
   if (profile === 'wsl') return [exe, ['-e', 'sh', '-c', 'exec "${SHELL:-sh}" -lic "$1"', 'sh', ' ' + command]];
@@ -55,14 +57,14 @@ function remoteCommandLaunch(profile, command) {
   if (typeof command !== 'string' || !command.trim() || command.length > 2000 || /[\x00-\x1f\x7f]/.test(command)) {
     throw new Error('Enter a valid one-line command.');
   }
-  return [path.join(system, 'System32/OpenSSH/ssh.exe'), ['-t', ...sshArgs(profile), command]];
+  return [sshProgram, ['-t', ...sshArgs(profile), command]];
 }
 
 // A shell in a container on an SSH host: `docker exec -it` there, in a terminal (-t). Only main builds the
 // command line, from a checked container id and a listed shell, every word quoted for the remote shell.
 function remoteContainerLaunch(profile, id, shell) {
   if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
-  return [path.join(system, 'System32/OpenSSH/ssh.exe'), ['-t', ...sshArgs(profile), 'exec ' + ['docker', 'exec', '-it', id, shell].map(posixQuote).join(' ')]];
+  return [sshProgram, ['-t', ...sshArgs(profile), 'exec ' + ['docker', 'exec', '-it', id, shell].map(posixQuote).join(' ')]];
 }
 
 function validContainer(value) {
@@ -109,18 +111,22 @@ function terminalOutput(send) {
   return { write, flush, dispose };
 }
 
-// node-pty frees its console host and worker thread only in kill(), about 15 MB for every shell that
+// On Windows, node-pty frees its console host and worker thread only in kill(), about 15 MB for every shell that
 // exits by itself. Its kill() also looks up processes through the exited shell and, when that fails, ends
 // that PID five seconds later, which Windows may have given to another program. Skip the lookup here.
 // The console host itself ends once its input pipe closes.
 function releaseExited(session) {
+  if (process.platform !== 'win32') return;
   const agent = session._agent;
   if (agent) agent._getConsoleProcessList = async () => [];
   agent?._inSocket?.destroy();
   try { session.kill(); } catch (error) { console.error('Could not release an exited terminal', error); }
 }
 
+// `tap` (phone sharing, src/main/share.js) sees each delivered output batch in the order the renderer gets it,
+// each resize, and the end of each session. It is set once the share service exists.
 module.exports = function registerTerminals({ handle, send }) {
+  let tap;
   const sessions = new Map();
   const starting = new Map();
   const closing = new Set();
@@ -147,6 +153,7 @@ module.exports = function registerTerminals({ handle, send }) {
     const entry = sessions.get(id);
     if (!entry) return;
     sessions.delete(id);
+    tap?.end(id);
     entry.output.dispose();
     closing.add(entry.session);
     entry.session.kill();
@@ -156,7 +163,8 @@ module.exports = function registerTerminals({ handle, send }) {
     if (options.command !== undefined) {
       if (options.container) throw new Error('Saved commands run in a local shell or over SSH.');
       if (options.ssh) return remoteCommandLaunch(options.ssh, options.command);
-      return commandLaunch(options.profile, options.command);
+      const [exe] = process.platform === 'win32' || !Object.hasOwn(shells.catalogs.posix, options.profile) ? [] : shells.resolve(options.profile);
+      return commandLaunch(options.profile, options.command, exe);
     }
     if (options.container) {
       const { id, shell } = options.container;
@@ -166,10 +174,33 @@ module.exports = function registerTerminals({ handle, send }) {
       if (!docker) throw new Error('Docker CLI was not found on PATH.');
       return [docker, ['exec', '-it', id, shell]];
     }
-    if (options.ssh) return [path.join(system, 'System32/OpenSSH/ssh.exe'), sshArgs(options.ssh)];
-    if (!Object.hasOwn(profiles, options.profile)) throw new Error('Unknown shell profile.');
-    return profiles[options.profile];
+    if (options.ssh) return [sshProgram, sshArgs(options.ssh)];
+    return shells.resolve(options.profile);
   }
+
+  // A folder that no longer exists would stop the shell from starting, so it starts in the home folder.
+  function startDirectory(directory) {
+    if (typeof directory !== 'string' || !path.isAbsolute(directory)) return os.homedir();
+    try {
+      return fs.statSync(directory).isDirectory() ? directory : os.homedir();
+    } catch {
+      return os.homedir();
+    }
+  }
+
+  function environment(local, profile, extra) {
+    const env = { ...(process.platform === 'win32' ? process.env : searchEnv()), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'JovTerm', ...extra };
+    if (profile === 'cmd' && local) env.PROMPT = '$e]9;9;$P$e\\' + (env.PROMPT || '$P$G');
+    // Apps opened from the Finder get no locale, and shells then show UTF-8 text as escapes.
+    if (process.platform === 'darwin' && !env.LANG && !env.LC_ALL && !env.LC_CTYPE) env.LANG = 'en_US.UTF-8';
+    return env;
+  }
+
+  handle('shell:profiles', () => ({
+    platform: process.platform,
+    default: shells.defaultProfile(),
+    profiles: Object.entries(shells.detect()).map(([id, { label }]) => ({ id, label })),
+  }));
 
   handle('term:start', async (id, options) => {
     if (!isId(id) || sessions.has(id) || starting.has(id) || !options || typeof options !== 'object') return;
@@ -178,9 +209,9 @@ module.exports = function registerTerminals({ handle, send }) {
     // The lookup can outlive the pane, so a close during it cancels this start.
     const token = {};
     starting.set(id, token);
-    let exe, args;
+    let exe, args, extra;
     try {
-      [exe, args] = await definition(options);
+      [exe, args, extra] = await definition(options);
       if (starting.get(id) !== token) return;
     } finally {
       if (starting.get(id) === token) starting.delete(id);
@@ -188,17 +219,19 @@ module.exports = function registerTerminals({ handle, send }) {
     const local = !options.ssh && !options.container;
     const { directory } = options;
     const linuxDirectory = local && options.profile === 'wsl' && typeof directory === 'string' && directory.startsWith('/');
-    const cwd = !linuxDirectory && typeof directory === 'string' && path.isAbsolute(directory) ? directory : os.homedir();
-    const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
-    if (options.profile === 'cmd' && local) env.PROMPT = '$e]9;9;$P$e\\' + (env.PROMPT || '$P$G');
+    const cwd = linuxDirectory ? os.homedir() : startDirectory(directory);
+    const env = environment(local, options.profile, local ? extra : undefined);
     const session = pty.spawn(exe, linuxDirectory ? ['--cd', directory, ...args] : args, {
       name: 'xterm-256color', cols, rows, cwd, env,
     });
     const entry = {
       session,
       output: terminalOutput(data => {
-        if (sessions.get(id) === entry) send('term:data', id, data);
+        if (sessions.get(id) !== entry) return;
+        send('term:data', id, data);
+        tap?.output(id, data);
       }),
+      cols, rows,
     };
     sessions.set(id, entry);
     session.onData(data => {
@@ -211,6 +244,7 @@ module.exports = function registerTerminals({ handle, send }) {
       if (sessions.get(id) !== entry) return;
       entry.output.flush();
       sessions.delete(id);
+      tap?.end(id);
       send('term:exit', id, exitCode);
       releaseExited(session);
     });
@@ -224,6 +258,10 @@ module.exports = function registerTerminals({ handle, send }) {
     const entry = sessions.get(id);
     if (entry?.ready) resize(entry, cols, rows);
     else if (entry) entry.size = [cols, rows];
+    if (entry && (entry.cols !== cols || entry.rows !== rows)) {
+      Object.assign(entry, { cols, rows });
+      tap?.resize(id, cols, rows);
+    }
   });
   handle('term:close', id => {
     if (isId(id)) stop(id);
@@ -236,6 +274,15 @@ module.exports = function registerTerminals({ handle, send }) {
       while (closing.size && performance.now() < end) await new Promise(resolve => setTimeout(resolve, 50));
     },
     pids: () => [...sessions.values()].map(entry => entry.session.pid),
+    setTap(value) { tap = value; },
+    // For phone sharing: the size of a running session, and input typed on a phone into a shared one.
+    size: id => (sessions.has(id) ? [sessions.get(id).cols, sessions.get(id).rows] : null),
+    write(id, data) {
+      const entry = sessions.get(id);
+      if (!entry) return false;
+      entry.session.write(data);
+      return true;
+    },
     stopAll() {
       starting.clear();
       for (const id of [...sessions.keys()]) {
