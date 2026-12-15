@@ -214,7 +214,7 @@ require.cache[modulePath].exports = options => {
         await click('web');
         await until(() => js('dockerPane.querySelector(".docker-log-text").textContent.includes("GET /api/cart")'));
         assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /nginx:1\.27.*0\.0\.0\.0:8080->80\/tcp/s);
-        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions button")).map(node => node.textContent)'), ['Stop', 'Restart', 'Pause', 'Remove…', 'Open Shell']);
+        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions button")).map(node => node.textContent)'), ['Stop', 'Restart', 'Pause', 'Remove…', 'Open Shell', 'New Command…']);
         assert.ok(ran.includes('logs --tail 300 --timestamps ' + hex('web')));
         await shot('docker-dark-wide');
         await action('Pause');
@@ -441,6 +441,20 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js(`terminalConfig({ container: { id: '-x', shell: 'sh' } }).container`), undefined);
         assert.equal(await js(`terminalConfig({ container: { id: 'abc', shell: 'cmd' } }).container`), undefined);
         await js('window.shellPane = active.current; 0');
+
+        // New Command… opens the saved-command dialog with this container; saving keeps it, and the block runs docker exec.
+        await js('focusPane(active, dockerPane)');
+        await click('web');
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'New Command…').click()`);
+        await until(() => js('$("saved-command-dialog").open'));
+        assert.deepEqual(await js('[$("saved-command-container").value, $("saved-command-container-shell").value, $("saved-command-host").value, $("saved-command-shell-row").hidden, $("saved-command-delete").disabled]'),
+          ['web', 'bash', '', true, true]);
+        await js(`$("saved-command-text").value = 'npm run migrate'; $("saved-command-form").requestSubmit()`);
+        await until(() => js('savedCommands.some(entry => entry.container?.id === "web")'));
+        await shot('docker-new-command');
+        assert.deepEqual(await js('JSON.parse(JSON.stringify(savedCommands.find(entry => entry.container).container))'), { id: 'web', name: 'web', shell: 'bash' });
+        assert.deepEqual(await js('JSON.parse(JSON.stringify(commandContext(commandConfig(savedCommands.find(entry => entry.container)))))'), { kind: 'container', reference: 'web' });
+        await js('$("saved-command-dialog").close()');
         await shot('docker-shell');
         await js('closePane(active, shellPane)');
 

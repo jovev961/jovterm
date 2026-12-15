@@ -294,6 +294,8 @@ dialog.sheet.compact { width: min(380px, calc(100vw - 32px)); }
 .row small, .settings-content small { color: var(--muted); font-size: var(--text-section); }
 .field-row { display: flex; gap: var(--s2); }
 .field-row input { flex: 1; min-width: 0; }
+.field-row select { flex: none; width: auto; }
+.row > .row-hint { grid-column: 2; margin-top: calc(-1 * var(--s2)); }
 .library .form-note { margin-top: var(--s1); }
 /* Saved backgrounds: a thumbnail, the name with its size, and the actions on the right. */
 dialog.sheet.backgrounds { width: min(620px, calc(100vw - 32px)); max-height: min(600px, calc(100vh - 48px)); }

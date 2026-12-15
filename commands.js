@@ -27,10 +27,21 @@ function commandConfig(value) {
   // A command on an SSH profile runs in the host's login shell; profile and folder then do not apply.
   const remote = sshRemote(value?.remote);
   if (remote) config.remote = remote;
+  // A command in a Docker container on this PC or on the SSH host: `docker exec` with the container's shell.
+  const container = commandContainer(value?.container);
+  if (container) config.container = container;
   return config;
 }
 
+// The container a saved command runs in: a container name or id and one of the listed shells.
+function commandContainer(value) {
+  const id = typeof value?.id === 'string' ? value.id.trim() : '';
+  if (!/^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(id) || !containerShells.includes(value?.shell)) return undefined;
+  return { id, name: id, shell: value.shell };
+}
+
 function commandContext(config) {
+  if (config.container) return executionContext('container', ((config.remote ? config.remote.host + '/' : '') + config.container.id).slice(0, 255));
   return config.remote ? executionContext('ssh', config.remote.host) : executionContext('local');
 }
 
@@ -38,6 +49,7 @@ function commandContext(config) {
 function commandEntry(value) {
   const entry = { ...value, ...commandConfig(value), autorun: value?.autorun === true, project: savedId(value?.project) };
   if (!entry.remote || !sshRemote(value?.remote)) delete entry.remote;
+  if (!commandContainer(value?.container)) delete entry.container;
   return entry.id && entry.command ? entry : null;
 }
 
@@ -63,7 +75,7 @@ function linkedEntries(values, project = currentProject()) {
 }
 
 function launchCommand(entry) {
-  const directory = entry.remote ? undefined : entry.directory || projects.find(item => item.id === entry.project)?.directory || currentDirectory(active, entry.profile);
+  const directory = entry.remote || entry.container ? undefined : entry.directory || projects.find(item => item.id === entry.project)?.directory || currentDirectory(active, entry.profile);
   const config = commandConfig({ ...entry, directory });
   const record = widgetRecord('command', config, commandContext(config));
   addWidget(active, record, undefined, undefined, { run: true });
@@ -71,18 +83,22 @@ function launchCommand(entry) {
 
 function registerCommandWidget() {
   registerWidget('command', {
-    label: 'Command Block', short: 'command', icon: 'run', terminal: true, contexts: ['local', 'ssh'],
+    label: 'Command Block', short: 'command', icon: 'run', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: commandContext,
     // Restoring picks up later edits to the saved command. Deleted commands keep the stored copy. The host
     // stays the one the block was opened on, which its saved context names; new blocks take the library's.
-    validate: value => commandConfig({ ...value, ...savedCommands.find(entry => entry.id === value?.id), remote: value?.remote }),
+    // The container follows the library entry while it exists.
+    validate: value => {
+      const saved = savedCommands.find(entry => entry.id === value?.id);
+      return commandConfig({ ...value, ...saved, remote: value?.remote, container: saved ? saved.container : value?.container });
+    },
     create(environment) {
       const { id, command } = environment.record.config;
       if (!command) throw new Error('This block has no command to run.');
       const run = environment.initialData?.run === true || savedCommands.some(entry => entry.id === id && entry.autorun);
       return initializeTerminal({ ...environment, waiting: !run });
     },
-    heading: ({ name, icon: symbol }) => [name, symbol],
+    heading: ({ name, icon: symbol, container }) => [container ? name + ' · ' + container.name : name, symbol],
     launch: () => openCommands(),
   });
 }
@@ -117,7 +133,7 @@ function bindLibrary({ prefix, key, values, placeholder, detail, show, read, cha
   const status = $(prefix + '-status');
   const select = entry => {
     list.value = entry?.id || '';
-    $(prefix + '-delete').disabled = !entry;
+    $(prefix + '-delete').disabled = !entry?.id;
     status.textContent = '';
     name.value = entry?.name || '';
     show(entry);
@@ -178,11 +194,30 @@ function fillCommandHosts(remote) {
   showCommandHost();
 }
 
-// Shell and folder apply only on This PC; a host runs the command in the user's login shell there.
+// Shell and folder apply only on This PC; a host runs the command in the user's login shell there, and a
+// container in the shell chosen for it.
 function showCommandHost() {
-  const away = Boolean($('saved-command-host').value);
+  const away = Boolean($('saved-command-host').value) || Boolean($('saved-command-container').value.trim());
   $('saved-command-shell-row').hidden = away;
   $('saved-command-folder-row').hidden = away;
+  $('saved-command-container-shell').disabled = !$('saved-command-container').value.trim();
+}
+
+// Running containers on this PC as suggestions, read when the field is first used. On an SSH host the name
+// is typed, so the dialog never opens a connection.
+let commandContainersRead = false;
+async function suggestCommandContainers() {
+  const list = $('saved-command-containers');
+  if ($('saved-command-host').value) return list.replaceChildren();
+  if (commandContainersRead) return;
+  commandContainersRead = true;
+  try {
+    const rows = await window.jov.dockerContainers(null);
+    if ($('saved-command-host').value) return;
+    list.replaceChildren(...rows.filter(row => row.state === 'running' && row.name).slice(0, 200).map(row => new Option(row.image, row.name)));
+  } catch {
+    commandContainersRead = false;
+  }
 }
 function initCommands() {
   for (const [value, label] of Object.entries(commandIcons)) $('saved-command-icon').add(new Option(label, value));
@@ -191,6 +226,9 @@ function initCommands() {
     prefix: 'saved-command', key: 'commandBlocks', values: savedCommands, placeholder: 'New command', detail: entry => entry.command,
     show(entry) {
       $('saved-command-text').value = entry?.command || '';
+      $('saved-command-container').value = entry?.container?.id || '';
+      $('saved-command-container-shell').value = entry?.container?.shell || 'sh';
+      commandContainersRead = false;
       fillCommandHosts(entry?.remote);
       $('saved-command-profile').value = entry?.profile || settings.profile;
       $('saved-command-folder').value = entry?.directory || '';
@@ -209,10 +247,17 @@ function initCommands() {
       const host = $('saved-command-host');
       const remote = sshRemote(sshProfiles.find(profile => profile.id === host.value)) ||
         (host.value && commandHostKept?.id === host.value ? commandHostKept : undefined);
+      const field = $('saved-command-container');
+      const container = field.value.trim() ? commandContainer({ id: field.value, shell: $('saved-command-container-shell').value }) : undefined;
+      if (field.value.trim() && !container) {
+        invalidField(field, 'Enter a container name of letters, digits, dots, dashes or underscores.');
+        return null;
+      }
       const entry = commandEntry({
         ...base, directory, command: $('saved-command-text').value, profile: $('saved-command-profile').value, icon: $('saved-command-icon').value,
-        autorun: $('saved-command-autorun').checked, project: $('saved-command-project').value, remote,
+        autorun: $('saved-command-autorun').checked, project: $('saved-command-project').value, remote, container,
       });
+      if (entry && !container) delete entry.container;
       if (!entry) invalidField($('saved-command-text'), 'Enter a one-line command.');
       else if (!directory) delete entry.directory;
       return entry;
@@ -223,7 +268,14 @@ function initCommands() {
       hideWidgetType(key, !deleted && !$('saved-command-bar').checked);
     },
   });
-  $('saved-command-host').onchange = () => showCommandHost();
+  $('saved-command-host').onchange = () => {
+    commandContainersRead = false;
+    showCommandHost();
+    if (document.activeElement === $('saved-command-container')) suggestCommandContainers();
+  };
+  for (const shell of containerShells) $('saved-command-container-shell').add(new Option(shell, shell));
+  $('saved-command-container').oninput = () => showCommandHost();
+  $('saved-command-container').onfocus = () => suggestCommandContainers();
   $('saved-command-browse').onclick = async () => {
     try {
       const directory = await window.jov.pickFolder(unquotedPath($('saved-command-folder').value) || currentDirectory());

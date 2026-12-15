@@ -13,6 +13,7 @@ const context = vm.createContext({
   spaceIcons: { stack: 'Layers', folder: 'Folder' }, spaceColors: { accent: 'Accent', teal: 'Teal' },
   savedFilePath: value => /^[a-z]:[\\/]/i.test(value) ? value : undefined,
   savedCommands: [], snippets: [], projects: [], sshProfiles: [], space: undefined, registered: {},
+  containerShells: ['sh', 'bash', 'ash', 'zsh'],
   executionContext: (kind, reference) => kind === 'local' ? { kind } : { kind, reference },
 });
 // The same profile copy check the renderer uses (renderer.js).
@@ -86,7 +87,8 @@ test('invalid commands never start a process', async () => {
   const handlers = {};
   registerTerminals({ handle: (name, action) => { handlers[name] = action; }, send() {} });
   const id = '00000000-0000-4000-8000-000000000000';
-  await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'dir', container: { id: 'web', shell: 'sh' } }));
+  await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'dir', container: { id: '-x', shell: 'sh' } }));
+  await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'a\nb', container: { id: 'web', shell: 'sh' }, ssh: { host: 'box' } }));
   await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'ls\nrm x', ssh: { host: 'example.com' } }));
   await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'ls', ssh: { host: '-oProxyCommand=x' } }));
   await assert.rejects(handlers['term:start'](id, { profile: 'cmd', command: 'dir\r\ndel x' }));
@@ -122,4 +124,28 @@ test('a container shell on an SSH host runs docker exec there from quoted words'
   assert.deepEqual(args, ['-t', '-l', 'me', '--', 'box', "exec 'docker' 'exec' '-it' 'web_1' 'bash'"]);
   assert.throws(() => remoteContainerLaunch({ host: 'box' }, '-x', 'bash'), /valid container/);
   assert.throws(() => remoteContainerLaunch({ host: 'box' }, 'web', 'fish'), /valid container/);
+});
+
+test('saved commands can run in a container, on this PC or an SSH host', () => {
+  const entry = plain(context.commandEntry({ id: 'a', name: 'Migrate', command: 'npm run migrate', container: { id: 'shop-web-1', shell: 'bash', extra: 1 } }));
+  assert.deepEqual(entry.container, { id: 'shop-web-1', name: 'shop-web-1', shell: 'bash' });
+  for (const container of [{ id: '-x', shell: 'sh' }, { id: 'web', shell: 'fish' }, { id: '', shell: 'sh' }, 'web']) {
+    assert.equal(plain(context.commandEntry({ id: 'a', command: 'x', container })).container, undefined);
+  }
+  assert.deepEqual(plain(context.commandContext(context.commandConfig({ command: 'x', container: { id: 'web', shell: 'sh' } }))), { kind: 'container', reference: 'web' });
+  const remote = { id: 'p', name: 'Box', host: 'box', user: 'me', port: null };
+  context.sshProfiles.push(remote);
+  assert.deepEqual(plain(context.commandContext(context.commandConfig({ command: 'x', remote, container: { id: 'web', shell: 'sh' } }))), { kind: 'container', reference: 'box/web' });
+  context.sshProfiles.pop();
+  assert.deepEqual(plain(context.registered.command.heading({ name: 'Migrate', icon: 'run', container: { name: 'web' } })), ['Migrate · web', 'run']);
+});
+
+test('container commands go to docker exec as one shell argument', () => {
+  const { containerCommandLaunch, remoteContainerCommandLaunch } = registerTerminals;
+  assert.deepEqual(containerCommandLaunch('C:\\docker.exe', 'web', 'sh', 'echo "$HOME" && ls'), ['C:\\docker.exe', ['exec', '-it', 'web', 'sh', '-c', 'echo "$HOME" && ls']]);
+  const [exe, args] = remoteContainerCommandLaunch({ host: 'box', user: 'me' }, 'web', 'bash', "echo 'hi'; id");
+  assert.ok(exe.endsWith('ssh.exe'));
+  assert.deepEqual(args, ['-t', '-l', 'me', '--', 'box', "exec 'docker' 'exec' '-it' 'web' 'bash' '-c' 'echo '\\''hi'\\''; id'"]);
+  assert.throws(() => containerCommandLaunch('d', '-x', 'sh', 'ls'), /valid container/);
+  assert.throws(() => remoteContainerCommandLaunch({ host: 'box' }, 'web', 'sh', 'a\nb'), /one-line command/);
 });

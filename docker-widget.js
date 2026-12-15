@@ -213,7 +213,13 @@ function initializeDocker({ tab, pane, record, signal }) {
   const shellRow = uiElement('div', 'docker-actions docker-shell');
   const shellSelect = uiSelect('Shell', containerShells.map(shell => [shell, shell]), config.shell, value => { config.shell = value; layoutChanged(); });
   const openShell = button('Open Shell', () => openContainerShell(), 'Open a shell in this container beside the block');
-  shellRow.append(shellSelect, openShell);
+  // A saved command that runs in this container, with the shell chosen here.
+  const newCommand = button('New Command…', () => {
+    const item = selectedItem();
+    if (item?.kind !== 'container') return;
+    openCommands({ name: item.row.name, container: { id: item.row.name || item.row.id, shell: config.shell }, ...(remote ? { remote } : {}) });
+  }, 'Save a command that runs in this container');
+  shellRow.append(shellSelect, openShell, newCommand);
   const logs = uiElement('div', 'docker-logs');
   const logHead = uiElement('div', 'docker-logs-head');
   const logTitle = uiElement('span', '', 'Logs');
@@ -605,7 +611,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     for (const node of list) node.disabled = pending;
     actions.replaceChildren(...list);
     shellRow.hidden = !running;
-    openShell.disabled = pending;
+    openShell.disabled = newCommand.disabled = pending;
     logs.hidden = false;
     updateUsage();
     if (shownKey !== key) {
