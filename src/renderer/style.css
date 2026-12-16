@@ -2083,7 +2083,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 
 /* Settings: app icon and terminal colors. */
 .app-icon-choice { display: flex; align-items: center; gap: var(--s2); }
-.app-icon-choice img { flex: none; width: 28px; height: 28px; }
+.app-icon-choice img { flex: none; width: 28px; height: 28px; border-radius: 22%; box-shadow: 0 0 0 1px var(--line); }
 .terminal-colors-preview { display: grid; gap: 1px; margin: 0 0 var(--s2); padding: 10px 12px; border: 1px solid var(--edge); border-radius: var(--radius); font: 13px/1.45 var(--mono); white-space: pre; overflow: hidden; }
 .terminal-colors-cursor { display: inline-block; width: 1ch; }
 .terminal-colors-swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; margin-top: 8px; }

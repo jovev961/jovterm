@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { registerAppIcon, iconFile, themes, accents } = require('../src/main/app-icon');
+const { registerAppIcon, iconFile, icoImage, themes, accents } = require('../src/main/app-icon');
 
 const root = path.join(__dirname, '..');
 
@@ -28,6 +28,21 @@ test('every icon variant is packaged, with every Windows size', () => {
     }
   }
   assert.ok(fs.existsSync(path.join(root, 'build', 'icon.ico')));
+});
+
+test('Settings previews use the 64 px image from each .ico', () => {
+  const handlers = new Map();
+  registerAppIcon({ handle: (channel, action) => handlers.set(channel, action), nativeImage: {}, platform: 'darwin' });
+  const previews = handlers.get('app:icon-previews')();
+  assert.equal(Object.keys(previews).length, 9);
+  for (const source of Object.values(previews)) {
+    const png = Buffer.from(source.replace('data:image/png;base64,', ''), 'base64');
+    assert.equal(png.readUInt32BE(16), 64);
+  }
+  assert.equal(icoImage(Buffer.from('not an icon'), 64), null);
+  const data = fs.readFileSync(iconFile('dark', '', 'win32'));
+  assert.equal(icoImage(data, 100), null);
+  assert.equal(icoImage(data.subarray(0, 200), 256), null);
 });
 
 test('the app icon changes the window on Windows and the Dock on macOS, once per variant', () => {
