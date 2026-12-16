@@ -121,8 +121,7 @@ function replyPhoneSnapshot(id, requestId) {
 }
 
 function openPhoneSettings() {
-  $('preferences').showModal();
-  document.querySelector('[data-settings="phone"]')?.click();
+  openSettings('phone');
 }
 
 function drawPhoneCode(matrix) {

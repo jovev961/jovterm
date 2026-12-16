@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## Widget bar scrolling and manager, Library page (2026-12-16)
+
+`npm run check` and `npm run verify:shell` passed. Benchmarks were not run (on request only); the change touches no terminal or IPC path.
+
+- The widget bar's item list scrolls by itself, with edge fades from a CSS scroll timeline; search, palette and settings stay pinned. A scripted run at 1100 × 640 checked that the list overflows and that the settings button does not move when the list scrolls to the end.
+- Settings → Widget bar: the same scripted run checked Remove (the item leaves the bar and focus moves to its Add button), Add (back at the end of the bar), Move Up at the top (the button disables and focus moves to Move Down), Move Down and Reset to Default (the original order returns). `verify:shell` now checks that the page mirrors the bar's order, lists a removed item under Available, and adds it back at the end.
+- `verify:shell` had been failing at startup on `main`: its expected widget bar lists predated the SSH, Serial, Network, GitHub and Jira blocks. Both lists are updated.
+- Settings → Library shows a row per library with a description, a count and Manage…; Backgrounds is new there.
+
+Captures in `screenshots/widget-bar/` for Graphite, Porcelain and Midnight: the bar at the top and scrolled (for example [bar-middle-dark](screenshots/widget-bar/bar-middle-dark.png)), the right-click menu ([bar-menu-midnight](screenshots/widget-bar/bar-menu-midnight.png)), the Widget bar page ([settings-widgetbar-dark](screenshots/widget-bar/settings-widgetbar-dark.png), [Available list](screenshots/widget-bar/settings-widgetbar-available-light.png)) and the Library page ([settings-library-dark](screenshots/widget-bar/settings-library-dark.png)).
+
 ## Browser block: find in page, downloads and sign-in pop-ups (2026-12-15)
 
 `npm run check`, `npm test` (243 tests, all pass) and `npm run verify:browser` passed. Benchmarks were not run (on request only).

@@ -239,7 +239,6 @@ input.mono, textarea.mono { font: var(--text-meta)/1.5 var(--mono); }
 .form-note { margin: 0; max-width: 52ch; color: var(--muted); font-size: var(--text-meta); line-height: 1.45; text-wrap: pretty; }
 .form-status { color: var(--teal); font-size: var(--text-meta); }
 .form-status[data-error] { color: var(--danger); }
-.settings-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
 
 /* Controls in dialogs are filled, with a hairline edge and an accent ring on focus. */
 dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min-height: 30px; background: var(--field); border-color: var(--field-edge); }
@@ -357,8 +356,21 @@ jov-list [role="option"]:hover { background: var(--hover); }
 .settings-content section > :is(label, .setting-row):last-child { border-bottom: 0; }
 .settings-content select { width: 180px; }
 .settings-content input[type="number"] { width: 80px; }
-.settings-content .settings-actions { padding-top: var(--s2); }
 .setting-controls, .range { display: flex; align-items: center; gap: var(--s2); flex: none; }
+.library-count { color: var(--muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.widget-bar-list { list-style: none; margin: 0; padding: 0; }
+.widget-bar-list > .setting-row { display: flex; align-items: center; gap: var(--s3); min-height: 42px; padding: 4px var(--s1); border-bottom: 1px solid var(--edge); border-radius: var(--radius); }
+.widget-bar-list > .setting-row:last-child { border-bottom: 0; }
+.widget-bar-list > .setting-row > .icon { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.widget-bar-list > .setting-row > span:not(.setting-controls) { flex: 1; min-width: 0; display: grid; gap: 1px; color: var(--fg); }
+.widget-bar-list > .setting-row > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget-bar-list > .setting-row small { color: var(--muted); font-size: var(--text-meta); }
+.widget-bar-list > .setting-row .setting-controls button[data-icon] { width: 28px; height: 28px; }
+.widget-bar-list > [draggable="true"] { cursor: grab; }
+.widget-bar-list > [data-dragging] { opacity: .5; }
+.widget-bar-list > [data-drag-over] { box-shadow: inset 0 2px var(--accent); }
+.widget-bar-list > .setting-row:focus-within { background: var(--hover); }
+.widget-bar-list .library-empty { margin: 0; padding: var(--s2) var(--s1); color: var(--muted); }
 .range output { width: 38px; color: var(--muted); font: var(--text-meta)/1 var(--mono); font-variant-numeric: tabular-nums; text-align: end; }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: show-sheet 150ms cubic-bezier(.2, .9, .25, 1); }
@@ -414,14 +426,25 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 #cwd-status, #branch-status { font-size: var(--text-section); }
 #grid-status { font: var(--text-section)/1 var(--mono); }
 #chrome-tooltip { inset: auto; position: fixed; margin: 0; padding: 5px var(--s2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow); font: var(--text-meta)/1.3 var(--ui); pointer-events: none; max-width: calc(100vw - 16px); overflow-wrap: anywhere; }
-.widget-bar { width: var(--bar-width); flex: none; display: flex; flex-direction: column; justify-content: space-between; gap: var(--s2); padding-bottom: var(--gap); background: var(--chrome); overflow: hidden auto; scrollbar-width: none; }
-.widget-bar ul { display: grid; gap: 2px; margin: 0; padding: 0 5px; list-style: none; }
+/* Only the item list scrolls; search, palette and settings stay pinned below it. The list fades at an edge
+   that has more items past it, driven by its own scroll timeline, so scrolling needs no script. */
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.widget-bar { width: var(--bar-width); flex: none; display: flex; flex-direction: column; gap: var(--s1); padding-bottom: var(--gap); background: var(--chrome); overflow: hidden; }
+.widget-bar ul { flex: 1 1 auto; min-height: 0; display: grid; align-content: start; gap: 2px; margin: 0; padding: 2px 5px var(--s1); list-style: none; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+  animation: widget-bar-fade linear both; animation-timeline: scroll(self); }
+@keyframes widget-bar-fade {
+  from { --fade-top: 0px; --fade-bottom: 28px; }
+  8%, 92% { --fade-top: 28px; --fade-bottom: 28px; }
+  to { --fade-top: 28px; --fade-bottom: 0px; }
+}
 .widget-bar li button { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 5px; border-color: transparent; background: transparent; color: var(--muted); font-size: var(--text-micro); line-height: 1.2; }
 .widget-bar li span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-bar li .icon { width: 18px; height: 18px; }
 .widget-bar button:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
 .widget-bar button[data-drag-over] { box-shadow: inset 0 2px var(--accent); }
-.widget-bar-tools { display: grid; justify-items: center; gap: 2px; color: var(--muted); }
+.widget-bar-tools { flex: none; display: grid; justify-items: center; gap: 2px; margin-inline: var(--s2); padding-top: var(--s1); border-top: 1px solid var(--edge); color: var(--muted); }
 .widget-bar-tools button { width: 34px; height: 30px; }
 @media (max-height: 560px) { .widget-bar li span { display: none; } }
 @media (prefers-reduced-motion: no-preference) {
