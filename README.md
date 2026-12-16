@@ -20,7 +20,7 @@ On macOS every **Ctrl+Shift** shortcut below is **⇧⌘** (Cmd+Shift), and Ctrl
 - **Ctrl+Shift+P** opens the command palette. Type to filter, press the arrow keys to select a command, and press **Enter** to run it.
 - **Ctrl+Shift+N** opens the block launcher for shells, widgets, and saved SSH connections. **Ctrl+Shift+D** splits right and **Ctrl+Shift+E** splits below. A block opened from the widget bar splits the roomiest block.
 - **Ctrl+Shift+M** magnifies the focused block over the others and restores it. Clicking the dimmed area also restores it. Shells behind it keep running at their own size.
-- **Ctrl+Shift+B** toggles the widget bar. **Ctrl+Shift+J** toggles distraction-free mode. Drag widget bar items to reorder them, or right-click one to move or remove it.
+- **Ctrl+Shift+B** toggles the widget bar. **Ctrl+Shift+J** toggles distraction-free mode. Drag widget bar items to reorder them, or right-click one to move or remove it. **Settings → Widget bar** (also **Customize Widget Bar…** on right-click) lists every item, with move, Remove and Add, and Reset to Default.
 - **Ctrl+Shift+Arrow** focuses the nearest block in that direction, and **Ctrl+Shift+1–9** focuses a block by its position. Drag a block header to move it.
 - **Ctrl+Shift+F** searches the active terminal and its retained scrollback. Use **Previous** and **Next** to step through matches.
 - **Ctrl+Shift+C** copies selected terminal text. **Ctrl+Shift+V** pastes into the focused terminal.

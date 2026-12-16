@@ -11,6 +11,17 @@ Follow-up the same day: buttons that narrow headers hid with container queries (
 
 Captures in `screenshots/header-overflow/`: GitHub at each width ([900](screenshots/header-overflow/github-900.png), [640, Porcelain](screenshots/header-overflow/github-640-light.png)), the [view dropdown](screenshots/header-overflow/github-view-menu.png), the [More menu](screenshots/header-overflow/github-more-menu.png), and Docker, Jira, Git and Network at 640 px.
 
+## Widget bar scrolling and manager, Library page (2026-12-16)
+
+`npm run check` and `npm run verify:shell` passed. Benchmarks were not run (on request only); the change touches no terminal or IPC path.
+
+- The widget bar's item list scrolls by itself, with edge fades from a CSS scroll timeline; search, palette and settings stay pinned. A scripted run at 1100 × 640 checked that the list overflows and that the settings button does not move when the list scrolls to the end.
+- Settings → Widget bar: the same scripted run checked Remove (the item leaves the bar and focus moves to its Add button), Add (back at the end of the bar), Move Up at the top (the button disables and focus moves to Move Down), Move Down and Reset to Default (the original order returns). `verify:shell` now checks that the page mirrors the bar's order, lists a removed item under Available, and adds it back at the end.
+- `verify:shell` had been failing at startup on `main`: its expected widget bar lists predated the SSH, Serial, Network, GitHub and Jira blocks. Both lists are updated.
+- Settings → Library shows a row per library with a description, a count and Manage…; Backgrounds is new there.
+
+Captures in `screenshots/widget-bar/` for Graphite, Porcelain and Midnight: the bar at the top and scrolled (for example [bar-middle-dark](screenshots/widget-bar/bar-middle-dark.png)), the right-click menu ([bar-menu-midnight](screenshots/widget-bar/bar-menu-midnight.png)), the Widget bar page ([settings-widgetbar-dark](screenshots/widget-bar/settings-widgetbar-dark.png), [Available list](screenshots/widget-bar/settings-widgetbar-available-light.png)) and the Library page ([settings-library-dark](screenshots/widget-bar/settings-library-dark.png)).
+
 ## Windows PATH refresh for tools installed while JovTerm runs (2026-12-16)
 
 Found from a report: after installing the GitHub CLI with JovTerm open, the GitHub block (which also looks in the usual install folders) said "not signed in", but **Sign In in Terminal** failed with `gh` not recognized, because new shells inherited the PATH from JovTerm's launch. New shells and tool lookups now use the PATH re-read from the registry when Windows broadcasts `WM_SETTINGCHANGE` (installers and `setx` send it) and when a block's Retry looks a tool up again.

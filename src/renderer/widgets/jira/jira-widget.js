@@ -757,7 +757,7 @@ function initializeJira({ tab, pane, record, signal }) {
   function previewSignIn() {
     if (!info?.site) return;
     if (!settings.browserBlock) {
-      status.set('Image previews use a Browser block’s Atlassian sign-in. Turn on Browser blocks in Settings → Library first.', 'notice', ['Open Settings', () => $('preferences').showModal()]);
+      status.set('Image previews use a Browser block’s Atlassian sign-in. Turn on Browser blocks in Settings → Library first.', 'notice', ['Open Settings', () => openSettings('connections')]);
       return;
     }
     addWidget(tab, widgetRecord('browser', browserConfig({ url: 'https://' + info.site + '/' }), executionContext('local')));

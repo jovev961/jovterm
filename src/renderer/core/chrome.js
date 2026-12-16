@@ -636,10 +636,10 @@ function group(container, title, rows, fallback) {
 // order and hidden entries, so widgets added in later versions appear without a migration.
 function widgetBarItems() {
   const items = new Map([...widgetRegistry].filter(([, definition]) => definition.available?.() !== false).map(([type, { label, short, icon: symbol }]) =>
-    [type, { title: 'Open ' + label, short: short || label, symbol, launch: () => launchWidget(type) }]));
-  items.set('projects', { title: 'Open Projects', short: 'projects', symbol: 'project', launch: openProjectMenu, menu: 'project-menu' });
+    [type, { title: 'Open ' + label, label, short: short || label, symbol, launch: () => launchWidget(type) }]));
+  items.set('projects', { title: 'Open Projects', label: 'Projects', short: 'projects', symbol: 'project', launch: openProjectMenu, menu: 'project-menu' });
   for (const entry of savedCommands) {
-    items.set('command:' + entry.id, { title: 'Run ' + entry.name, short: entry.name, symbol: entry.icon, launch: () => launchCommand(entry), entry });
+    items.set('command:' + entry.id, { title: 'Run ' + entry.name, label: entry.name, short: entry.name, symbol: entry.icon, launch: () => launchCommand(entry), entry });
   }
   return items;
 }
@@ -716,6 +716,7 @@ function renderWidgetBar() {
     };
   }
   entry('grid', 'more', 'Open block launcher (Ctrl+Shift+N)', () => openPalette('blocks'));
+  if ($('preferences').open) renderWidgetBarSettings();
 }
 
 function widgetBarMenu(type, x, y) {
@@ -731,7 +732,115 @@ function widgetBarMenu(type, x, y) {
   rows[1].disabled = index === 0;
   rows[2].disabled = index === types.length - 1;
   if (item.entry) rows.push(actionRow('edit', 'Edit Command…', () => openCommands(item.entry)));
+  rows.push(actionRow('settings', 'Customize Widget Bar…', () => openSettings('widgetbar')));
   showMenu($('widget-bar-menu'), rows, x, y);
+}
+
+function openSettings(page) {
+  if (!$('preferences').open) $('preferences').showModal();
+  if (page) document.querySelector('[data-settings="' + page + '"]')?.click();
+}
+
+// Settings → Widget bar lists every item: the ones in the bar in their order, and the removed ones to add
+// back. It changes the same order and hidden lists as dragging and the item menu, so both stay in step.
+function renderWidgetBarSettings() {
+  const shownList = $('widget-bar-shown');
+  const hiddenList = $('widget-bar-hidden');
+  const focus = document.activeElement;
+  const focusRow = shownList.contains(focus) || hiddenList.contains(focus) ? focus.closest('[data-widget-row]') : null;
+  const focusType = focusRow?.dataset.widgetRow;
+  const focusAction = focus?.dataset?.rowAction;
+  const items = widgetBarItems();
+  const types = widgetBarTypes(true);
+  const shown = types.filter(type => !settings.widgetHidden.includes(type));
+  const hidden = types.filter(type => settings.widgetHidden.includes(type));
+  const detail = item => {
+    if (!item.entry) return item.menu ? 'Menu' : 'Block';
+    const project = item.entry.project && projects.find(entry => entry.id === item.entry.project);
+    return 'Saved command' + (project ? ' · only in ' + project.name : '');
+  };
+  const row = (type, controls) => {
+    const item = items.get(type);
+    const node = document.createElement('li');
+    node.className = 'setting-row';
+    node.dataset.widgetRow = type;
+    const text = document.createElement('span');
+    const name = document.createElement('span');
+    const small = document.createElement('small');
+    name.textContent = item.label;
+    small.textContent = detail(item);
+    text.append(name, small);
+    const tools = document.createElement('span');
+    tools.className = 'setting-controls';
+    for (const [action, control] of controls) {
+      control.dataset.rowAction = action;
+      tools.append(control);
+    }
+    node.append(icon(item.symbol), text, tools);
+    return node;
+  };
+  const labelled = (control, label) => { control.setAttribute('aria-label', label); return control; };
+  const fill = (list, rows, message) => {
+    if (!rows.length) {
+      const note = document.createElement('p');
+      note.className = 'library-empty';
+      note.textContent = message;
+      rows = [note];
+    }
+    list.replaceChildren(...rows);
+  };
+  fill(shownList, shown.map((type, index) => {
+    const name = items.get(type).label;
+    const up = toolButton('up', 'Move ' + name + ' up', () => moveWidgetType(type, shown[index - 1]));
+    const down = toolButton('down', 'Move ' + name + ' down', () => moveWidgetType(type, shown[index + 2]));
+    up.disabled = index === 0;
+    down.disabled = index === shown.length - 1;
+    const node = row(type, [['up', up], ['down', down], ['toggle', labelled(button('Remove', () => hideWidgetType(type, true)), 'Remove ' + name + ' from the bar')]]);
+    node.draggable = true;
+    node.ondragstart = event => {
+      draggedWidgetType = type;
+      node.setAttribute('data-dragging', '');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-jovterm-widget-type', type);
+    };
+    node.ondragend = () => { draggedWidgetType = undefined; node.removeAttribute('data-dragging'); };
+    node.ondragover = event => {
+      if (!draggedWidgetType || draggedWidgetType === type) return;
+      event.preventDefault();
+      node.setAttribute('data-drag-over', '');
+    };
+    node.ondragleave = () => node.removeAttribute('data-drag-over');
+    node.ondrop = event => {
+      event.preventDefault();
+      node.removeAttribute('data-drag-over');
+      if (draggedWidgetType) moveWidgetType(draggedWidgetType, type);
+    };
+    return node;
+  }), 'Nothing is in the bar. Add items from the list below.');
+  fill(hiddenList, hidden.map(type => {
+    const name = items.get(type).label;
+    return row(type, [['toggle', labelled(button('Add', () => {
+      settings.widgetOrder = [...widgetBarTypes(true).filter(item => item !== type), type];
+      hideWidgetType(type, false);
+    }), 'Add ' + name + ' to the bar')]]);
+  }), 'Everything is in the bar.');
+  if (!focusType) return;
+  const next = [...shownList.children, ...hiddenList.children].find(node => node.dataset.widgetRow === focusType);
+  const target = next?.querySelector('[data-row-action="' + focusAction + '"]:not(:disabled)') || next?.querySelector('button:not(:disabled)');
+  target?.focus();
+}
+
+function resetWidgetBar() {
+  settings.widgetOrder = [...defaults.widgetOrder];
+  settings.widgetHidden = [];
+  saveSettings();
+  renderWidgetBar();
+}
+
+// The Library page counts what each library dialog holds.
+function renderLibrarySettings() {
+  const counts = { projects, commands: savedCommands, snippets, workspaces, ssh: sshProfiles, backgrounds: backgroundLibrary };
+  for (const [key, values] of Object.entries(counts)) $('library-count-' + key).textContent = values.length ? values.length + ' saved' : 'None yet';
 }
 
 // A menu opened from a row of another menu passes that row as its source, so the parent stays open
@@ -829,10 +938,10 @@ const commands = [
   ['Terminal: Change Connection…', 'remote', '', () => changeTerminalConnection()],
   ['Manage saved commands', 'run', '', () => openCommands()],
   ['Toggle widget bar', 'collapse', 'Ctrl+Shift+B', () => toggleWidgetBar()],
-  ['Show all widgets in the widget bar', 'grid', '', () => { settings.widgetHidden = []; saveSettings(); renderWidgetBar(); }],
+  ['Customize widget bar', 'grid', '', () => openSettings('widgetbar')],
   ['Toggle status bar', 'collapse', '', () => updateChromeSetting('showStatus', !settings.showStatus)],
   ['Toggle distraction-free mode', 'terminal', 'Ctrl+Shift+J', () => updateChromeSetting('zen', !settings.zen)],
-  ['Settings', 'settings', '', () => $('preferences').showModal()],
+  ['Settings', 'settings', '', () => openSettings()],
   ['Saved backgrounds', 'image', '', () => openBackgroundLibrary()],
   ['Check for updates', 'refresh', '', () => window.jov.checkForUpdates().then(showUpdate).catch(report)],
 ];
@@ -1596,7 +1705,14 @@ function initChrome() {
       control.setAttribute('aria-current', String(selected));
       document.querySelector('[data-setting-page="' + control.dataset.settings + '"]').hidden = !selected;
     }
+    if (category.dataset.settings === 'connections') renderLibrarySettings();
+    if (category.dataset.settings === 'widgetbar') renderWidgetBarSettings();
   };
+  $('preferences').addEventListener('toggle', event => {
+    if (event.newState !== 'open') return;
+    renderLibrarySettings();
+    renderWidgetBarSettings();
+  });
   categories[0].click();
   const shortcuts = [...commands.filter(command => command[2]).map(command => [command[0], command[2]]),
     ['Command palette', 'Ctrl+Shift+P'], ['Switch tabs', 'Ctrl+Tab / Ctrl+Shift+Tab'], ['Move focused tab', 'Alt+← / →'],
@@ -1616,6 +1732,15 @@ function initChrome() {
   $('settings-projects').onclick = () => { $('preferences').close(); openProjects(); };
   $('settings-commands').onclick = () => { $('preferences').close(); openCommands(); };
   $('settings-snippets').onclick = () => { $('preferences').close(); openSnippets(); };
+  $('settings-backgrounds').onclick = () => { $('preferences').close(); openBackgroundLibrary(); };
+  $('widget-bar-command').onclick = () => { $('preferences').close(); openCommands(); };
+  $('widget-bar-reset').onclick = () => resetWidgetBar();
+  // Right-clicking the bar outside an item offers the same way in.
+  $('widget-bar').addEventListener('contextmenu', event => {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    showMenu($('widget-bar-menu'), [actionRow('settings', 'Customize Widget Bar…', () => openSettings('widgetbar'))], event.clientX, event.clientY);
+  });
   applyChromeSettings();
 }
 
