@@ -11,6 +11,14 @@
 
 Captures in `screenshots/widget-bar/` for Graphite, Porcelain and Midnight: the bar at the top and scrolled (for example [bar-middle-dark](screenshots/widget-bar/bar-middle-dark.png)), the right-click menu ([bar-menu-midnight](screenshots/widget-bar/bar-menu-midnight.png)), the Widget bar page ([settings-widgetbar-dark](screenshots/widget-bar/settings-widgetbar-dark.png), [Available list](screenshots/widget-bar/settings-widgetbar-available-light.png)) and the Library page ([settings-library-dark](screenshots/widget-bar/settings-library-dark.png)).
 
+## Windows PATH refresh for tools installed while JovTerm runs (2026-12-16)
+
+Found from a report: after installing the GitHub CLI with JovTerm open, the GitHub block (which also looks in the usual install folders) said "not signed in", but **Sign In in Terminal** failed with `gh` not recognized, because new shells inherited the PATH from JovTerm's launch. New shells and tool lookups now use the PATH re-read from the registry when Windows broadcasts `WM_SETTINGCHANGE` (installers and `setx` send it) and when a block's Retry looks a tool up again.
+
+- `npm run check` and `npm test` (307 tests, 302 pass, 5 skipped on this machine) pass. `tests/platform.test.cjs` covers joining and de-duplicating PATH lists, parsing `reg query` output with `%VAR%` expansion, keeping the variable's own `Path` spelling, and (on Windows) a live refresh that keeps every folder JovTerm started with.
+- A scripted run started the app with the GitHub CLI folder removed from PATH: a terminal reported `gh` missing; after a real `WM_SETTINGCHANGE` broadcast ("Environment"), a new terminal found it.
+- Benchmarks were not run (on request only). Shell start is unchanged until a refresh happens; the refresh runs `reg.exe` twice in the background.
+
 ## Browser block: find in page, downloads and sign-in pop-ups (2026-12-15)
 
 `npm run check`, `npm test` (243 tests, all pass) and `npm run verify:browser` passed. Benchmarks were not run (on request only).
