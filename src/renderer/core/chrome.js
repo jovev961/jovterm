@@ -412,15 +412,16 @@ function paneTools(pane) {
   if (!tools) {
     tools = uiElement('div', 'pane-tools');
     pane.querySelector('.pane-actions').prepend(tools);
-    fitHeader(pane);
   }
   return tools;
 }
 
-// A header that runs out of room moves its block's tool buttons, from the left, into a More menu, then shows
-// only the chosen view of its view switcher, with the others in a dropdown. Split, magnify and close stay.
-// One resize observer serves every header; a mutation observer per header refits when a tool is shown or
-// hidden. Widths are read once per fit, so dragging a divider does not lay the header out repeatedly.
+// A header that runs out of room moves buttons into a More menu: split right and below first, then the
+// block's tools from the left. A tool can ask to go sooner or later with data-overflow-order (default 5;
+// splits are 1). When that is not enough, the view switcher shows only the chosen view, with the others
+// in a dropdown. Magnify and close always stay. One resize observer serves every header; a mutation
+// observer per header refits when a button is shown or hidden. Widths are read once per fit, so dragging a
+// divider does not lay the header out repeatedly.
 const headerWatchers = new Map();
 const headerSizes = new ResizeObserver(entries => {
   for (const entry of entries) layoutHeader(entry.target);
@@ -428,11 +429,12 @@ const headerSizes = new ResizeObserver(entries => {
 
 function fitHeader(pane) {
   const bar = pane.querySelector('.pane-bar');
-  if (!bar || headerWatchers.has(bar)) return;
+  const magnify = bar?.querySelector('.pane-magnify');
+  if (!magnify || headerWatchers.has(bar)) return;
   const more = toolButton('options', 'More actions', () => showHeaderMenu(bar, more));
   more.classList.add('pane-more');
   more.setAttribute('aria-haspopup', 'menu');
-  paneTools(pane).append(more);
+  magnify.before(more);
   const watcher = new MutationObserver(() => layoutHeader(bar));
   watcher.observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
   headerWatchers.set(bar, watcher);
@@ -446,14 +448,21 @@ function releaseHeader(pane) {
   if (bar) headerSizes.unobserve(bar);
 }
 
-function layoutHeader(bar) {
+function headerButtons(bar) {
   const tools = bar.querySelector('.pane-tools');
-  const more = tools?.querySelector('.pane-more');
+  const splits = [...bar.querySelectorAll('.pane-actions > :is([data-icon="split"], [data-icon="below"])')];
+  const own = tools ? [...tools.children].filter(node => node.matches('button')) : [];
+  return [...splits, ...own];
+}
+
+function layoutHeader(bar) {
+  const more = bar.querySelector('.pane-more');
   if (!more) return;
-  if (tools.lastElementChild !== more) tools.append(more);
-  const buttons = [...tools.children].filter(node => node !== more && node.matches('button'));
+  const tools = bar.querySelector('.pane-tools');
+  const buttons = headerButtons(bar);
   const switcher = bar.querySelector(':scope > .ui-segmented');
   for (const node of buttons) node.removeAttribute('data-overflow');
+  tools?.removeAttribute('data-collapsed');
   switcher?.removeAttribute('data-compact');
   // Measured once with the More button showing. Only data attributes change here; the watcher looks at
   // `hidden`, so a fit never triggers another.
@@ -464,12 +473,14 @@ function layoutHeader(bar) {
     more.removeAttribute('data-needed');
     return;
   }
-  const shown = buttons.filter(node => !node.hidden && node.offsetWidth);
-  const widths = shown.map(node => node.offsetWidth + 1);
+  const order = node => Number(node.dataset.overflowOrder) || 5;
+  const shown = buttons.filter(node => !node.hidden && node.offsetWidth)
+    .map((node, index) => ({ node, index, width: node.offsetWidth + 1 }))
+    .sort((a, b) => order(a.node) - order(b.node) || a.index - b.index);
   const others = switcher ? [...switcher.children].filter(node => node.getAttribute('aria-pressed') !== 'true') : [];
   const spare = others.reduce((sum, node) => sum + node.offsetWidth + 2, 0) - 16;
-  // When moving every tool would not be enough, the switcher folds first, so the tools that still fit stay.
-  if (switcher && spare > 0 && excess > widths.reduce((sum, width) => sum + width, 0)) {
+  // When moving every button would not be enough, the switcher folds first, so the buttons that still fit stay.
+  if (switcher && spare > 0 && excess > shown.reduce((sum, item) => sum + item.width, 0)) {
     switcher.setAttribute('data-compact', '');
     excess -= spare;
     if (excess - moreWidth <= 0) {
@@ -477,16 +488,17 @@ function layoutHeader(bar) {
       return;
     }
   }
-  shown.forEach((node, index) => {
-    if (excess <= 0) return;
+  for (const { node, width } of shown) {
+    if (excess <= 0) break;
     if (node.contains(document.activeElement)) more.focus({ preventScroll: true });
     node.setAttribute('data-overflow', '');
-    excess -= widths[index];
-  });
+    excess -= width;
+  }
+  if (tools && ![...tools.children].some(node => !node.hidden && !node.hasAttribute('data-overflow') && node.offsetWidth)) tools.setAttribute('data-collapsed', '');
 }
 
 function showHeaderMenu(bar, more) {
-  const rows = [...bar.querySelectorAll('.pane-tools > button[data-overflow]')].filter(node => !node.hidden).map(node => {
+  const rows = headerButtons(bar).filter(node => node.hasAttribute('data-overflow') && !node.hidden).map(node => {
     const label = node.getAttribute('aria-label') || node.dataset.tooltip || node.textContent.trim();
     const pressed = node.getAttribute('aria-pressed') === 'true' || node.getAttribute('aria-expanded') === 'true';
     const row = actionRow(node.dataset.icon || 'options', label, () => node.click(), pressed ? 'On' : undefined);
@@ -1398,8 +1410,12 @@ function paneMetadata(pane, session) {
     if (!text) return;
     const node = document.createElement('span');
     node.className = className;
-    if (symbol) node.append(icon(symbol));
-    node.append(text);
+    // With an icon the text has its own span, so it can end in an ellipsis inside the flex row.
+    if (symbol) {
+      const label = document.createElement('span');
+      label.textContent = text;
+      node.append(icon(symbol), label);
+    } else node.append(text);
     meta.append(node);
   };
   if (session.state !== 'running') {

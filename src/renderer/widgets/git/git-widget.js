@@ -274,7 +274,13 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   const fetchButton = toolButton('fetch', 'Fetch', () => fetchRemotes());
   const consoleButton = toolButton('console', 'Git Console', () => toggleConsole(), false);
   const remoteButtons = [updateButton, pushOnlyButton, fetchButton];
-  paneTools(pane).append(updateButton, pushOnlyButton, fetchButton, toolButton('refresh', 'Refresh', () => refresh(true)), rollbackButton, repositoryToggle, folderToggle, expandButton, collapseButton, consoleButton, panel.button);
+  const refreshButton = toolButton('refresh', 'Refresh', () => refresh(true));
+  // A narrow header moves the tree layout tools first, then Fetch, Refresh and the console, and keeps Update
+  // and Push longest; all stay in its More menu.
+  for (const [order, nodes] of [[2, [repositoryToggle, folderToggle, expandButton, collapseButton]], [3, [fetchButton, refreshButton, consoleButton]], [7, [updateButton, pushOnlyButton]]]) {
+    for (const node of nodes) node.dataset.overflowOrder = String(order);
+  }
+  paneTools(pane).append(updateButton, pushOnlyButton, fetchButton, refreshButton, rollbackButton, repositoryToggle, folderToggle, expandButton, collapseButton, consoleButton, panel.button);
   // Tools that act on the changes tree show only in the Commit view; Group by repository only with
   // more than one repository.
   const commitTools = [rollbackButton, repositoryToggle, folderToggle, expandButton, collapseButton];

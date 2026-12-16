@@ -193,24 +193,26 @@ button .icon { pointer-events: none; }
 .pane.active > .pane-bar .pane-title .icon { color: var(--accent); }
 .pane-actions { display: flex; align-items: center; gap: 1px; color: var(--muted); }
 .pane-actions .icon { width: 14px; height: 14px; }
-.pane-title > span:first-of-type { flex: 0 1 auto; min-width: 0; font-weight: 600; }
+/* The block name keeps its width while the folder and branch shorten, up to 40% of a narrow block. */
+.pane-title > span:first-of-type { flex: 0 0 auto; max-width: 40cqi; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .pane-meta { display: flex; align-items: center; gap: var(--s2); flex: 0 20 auto; min-width: 0; color: var(--muted); font-size: var(--text-section); }
 .pane-meta:empty { display: none; }
-.pane-path { font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-path { font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-branch { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--teal); }
-.pane-branch .icon { width: 12px; height: 12px; }
+.pane-branch .icon { flex: none; width: 12px; height: 12px; }
+.pane-branch > span { min-width: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-state { color: var(--ansi-yellow); flex: none; }
 .pane-state[data-state="Failed"] { color: var(--danger); }
 .pane-state[data-state="Finished"] { color: var(--teal); }
 .pane-bar button { min-height: var(--control-height); }
 .pane :is(.widget-content, .monitor-widget, .file-pane), .pane :is(.widget-content, .monitor-widget, .file-pane) *,
 .sheet-fields, jov-list, .settings-content, #command-list, .popup, ::picker(select) { scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+/* Narrow headers keep the branch over the folder, and a state over both. */
 @container (max-width: 400px) {
-  .pane-state ~ .pane-path, .pane-state ~ .pane-branch { display: none; }
+  .pane-state ~ .pane-path, .pane-state ~ .pane-branch, .pane-path:has(~ .pane-branch) { display: none; }
 }
 @container (max-width: 260px) {
   .pane-meta { display: none; }
-  .pane-actions [data-icon="split"], .pane-actions [data-icon="below"] { display: none; }
 }
 .terminal { flex: 1; min-height: 0; padding: var(--s1) 6px 6px 10px; overflow: hidden; }
 .terminal > .xterm { height: 100%; }
@@ -451,8 +453,9 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .pane-tools { display: flex; align-items: center; gap: 1px; min-width: 0; }
 .pane-tools:not(:empty) { margin-inline-end: var(--s1); padding-inline-end: var(--s1); border-inline-end: 1px solid var(--edge); }
 .pane-tools .icon { width: 15px; height: 15px; }
-.pane-tools > [data-overflow] { display: none !important; }
-.pane-tools > .pane-more:not([data-needed]) { display: none; }
+.pane-actions [data-overflow] { display: none !important; }
+.pane-actions > .pane-more:not([data-needed]) { display: none; }
+.pane-tools[data-collapsed] { margin-inline-end: 0; padding-inline-end: 0; border-inline-end: 0; }
 .pane-bar button[data-icon] { min-width: var(--control-height); color: var(--muted); }
 .pane-bar button[data-icon]:hover:not(:disabled) { color: var(--fg); }
 .pane-bar button[aria-pressed="true"], .pane-bar button[aria-expanded="true"] { color: var(--accent); background: var(--selected); }
@@ -493,9 +496,7 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .widget-status-action { flex: none; margin-left: auto; min-height: 20px; padding: 0 var(--s2); font-size: var(--text-meta); }
 .widget-status[data-tone="quiet"] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 @media (prefers-reduced-motion: no-preference) { .widget-panel:not([hidden]) { animation: show-overlay 100ms ease-out; } }
-/* Blocks with their own tools drop split buttons first in narrow panes; splits stay in the block menu. */
 @container (max-width: 440px) {
-  .pane-actions:has(.pane-tools:not(:empty)) :is([data-icon="split"], [data-icon="below"]) { display: none; }
   .process-block .pane-meta { display: none; }
 }
 @container (max-width: 300px) {
@@ -740,13 +741,6 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
   --git-renamed: var(--teal); --git-unversioned: var(--ansi-red); --git-conflict: var(--danger);
 }
 .git-block .pane-bar { gap: 6px; }
-/* Narrow Git blocks keep the remote actions and drop tree-layout tools (arrow keys still fold groups). */
-@container (max-width: 680px) {
-  .git-block .pane-tools :is([data-icon="down"], [data-icon="up"], [data-icon="project"]) { display: none; }
-}
-@container (max-width: 560px) {
-  .git-block .pane-tools :is([data-icon="down"], [data-icon="up"], [data-icon="folder"], [data-icon="project"]) { display: none; }
-}
 .git-update-panel { gap: var(--s2); }
 .git-update-title { display: grid; gap: 2px; padding-block: 2px var(--s1); }
 .git-update-title strong { font-size: var(--text-body, 13px); color: var(--fg); }
@@ -1212,13 +1206,10 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .git-location { overflow: hidden; }
 .git-views { flex: none; }
 @container (max-width: 480px) {
-  .git-block .git-repo, .git-block .pane-tools :is([data-icon="fetch"], [data-icon="console"], [data-icon="refresh"]) { display: none; }
+  .git-block .git-repo { display: none; }
   .git-views > button { padding-inline: 6px; }
 }
-/* The narrowest blocks keep the three views and the branch: Update and Push stay in the branch popup,
-   the palette and on Ctrl+T / Ctrl+Shift+K. */
 @container (max-width: 400px) {
-  .git-block .pane-tools :is([data-icon="update"], [data-icon="push"]) { display: none; }
   .git-views > button { padding-inline: 4px; font-size: var(--text-section); }
 }
 
@@ -2058,7 +2049,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .browser-find-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .browser-find-result { flex: 1 0 auto; padding-inline: var(--s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 @container (max-width: 420px) {
-  .browser-block .pane-title > span:first-of-type, .browser-block .pane-tools [data-icon="source"] { display: none; }
+  .browser-block .pane-title > span:first-of-type { display: none; }
 }
 @container (max-width: 300px) {
   .browser-controls [data-icon="forward"] { display: none; }
