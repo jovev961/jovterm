@@ -20,6 +20,7 @@
 <div id="project-options" class="popup" popover role="menu" aria-label="Project actions"></div>
 <div id="widget-bar-menu" class="popup" popover role="menu" aria-label="Widget bar item actions"></div>
 <div id="widget-menu" class="popup" popover role="menu" aria-label="Widget actions"></div>
+<div id="header-menu" class="popup" popover role="menu" aria-label="More block actions"></div>
 <div id="tab-menu" class="popup" popover role="menu" aria-label="Tab actions"></div>
 <div id="space-tab-menu" class="popup" popover role="menu" aria-label="Workspace actions"></div>
 <a class="skip" href="#workspace">Focus terminal area</a>
@@ -265,14 +266,13 @@
   </header>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="Settings categories">
-      <button data-settings="appearance">Appearance</button><button data-settings="terminal">Terminal</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
+      <button data-settings="appearance">Appearance</button><button data-settings="widgetbar">Widget bar</button><button data-settings="terminal">Terminal</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
     </nav>
     <div class="settings-content">
       <section data-setting-page="appearance"><h3>Appearance</h3>
         <label>Theme <select id="theme" name="theme"><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></label>
         <label>Accent <select id="accent" name="accent"><option value="">Theme default</option><option value="teal">Teal</option><option value="violet">Violet</option></select></label>
         <label><span>App icon<small>The taskbar or Dock icon while JovTerm runs. Shortcuts and the installer keep Graphite.</small></span><span class="app-icon-choice"><img id="app-icon-preview" alt="" width="28" height="28" hidden><select id="app-icon" name="app-icon"><option value="theme">Match theme</option><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></span></label>
-        <label><span>Show widget bar</span><input id="show-rail" name="show-rail" type="checkbox" role="switch"></label>
         <label><span>Show status bar</span><input id="show-status" name="show-status" type="checkbox" role="switch"></label>
         <label><span>Show directory in status bar</span><input id="show-cwd" name="show-cwd" type="checkbox" role="switch"></label>
         <label><span>Show terminal dimensions in status bar</span><input id="show-grid" name="show-grid" type="checkbox" role="switch"></label>
@@ -283,6 +283,12 @@
         <label><span>Block background<small>Only the fill behind text. Text and icons stay solid.</small></span><span class="range"><input id="background-opacity" name="background-opacity" type="range" min="0" max="100" step="1"><output id="background-opacity-value" for="background-opacity"></output></span></label>
         <label><span>Dim image</span><span class="range"><input id="background-dim" name="background-dim" type="range" min="0" max="80" step="1"><output id="background-dim-value" for="background-dim"></output></span></label>
         <label><span>Blur behind blocks<small>Uses more GPU, most of all with video.</small></span><input id="background-blur" name="background-blur" type="checkbox" role="switch"></label>
+      </section>
+      <section data-setting-page="widgetbar" hidden><h3>Widget bar</h3>
+        <label><span>Show widget bar<small>The bar on the right that opens blocks.</small></span><input id="show-rail" name="show-rail" type="checkbox" role="switch"></label>
+        <h4>In the bar</h4><ul id="widget-bar-shown" class="widget-bar-list" aria-label="In the widget bar"></ul>
+        <h4>Available</h4><ul id="widget-bar-hidden" class="widget-bar-list" aria-label="Available to add"></ul>
+        <div class="setting-row"><span>Saved commands<small>A saved command can have its own button in the bar.</small></span><span class="setting-controls"><button id="widget-bar-command" type="button">New Saved Command…</button><button id="widget-bar-reset" type="button">Reset to Default</button></span></div>
       </section>
       <section data-setting-page="terminal" hidden><h3>Terminal</h3>
         <label>Default shell <select id="profile" name="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="wsl">WSL</option></select></label>
@@ -299,7 +305,13 @@
         <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
         <label><span>Long commands<small>Notify when a command at the prompt runs at least this long, in shells that report their folder at each prompt.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
       </section>
-      <section data-setting-page="connections" hidden><h3>Library</h3><div class="settings-actions"><button id="settings-projects">Manage Projects</button><button id="settings-commands">Manage Commands</button><button id="settings-snippets">Manage Snippets</button><button id="settings-workspaces">Manage Workspaces</button><button id="settings-ssh">Manage SSH Profiles</button></div>
+      <section data-setting-page="connections" hidden><h3>Library</h3>
+        <div class="setting-row"><span>Projects<small>Folders with their own commands, snippets and workspaces.</small></span><span class="setting-controls"><span class="library-count" id="library-count-projects"></span><button id="settings-projects" type="button" aria-label="Manage projects">Manage…</button></span></div>
+        <div class="setting-row"><span>Saved commands<small>Commands that run as blocks, from the palette or the widget bar.</small></span><span class="setting-controls"><span class="library-count" id="library-count-commands"></span><button id="settings-commands" type="button" aria-label="Manage saved commands">Manage…</button></span></div>
+        <div class="setting-row"><span>Snippets<small>Text to insert into a terminal, with or without running it.</small></span><span class="setting-controls"><span class="library-count" id="library-count-snippets"></span><button id="settings-snippets" type="button" aria-label="Manage snippets">Manage…</button></span></div>
+        <div class="setting-row"><span>Workspaces<small>Saved tab and block layouts.</small></span><span class="setting-controls"><span class="library-count" id="library-count-workspaces"></span><button id="settings-workspaces" type="button" aria-label="Manage workspaces">Manage…</button></span></div>
+        <div class="setting-row"><span>SSH profiles<small>Hosts for terminals, files, Git and Docker over OpenSSH.</small></span><span class="setting-controls"><span class="library-count" id="library-count-ssh"></span><button id="settings-ssh" type="button" aria-label="Manage SSH profiles">Manage…</button></span></div>
+        <div class="setting-row"><span>Backgrounds<small>Saved images and videos for the window and tabs.</small></span><span class="setting-controls"><span class="library-count" id="library-count-backgrounds"></span><button id="settings-backgrounds" type="button" aria-label="Manage saved backgrounds">Manage…</button></span></div>
         <h4>Blocks</h4>
         <label><span>Browser blocks<small>Open web pages in a block. Pages run in a separate web process with their own cookies and storage, and use more memory.</small></span><input id="browser-block" name="browser-block" type="checkbox" role="switch"></label>
       </section>

@@ -118,6 +118,7 @@ function mountWidget(pane, record, environment) {
       controller.abort();
       workspaceWidgets.delete(pane);
       adapter?.dispose?.();
+      releaseHeader(pane);
     },
   };
   workspaceWidgets.set(pane, instance);

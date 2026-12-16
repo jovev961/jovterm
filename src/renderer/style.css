@@ -193,24 +193,26 @@ button .icon { pointer-events: none; }
 .pane.active > .pane-bar .pane-title .icon { color: var(--accent); }
 .pane-actions { display: flex; align-items: center; gap: 1px; color: var(--muted); }
 .pane-actions .icon { width: 14px; height: 14px; }
-.pane-title > span:first-of-type { flex: 0 1 auto; min-width: 0; font-weight: 600; }
+/* The block name keeps its width while the folder and branch shorten, up to 40% of a narrow block. */
+.pane-title > span:first-of-type { flex: 0 0 auto; max-width: 40cqi; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .pane-meta { display: flex; align-items: center; gap: var(--s2); flex: 0 20 auto; min-width: 0; color: var(--muted); font-size: var(--text-section); }
 .pane-meta:empty { display: none; }
-.pane-path { font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-path { font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-branch { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--teal); }
-.pane-branch .icon { width: 12px; height: 12px; }
+.pane-branch .icon { flex: none; width: 12px; height: 12px; }
+.pane-branch > span { min-width: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-state { color: var(--ansi-yellow); flex: none; }
 .pane-state[data-state="Failed"] { color: var(--danger); }
 .pane-state[data-state="Finished"] { color: var(--teal); }
 .pane-bar button { min-height: var(--control-height); }
 .pane :is(.widget-content, .monitor-widget, .file-pane), .pane :is(.widget-content, .monitor-widget, .file-pane) *,
 .sheet-fields, jov-list, .settings-content, #command-list, .popup, ::picker(select) { scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+/* Narrow headers keep the branch over the folder, and a state over both. */
 @container (max-width: 400px) {
-  .pane-state ~ .pane-path, .pane-state ~ .pane-branch { display: none; }
+  .pane-state ~ .pane-path, .pane-state ~ .pane-branch, .pane-path:has(~ .pane-branch) { display: none; }
 }
 @container (max-width: 260px) {
   .pane-meta { display: none; }
-  .pane-actions [data-icon="split"], .pane-actions [data-icon="below"] { display: none; }
 }
 .terminal { flex: 1; min-height: 0; padding: var(--s1) 6px 6px 10px; overflow: hidden; background: var(--terminal-bg, transparent); }
 .terminal > .xterm { height: 100%; }
@@ -239,7 +241,6 @@ input.mono, textarea.mono { font: var(--text-meta)/1.5 var(--mono); }
 .form-note { margin: 0; max-width: 52ch; color: var(--muted); font-size: var(--text-meta); line-height: 1.45; text-wrap: pretty; }
 .form-status { color: var(--teal); font-size: var(--text-meta); }
 .form-status[data-error] { color: var(--danger); }
-.settings-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
 
 /* Controls in dialogs are filled, with a hairline edge and an accent ring on focus. */
 dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min-height: 30px; background: var(--field); border-color: var(--field-edge); }
@@ -357,8 +358,21 @@ jov-list [role="option"]:hover { background: var(--hover); }
 .settings-content section > :is(label, .setting-row):last-child { border-bottom: 0; }
 .settings-content select { width: 180px; }
 .settings-content input[type="number"] { width: 80px; }
-.settings-content .settings-actions { padding-top: var(--s2); }
 .setting-controls, .range { display: flex; align-items: center; gap: var(--s2); flex: none; }
+.library-count { color: var(--muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.widget-bar-list { list-style: none; margin: 0; padding: 0; }
+.widget-bar-list > .setting-row { display: flex; align-items: center; gap: var(--s3); min-height: 42px; padding: 4px var(--s1); border-bottom: 1px solid var(--edge); border-radius: var(--radius); }
+.widget-bar-list > .setting-row:last-child { border-bottom: 0; }
+.widget-bar-list > .setting-row > .icon { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.widget-bar-list > .setting-row > span:not(.setting-controls) { flex: 1; min-width: 0; display: grid; gap: 1px; color: var(--fg); }
+.widget-bar-list > .setting-row > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget-bar-list > .setting-row small { color: var(--muted); font-size: var(--text-meta); }
+.widget-bar-list > .setting-row .setting-controls button[data-icon] { width: 28px; height: 28px; }
+.widget-bar-list > [draggable="true"] { cursor: grab; }
+.widget-bar-list > [data-dragging] { opacity: .5; }
+.widget-bar-list > [data-drag-over] { box-shadow: inset 0 2px var(--accent); }
+.widget-bar-list > .setting-row:focus-within { background: var(--hover); }
+.widget-bar-list .library-empty { margin: 0; padding: var(--s2) var(--s1); color: var(--muted); }
 .range output { width: 38px; color: var(--muted); font: var(--text-meta)/1 var(--mono); font-variant-numeric: tabular-nums; text-align: end; }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: show-sheet 150ms cubic-bezier(.2, .9, .25, 1); }
@@ -413,14 +427,25 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 #cwd-status, #branch-status { font-size: var(--text-section); }
 #grid-status { font: var(--text-section)/1 var(--mono); }
 #chrome-tooltip { inset: auto; position: fixed; margin: 0; padding: 5px var(--s2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow); font: var(--text-meta)/1.3 var(--ui); pointer-events: none; max-width: calc(100vw - 16px); overflow-wrap: anywhere; }
-.widget-bar { width: var(--bar-width); flex: none; display: flex; flex-direction: column; justify-content: space-between; gap: var(--s2); padding-bottom: var(--gap); background: var(--chrome); overflow: hidden auto; scrollbar-width: none; }
-.widget-bar ul { display: grid; gap: 2px; margin: 0; padding: 0 5px; list-style: none; }
+/* Only the item list scrolls; search, palette and settings stay pinned below it. The list fades at an edge
+   that has more items past it, driven by its own scroll timeline, so scrolling needs no script. */
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.widget-bar { width: var(--bar-width); flex: none; display: flex; flex-direction: column; gap: var(--s1); padding-bottom: var(--gap); background: var(--chrome); overflow: hidden; }
+.widget-bar ul { flex: 1 1 auto; min-height: 0; display: grid; align-content: start; gap: 2px; margin: 0; padding: 2px 5px var(--s1); list-style: none; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+  animation: widget-bar-fade linear both; animation-timeline: scroll(self); }
+@keyframes widget-bar-fade {
+  from { --fade-top: 0px; --fade-bottom: 28px; }
+  8%, 92% { --fade-top: 28px; --fade-bottom: 28px; }
+  to { --fade-top: 28px; --fade-bottom: 0px; }
+}
 .widget-bar li button { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 5px; border-color: transparent; background: transparent; color: var(--muted); font-size: var(--text-micro); line-height: 1.2; }
 .widget-bar li span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-bar li .icon { width: 18px; height: 18px; }
 .widget-bar button:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
 .widget-bar button[data-drag-over] { box-shadow: inset 0 2px var(--accent); }
-.widget-bar-tools { display: grid; justify-items: center; gap: 2px; color: var(--muted); }
+.widget-bar-tools { flex: none; display: grid; justify-items: center; gap: 2px; margin-inline: var(--s2); padding-top: var(--s1); border-top: 1px solid var(--edge); color: var(--muted); }
 .widget-bar-tools button { width: 34px; height: 30px; }
 @media (max-height: 560px) { .widget-bar li span { display: none; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -450,6 +475,9 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .pane-tools { display: flex; align-items: center; gap: 1px; min-width: 0; }
 .pane-tools:not(:empty) { margin-inline-end: var(--s1); padding-inline-end: var(--s1); border-inline-end: 1px solid var(--edge); }
 .pane-tools .icon { width: 15px; height: 15px; }
+.pane-actions [data-overflow] { display: none !important; }
+.pane-actions > .pane-more:not([data-needed]) { display: none; }
+.pane-tools[data-collapsed] { margin-inline-end: 0; padding-inline-end: 0; border-inline-end: 0; }
 .pane-bar button[data-icon] { min-width: var(--control-height); color: var(--muted); }
 .pane-bar button[data-icon]:hover:not(:disabled) { color: var(--fg); }
 .pane-bar button[aria-pressed="true"], .pane-bar button[aria-expanded="true"] { color: var(--accent); background: var(--selected); }
@@ -490,9 +518,7 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .widget-status-action { flex: none; margin-left: auto; min-height: 20px; padding: 0 var(--s2); font-size: var(--text-meta); }
 .widget-status[data-tone="quiet"] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 @media (prefers-reduced-motion: no-preference) { .widget-panel:not([hidden]) { animation: show-overlay 100ms ease-out; } }
-/* Blocks with their own tools drop split buttons first in narrow panes; splits stay in the block menu. */
 @container (max-width: 440px) {
-  .pane-actions:has(.pane-tools:not(:empty)) :is([data-icon="split"], [data-icon="below"]) { display: none; }
   .process-block .pane-meta { display: none; }
 }
 @container (max-width: 300px) {
@@ -740,13 +766,6 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
   --git-renamed: var(--teal); --git-unversioned: var(--ansi-red); --git-conflict: var(--danger);
 }
 .git-block .pane-bar { gap: 6px; }
-/* Narrow Git blocks keep the remote actions and drop tree-layout tools (arrow keys still fold groups). */
-@container (max-width: 680px) {
-  .git-block .pane-tools :is([data-icon="down"], [data-icon="up"], [data-icon="project"]) { display: none; }
-}
-@container (max-width: 560px) {
-  .git-block .pane-tools :is([data-icon="down"], [data-icon="up"], [data-icon="folder"], [data-icon="project"]) { display: none; }
-}
 .git-update-panel { gap: var(--s2); }
 .git-update-title { display: grid; gap: 2px; padding-block: 2px var(--s1); }
 .git-update-title strong { font-size: var(--text-body, 13px); color: var(--fg); }
@@ -1023,6 +1042,9 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .ui-segmented > button:hover { color: var(--fg); background: var(--hover); }
 .ui-segmented > button[aria-pressed="true"] { color: var(--fg); background: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); font-weight: 600; }
 .ui-segmented > button:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
+.ui-segmented > button > .icon { display: none; width: 12px; height: 12px; margin-inline-start: 3px; vertical-align: -2px; }
+.ui-segmented[data-compact] > button:not([aria-pressed="true"]) { display: none; }
+.ui-segmented[data-compact] > button[aria-pressed="true"] > .icon { display: inline-block; }
 
 /* Git Log: filters, the commit list with its graph, and the details pane with a read-only diff. */
 .git-block {
@@ -1209,13 +1231,10 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .git-location { overflow: hidden; }
 .git-views { flex: none; }
 @container (max-width: 480px) {
-  .git-block .git-repo, .git-block .pane-tools :is([data-icon="fetch"], [data-icon="console"], [data-icon="refresh"]) { display: none; }
+  .git-block .git-repo { display: none; }
   .git-views > button { padding-inline: 6px; }
 }
-/* The narrowest blocks keep the three views and the branch: Update and Push stay in the branch popup,
-   the palette and on Ctrl+T / Ctrl+Shift+K. */
 @container (max-width: 400px) {
-  .git-block .pane-tools :is([data-icon="update"], [data-icon="push"]) { display: none; }
   .git-views > button { padding-inline: 4px; font-size: var(--text-section); }
 }
 
@@ -2055,7 +2074,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .browser-find-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .browser-find-result { flex: 1 0 auto; padding-inline: var(--s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 @container (max-width: 420px) {
-  .browser-block .pane-title > span:first-of-type, .browser-block .pane-tools [data-icon="source"] { display: none; }
+  .browser-block .pane-title > span:first-of-type { display: none; }
 }
 @container (max-width: 300px) {
   .browser-controls [data-icon="forward"] { display: none; }

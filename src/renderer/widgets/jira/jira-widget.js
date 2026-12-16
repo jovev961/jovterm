@@ -628,7 +628,7 @@ function initializeJira({ tab, pane, record, signal }) {
       about.textContent = ['acli ' + (info.version || ''), 'signed in' + (info.email ? ' as ' + info.email : '') + ' on ' + info.site].join(' · ');
       problem = undefined;
       if (boardMode()) {
-        await loadBoard(token, manual);
+        await loadBoard(token, manual, key === loaded);
         if (token !== loadToken || !live()) return;
         loaded = config.board ? key : null;
       } else if ((config.view === 'project' && !config.project) || (config.view === 'jql' && !config.jql)) {
@@ -664,9 +664,13 @@ function initializeJira({ tab, pane, record, signal }) {
   }
 
   // The board, its sprints (when it has them) and the chosen sprint's work items, or the board project's.
-  async function loadBoard(token, manual) {
-    data = [];
-    more = false;
+  // Reading the same board again keeps its cards until the new ones arrive, so a card dragged meanwhile
+  // (just after another move, while the board reloads) still moves.
+  async function loadBoard(token, manual, same) {
+    if (!same) {
+      data = [];
+      more = false;
+    }
     if (!config.board) {
       boardEntry = undefined;
       sprint = undefined;
@@ -753,7 +757,7 @@ function initializeJira({ tab, pane, record, signal }) {
   function previewSignIn() {
     if (!info?.site) return;
     if (!settings.browserBlock) {
-      status.set('Image previews use a Browser block’s Atlassian sign-in. Turn on Browser blocks in Settings → Library first.', 'notice', ['Open Settings', () => $('preferences').showModal()]);
+      status.set('Image previews use a Browser block’s Atlassian sign-in. Turn on Browser blocks in Settings → Library first.', 'notice', ['Open Settings', () => openSettings('connections')]);
       return;
     }
     addWidget(tab, widgetRecord('browser', browserConfig({ url: 'https://' + info.site + '/' }), executionContext('local')));

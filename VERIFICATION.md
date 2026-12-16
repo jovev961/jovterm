@@ -8,6 +8,36 @@
 - On the Windows taskbar a window with JovTerm's packaged app ID changed to the chosen icon. `npm start` registers the Electron executable as its app ID, so the development build keeps Electron's taskbar icon; this predates the change. Whether a pinned taskbar button follows the theme has not been checked yet.
 - Screenshots: `screenshots/theme-icons/` (terminal in each theme with Match theme and Dracula, Solarized Light in Graphite, Settings → Terminal → Colors, Settings → Appearance → App icon, and its row in each theme: `settings-app-icon-row-*.png`). The Settings picture is the .ico's 64 px image with a 1 px outline, so the Porcelain tile stays visible on the light page. The title bar shows the same picture: `title-bar-*.png` in Graphite, Porcelain and Midnight, Graphite with Teal and Porcelain with Violet each loaded the matching 64 px image.
 
+## Block header overflow (2026-12-16)
+
+`npm run check`, `npm test`, `npm run verify:github`, `npm run verify:docker` and `npm run verify:jira` (four runs in a row) passed. Benchmarks were not run (on request only).
+
+- A scripted run put the GitHub block beside a terminal at window widths of 1300, 900, 760 and 640 px. At every width the header fits and Close stays visible. At 1300 nothing moves. At 900 only the view switcher folds and every tool stays. At 760 and 640 the switcher folds and tools move, from the left, into ⋯. The More menu lists the moved tools, the view dropdown lists all four views, and choosing Issues from it switches the view. At 640 px Docker moves Pull, Build and Connection; Jira folds its switcher and moves three tools; Git and Network fit without changes. Closing the block released its header observers.
+- `verify:jira` failed in two of three runs with this change (and passed in four on `main`): a card dragged right after another move was ignored. The Jira board emptied its rows when the same board reloaded after a move, so a drop during that reload found no card. The board now keeps its rows while the same board, sprint and filter reload, and clears them only when one of those changes; the suite then passed four runs in a row.
+
+Follow-up the same day: buttons that narrow headers hid with container queries (Split right and Split below below 440 px, Git's tree, remote and console tools) now move into ⋯ in a set order instead, and every pane gets the More button, not only blocks with tools. A second scripted run put a terminal (folder `D:\Work\finance`, branch `develop`), then GitHub and then Git beside another block at window widths of 1300, 1100, 900 and 700 px: every header fits with Close visible. The terminal keeps all its buttons down to 317 px and shows the branch over the folder there; GitHub moves the splits, Open Repository in Browser and Connection, then folds its switcher; Git moves Group by folder, Expand all and Collapse all first. The harness must turn off background throttling: without it, resize notifications reach a background window one step late and the header looks unfitted. Captures: `terminal-split-*.png`, `github-beside-*.png`, `git-beside-*.png`.
+
+Captures in `screenshots/header-overflow/`: GitHub at each width ([900](screenshots/header-overflow/github-900.png), [640, Porcelain](screenshots/header-overflow/github-640-light.png)), the [view dropdown](screenshots/header-overflow/github-view-menu.png), the [More menu](screenshots/header-overflow/github-more-menu.png), and Docker, Jira, Git and Network at 640 px.
+
+## Widget bar scrolling and manager, Library page (2026-12-16)
+
+`npm run check` and `npm run verify:shell` passed. Benchmarks were not run (on request only); the change touches no terminal or IPC path.
+
+- The widget bar's item list scrolls by itself, with edge fades from a CSS scroll timeline; search, palette and settings stay pinned. A scripted run at 1100 × 640 checked that the list overflows and that the settings button does not move when the list scrolls to the end.
+- Settings → Widget bar: the same scripted run checked Remove (the item leaves the bar and focus moves to its Add button), Add (back at the end of the bar), Move Up at the top (the button disables and focus moves to Move Down), Move Down and Reset to Default (the original order returns). `verify:shell` now checks that the page mirrors the bar's order, lists a removed item under Available, and adds it back at the end.
+- `verify:shell` had been failing at startup on `main`: its expected widget bar lists predated the SSH, Serial, Network, GitHub and Jira blocks. Both lists are updated.
+- Settings → Library shows a row per library with a description, a count and Manage…; Backgrounds is new there.
+
+Captures in `screenshots/widget-bar/` for Graphite, Porcelain and Midnight: the bar at the top and scrolled (for example [bar-middle-dark](screenshots/widget-bar/bar-middle-dark.png)), the right-click menu ([bar-menu-midnight](screenshots/widget-bar/bar-menu-midnight.png)), the Widget bar page ([settings-widgetbar-dark](screenshots/widget-bar/settings-widgetbar-dark.png), [Available list](screenshots/widget-bar/settings-widgetbar-available-light.png)) and the Library page ([settings-library-dark](screenshots/widget-bar/settings-library-dark.png)).
+
+## Windows PATH refresh for tools installed while JovTerm runs (2026-12-16)
+
+Found from a report: after installing the GitHub CLI with JovTerm open, the GitHub block (which also looks in the usual install folders) said "not signed in", but **Sign In in Terminal** failed with `gh` not recognized, because new shells inherited the PATH from JovTerm's launch. New shells and tool lookups now use the PATH re-read from the registry when Windows broadcasts `WM_SETTINGCHANGE` (installers and `setx` send it) and when a block's Retry looks a tool up again.
+
+- `npm run check` and `npm test` (307 tests, 302 pass, 5 skipped on this machine) pass. `tests/platform.test.cjs` covers joining and de-duplicating PATH lists, parsing `reg query` output with `%VAR%` expansion, keeping the variable's own `Path` spelling, and (on Windows) a live refresh that keeps every folder JovTerm started with.
+- A scripted run started the app with the GitHub CLI folder removed from PATH: a terminal reported `gh` missing; after a real `WM_SETTINGCHANGE` broadcast ("Environment"), a new terminal found it.
+- Benchmarks were not run (on request only). Shell start is unchanged until a refresh happens; the refresh runs `reg.exe` twice in the background.
+
 ## Browser block: find in page, downloads and sign-in pop-ups (2026-12-15)
 
 `npm run check`, `npm test` (243 tests, all pass) and `npm run verify:browser` passed. Benchmarks were not run (on request only).

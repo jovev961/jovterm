@@ -2,7 +2,7 @@ const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
-const { isLocalPath } = require('./util');
+const { isLocalPath, refreshWindowsPath } = require('./util');
 const { createHelper } = require('./helper');
 const Grants = require('./grants');
 const registerFiles = require('./files');
@@ -187,7 +187,7 @@ const browser = registerBrowser({
   openExternal: url => shell.openExternal(url),
   downloadsFolder: () => app.getPath('downloads'),
   showItem: file => shell.showItemInFolder(file),
-  windowIcon: path.join(__dirname, 'assets', 'jovterm.png'),
+  windowIcon: path.join(__dirname, '..', '..', 'assets', 'jovterm.png'),
 });
 // Jira block: the Atlassian CLI (acli), which keeps the sign-in. Attachment previews read images with the
 // Browser block partition's Atlassian sign-in; the session is opened on the first preview request.
@@ -256,6 +256,15 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (developer) win.on('page-title-updated', event => event.preventDefault());
   win.on('focus', () => win.flashFrame(false));
+  // WM_SETTINGCHANGE: an installer or setx changed the environment, so new shells and tool lookups read the
+  // PATH again. Windows sends it for many other settings too, so a burst becomes one read.
+  if (process.platform === 'win32') {
+    let pathTimer;
+    win.hookWindowMessage(0x001A, () => {
+      clearTimeout(pathTimer);
+      pathTimer = setTimeout(() => refreshWindowsPath().catch(() => {}), 500);
+    });
+  }
   // Fullscreen hides the traffic lights, so the title bar drops the room kept for them.
   win.on('enter-full-screen', () => send('window:fullscreen', true));
   win.on('leave-full-screen', () => send('window:fullscreen', false));

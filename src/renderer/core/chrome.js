@@ -429,13 +429,30 @@ function uiSwitch(label, checked, onChange, hint) {
 
 // A segmented control: one pressed button per choice. Arrow keys move between choices, Home and End
 // jump; choosing calls onChange with the value. `set(value)` changes it without calling onChange.
+// A narrow header shows only a switcher's chosen view; choosing it lists the others.
+function showSegmentedMenu(element, anchor) {
+  const rows = [...element.children].map(node => {
+    const on = node.getAttribute('aria-pressed') === 'true';
+    const row = actionRow('check', node.textContent.trim() || node.getAttribute('aria-label') || node.dataset.tooltip || '', () => node.click());
+    if (!on) row.querySelector('.icon').style.visibility = 'hidden';
+    if (on) row.setAttribute('aria-current', 'true');
+    return row;
+  });
+  const bounds = anchor.getBoundingClientRect();
+  showMenu($('header-menu'), rows, bounds.left, bounds.bottom + 4);
+}
+
 function uiSegmented(label, options, selected, onChange) {
   const element = uiElement('div', 'ui-segmented');
   element.setAttribute('role', 'group');
   element.setAttribute('aria-label', label);
   const buttons = options.map(([value, text, title]) => {
-    const node = button(text, () => { if (element.value !== value) { set(value); onChange(value); } }, title || text);
+    const node = button(text, () => {
+      if (element.value !== value) { set(value); onChange(value); }
+      else if (element.hasAttribute('data-compact')) showSegmentedMenu(element, node);
+    }, title || text);
     node.dataset.value = value;
+    node.append(icon('down'));
     return node;
   });
   function set(value) {
@@ -480,6 +497,100 @@ function paneTools(pane) {
     pane.querySelector('.pane-actions').prepend(tools);
   }
   return tools;
+}
+
+// A header that runs out of room moves buttons into a More menu: split right and below first, then the
+// block's tools from the left. A tool can ask to go sooner or later with data-overflow-order (default 5;
+// splits are 1). When that is not enough, the view switcher shows only the chosen view, with the others
+// in a dropdown. Magnify and close always stay. One resize observer serves every header; a mutation
+// observer per header refits when a button is shown or hidden. Widths are read once per fit, so dragging a
+// divider does not lay the header out repeatedly.
+const headerWatchers = new Map();
+const headerSizes = new ResizeObserver(entries => {
+  for (const entry of entries) layoutHeader(entry.target);
+});
+
+function fitHeader(pane) {
+  const bar = pane.querySelector('.pane-bar');
+  const magnify = bar?.querySelector('.pane-magnify');
+  if (!magnify || headerWatchers.has(bar)) return;
+  const more = toolButton('options', 'More actions', () => showHeaderMenu(bar, more));
+  more.classList.add('pane-more');
+  more.setAttribute('aria-haspopup', 'menu');
+  magnify.before(more);
+  const watcher = new MutationObserver(() => layoutHeader(bar));
+  watcher.observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
+  headerWatchers.set(bar, watcher);
+  headerSizes.observe(bar);
+}
+
+function releaseHeader(pane) {
+  const bar = pane.querySelector('.pane-bar');
+  headerWatchers.get(bar)?.disconnect();
+  headerWatchers.delete(bar);
+  if (bar) headerSizes.unobserve(bar);
+}
+
+function headerButtons(bar) {
+  const tools = bar.querySelector('.pane-tools');
+  const splits = [...bar.querySelectorAll('.pane-actions > :is([data-icon="split"], [data-icon="below"])')];
+  const own = tools ? [...tools.children].filter(node => node.matches('button')) : [];
+  return [...splits, ...own];
+}
+
+function layoutHeader(bar) {
+  const more = bar.querySelector('.pane-more');
+  if (!more) return;
+  const tools = bar.querySelector('.pane-tools');
+  const buttons = headerButtons(bar);
+  const switcher = bar.querySelector(':scope > .ui-segmented');
+  for (const node of buttons) node.removeAttribute('data-overflow');
+  tools?.removeAttribute('data-collapsed');
+  switcher?.removeAttribute('data-compact');
+  // Measured once with the More button showing. Only data attributes change here; the watcher looks at
+  // `hidden`, so a fit never triggers another.
+  more.setAttribute('data-needed', '');
+  const moreWidth = more.offsetWidth + 1;
+  let excess = bar.scrollWidth - bar.clientWidth;
+  if (!bar.clientWidth || excess - moreWidth <= 0) {
+    more.removeAttribute('data-needed');
+    return;
+  }
+  const order = node => Number(node.dataset.overflowOrder) || 5;
+  const shown = buttons.filter(node => !node.hidden && node.offsetWidth)
+    .map((node, index) => ({ node, index, width: node.offsetWidth + 1 }))
+    .sort((a, b) => order(a.node) - order(b.node) || a.index - b.index);
+  const others = switcher ? [...switcher.children].filter(node => node.getAttribute('aria-pressed') !== 'true') : [];
+  const spare = others.reduce((sum, node) => sum + node.offsetWidth + 2, 0) - 16;
+  // When moving every button would not be enough, the switcher folds first, so the buttons that still fit stay.
+  if (switcher && spare > 0 && excess > shown.reduce((sum, item) => sum + item.width, 0)) {
+    switcher.setAttribute('data-compact', '');
+    excess -= spare;
+    if (excess - moreWidth <= 0) {
+      more.removeAttribute('data-needed');
+      return;
+    }
+  }
+  for (const { node, width } of shown) {
+    if (excess <= 0) break;
+    if (node.contains(document.activeElement)) more.focus({ preventScroll: true });
+    node.setAttribute('data-overflow', '');
+    excess -= width;
+  }
+  if (tools && ![...tools.children].some(node => !node.hidden && !node.hasAttribute('data-overflow') && node.offsetWidth)) tools.setAttribute('data-collapsed', '');
+}
+
+function showHeaderMenu(bar, more) {
+  const rows = headerButtons(bar).filter(node => node.hasAttribute('data-overflow') && !node.hidden).map(node => {
+    const label = node.getAttribute('aria-label') || node.dataset.tooltip || node.textContent.trim();
+    const pressed = node.getAttribute('aria-pressed') === 'true' || node.getAttribute('aria-expanded') === 'true';
+    const row = actionRow(node.dataset.icon || 'options', label, () => node.click(), pressed ? 'On' : undefined);
+    row.disabled = node.disabled;
+    return row;
+  });
+  if (!rows.length) return;
+  const bounds = more.getBoundingClientRect();
+  showMenu($('header-menu'), rows, bounds.left, bounds.bottom + 4);
 }
 
 function toolButton(name, label, action, pressed) {
@@ -608,10 +719,10 @@ function group(container, title, rows, fallback) {
 // order and hidden entries, so widgets added in later versions appear without a migration.
 function widgetBarItems() {
   const items = new Map([...widgetRegistry].filter(([, definition]) => definition.available?.() !== false).map(([type, { label, short, icon: symbol }]) =>
-    [type, { title: 'Open ' + label, short: short || label, symbol, launch: () => launchWidget(type) }]));
-  items.set('projects', { title: 'Open Projects', short: 'projects', symbol: 'project', launch: openProjectMenu, menu: 'project-menu' });
+    [type, { title: 'Open ' + label, label, short: short || label, symbol, launch: () => launchWidget(type) }]));
+  items.set('projects', { title: 'Open Projects', label: 'Projects', short: 'projects', symbol: 'project', launch: openProjectMenu, menu: 'project-menu' });
   for (const entry of savedCommands) {
-    items.set('command:' + entry.id, { title: 'Run ' + entry.name, short: entry.name, symbol: entry.icon, launch: () => launchCommand(entry), entry });
+    items.set('command:' + entry.id, { title: 'Run ' + entry.name, label: entry.name, short: entry.name, symbol: entry.icon, launch: () => launchCommand(entry), entry });
   }
   return items;
 }
@@ -688,6 +799,7 @@ function renderWidgetBar() {
     };
   }
   entry('grid', 'more', 'Open block launcher (Ctrl+Shift+N)', () => openPalette('blocks'));
+  if ($('preferences').open) renderWidgetBarSettings();
 }
 
 function widgetBarMenu(type, x, y) {
@@ -703,7 +815,115 @@ function widgetBarMenu(type, x, y) {
   rows[1].disabled = index === 0;
   rows[2].disabled = index === types.length - 1;
   if (item.entry) rows.push(actionRow('edit', 'Edit Command…', () => openCommands(item.entry)));
+  rows.push(actionRow('settings', 'Customize Widget Bar…', () => openSettings('widgetbar')));
   showMenu($('widget-bar-menu'), rows, x, y);
+}
+
+function openSettings(page) {
+  if (!$('preferences').open) $('preferences').showModal();
+  if (page) document.querySelector('[data-settings="' + page + '"]')?.click();
+}
+
+// Settings → Widget bar lists every item: the ones in the bar in their order, and the removed ones to add
+// back. It changes the same order and hidden lists as dragging and the item menu, so both stay in step.
+function renderWidgetBarSettings() {
+  const shownList = $('widget-bar-shown');
+  const hiddenList = $('widget-bar-hidden');
+  const focus = document.activeElement;
+  const focusRow = shownList.contains(focus) || hiddenList.contains(focus) ? focus.closest('[data-widget-row]') : null;
+  const focusType = focusRow?.dataset.widgetRow;
+  const focusAction = focus?.dataset?.rowAction;
+  const items = widgetBarItems();
+  const types = widgetBarTypes(true);
+  const shown = types.filter(type => !settings.widgetHidden.includes(type));
+  const hidden = types.filter(type => settings.widgetHidden.includes(type));
+  const detail = item => {
+    if (!item.entry) return item.menu ? 'Menu' : 'Block';
+    const project = item.entry.project && projects.find(entry => entry.id === item.entry.project);
+    return 'Saved command' + (project ? ' · only in ' + project.name : '');
+  };
+  const row = (type, controls) => {
+    const item = items.get(type);
+    const node = document.createElement('li');
+    node.className = 'setting-row';
+    node.dataset.widgetRow = type;
+    const text = document.createElement('span');
+    const name = document.createElement('span');
+    const small = document.createElement('small');
+    name.textContent = item.label;
+    small.textContent = detail(item);
+    text.append(name, small);
+    const tools = document.createElement('span');
+    tools.className = 'setting-controls';
+    for (const [action, control] of controls) {
+      control.dataset.rowAction = action;
+      tools.append(control);
+    }
+    node.append(icon(item.symbol), text, tools);
+    return node;
+  };
+  const labelled = (control, label) => { control.setAttribute('aria-label', label); return control; };
+  const fill = (list, rows, message) => {
+    if (!rows.length) {
+      const note = document.createElement('p');
+      note.className = 'library-empty';
+      note.textContent = message;
+      rows = [note];
+    }
+    list.replaceChildren(...rows);
+  };
+  fill(shownList, shown.map((type, index) => {
+    const name = items.get(type).label;
+    const up = toolButton('up', 'Move ' + name + ' up', () => moveWidgetType(type, shown[index - 1]));
+    const down = toolButton('down', 'Move ' + name + ' down', () => moveWidgetType(type, shown[index + 2]));
+    up.disabled = index === 0;
+    down.disabled = index === shown.length - 1;
+    const node = row(type, [['up', up], ['down', down], ['toggle', labelled(button('Remove', () => hideWidgetType(type, true)), 'Remove ' + name + ' from the bar')]]);
+    node.draggable = true;
+    node.ondragstart = event => {
+      draggedWidgetType = type;
+      node.setAttribute('data-dragging', '');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-jovterm-widget-type', type);
+    };
+    node.ondragend = () => { draggedWidgetType = undefined; node.removeAttribute('data-dragging'); };
+    node.ondragover = event => {
+      if (!draggedWidgetType || draggedWidgetType === type) return;
+      event.preventDefault();
+      node.setAttribute('data-drag-over', '');
+    };
+    node.ondragleave = () => node.removeAttribute('data-drag-over');
+    node.ondrop = event => {
+      event.preventDefault();
+      node.removeAttribute('data-drag-over');
+      if (draggedWidgetType) moveWidgetType(draggedWidgetType, type);
+    };
+    return node;
+  }), 'Nothing is in the bar. Add items from the list below.');
+  fill(hiddenList, hidden.map(type => {
+    const name = items.get(type).label;
+    return row(type, [['toggle', labelled(button('Add', () => {
+      settings.widgetOrder = [...widgetBarTypes(true).filter(item => item !== type), type];
+      hideWidgetType(type, false);
+    }), 'Add ' + name + ' to the bar')]]);
+  }), 'Everything is in the bar.');
+  if (!focusType) return;
+  const next = [...shownList.children, ...hiddenList.children].find(node => node.dataset.widgetRow === focusType);
+  const target = next?.querySelector('[data-row-action="' + focusAction + '"]:not(:disabled)') || next?.querySelector('button:not(:disabled)');
+  target?.focus();
+}
+
+function resetWidgetBar() {
+  settings.widgetOrder = [...defaults.widgetOrder];
+  settings.widgetHidden = [];
+  saveSettings();
+  renderWidgetBar();
+}
+
+// The Library page counts what each library dialog holds.
+function renderLibrarySettings() {
+  const counts = { projects, commands: savedCommands, snippets, workspaces, ssh: sshProfiles, backgrounds: backgroundLibrary };
+  for (const [key, values] of Object.entries(counts)) $('library-count-' + key).textContent = values.length ? values.length + ' saved' : 'None yet';
 }
 
 // A menu opened from a row of another menu passes that row as its source, so the parent stays open
@@ -801,10 +1021,10 @@ const commands = [
   ['Terminal: Change Connection…', 'remote', '', () => changeTerminalConnection()],
   ['Manage saved commands', 'run', '', () => openCommands()],
   ['Toggle widget bar', 'collapse', 'Ctrl+Shift+B', () => toggleWidgetBar()],
-  ['Show all widgets in the widget bar', 'grid', '', () => { settings.widgetHidden = []; saveSettings(); renderWidgetBar(); }],
+  ['Customize widget bar', 'grid', '', () => openSettings('widgetbar')],
   ['Toggle status bar', 'collapse', '', () => updateChromeSetting('showStatus', !settings.showStatus)],
   ['Toggle distraction-free mode', 'terminal', 'Ctrl+Shift+J', () => updateChromeSetting('zen', !settings.zen)],
-  ['Settings', 'settings', '', () => $('preferences').showModal()],
+  ['Settings', 'settings', '', () => openSettings()],
   ['Saved backgrounds', 'image', '', () => openBackgroundLibrary()],
   ['Check for updates', 'refresh', '', () => window.jov.checkForUpdates().then(showUpdate).catch(report)],
 ];
@@ -1382,8 +1602,12 @@ function paneMetadata(pane, session) {
     if (!text) return;
     const node = document.createElement('span');
     node.className = className;
-    if (symbol) node.append(icon(symbol));
-    node.append(text);
+    // With an icon the text has its own span, so it can end in an ellipsis inside the flex row.
+    if (symbol) {
+      const label = document.createElement('span');
+      label.textContent = text;
+      node.append(icon(symbol), label);
+    } else node.append(text);
     meta.append(node);
   };
   if (session.state !== 'running') {
@@ -1527,7 +1751,7 @@ function initChrome() {
   });
   // Menus share keyboard movement: arrows wrap, Home and End jump, and a letter moves to the next row
   // that starts with it. Closing a menu returns focus to where it was opened from.
-  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu')]) {
+  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu'), $('header-menu')]) {
     menu.onkeydown = event => {
       const rows = [...menu.querySelectorAll('button:not(:disabled)')];
       const index = rows.indexOf(document.activeElement);
@@ -1564,7 +1788,14 @@ function initChrome() {
       control.setAttribute('aria-current', String(selected));
       document.querySelector('[data-setting-page="' + control.dataset.settings + '"]').hidden = !selected;
     }
+    if (category.dataset.settings === 'connections') renderLibrarySettings();
+    if (category.dataset.settings === 'widgetbar') renderWidgetBarSettings();
   };
+  $('preferences').addEventListener('toggle', event => {
+    if (event.newState !== 'open') return;
+    renderLibrarySettings();
+    renderWidgetBarSettings();
+  });
   categories[0].click();
   const shortcuts = [...commands.filter(command => command[2]).map(command => [command[0], command[2]]),
     ['Command palette', 'Ctrl+Shift+P'], ['Switch tabs', 'Ctrl+Tab / Ctrl+Shift+Tab'], ['Move focused tab', 'Alt+← / →'],
@@ -1584,6 +1815,15 @@ function initChrome() {
   $('settings-projects').onclick = () => { $('preferences').close(); openProjects(); };
   $('settings-commands').onclick = () => { $('preferences').close(); openCommands(); };
   $('settings-snippets').onclick = () => { $('preferences').close(); openSnippets(); };
+  $('settings-backgrounds').onclick = () => { $('preferences').close(); openBackgroundLibrary(); };
+  $('widget-bar-command').onclick = () => { $('preferences').close(); openCommands(); };
+  $('widget-bar-reset').onclick = () => resetWidgetBar();
+  // Right-clicking the bar outside an item offers the same way in.
+  $('widget-bar').addEventListener('contextmenu', event => {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    showMenu($('widget-bar-menu'), [actionRow('settings', 'Customize Widget Bar…', () => openSettings('widgetbar'))], event.clientX, event.clientY);
+  });
   applyChromeSettings();
 }
 
