@@ -2,6 +2,12 @@ const glyphs = {
   brand: '<path fill="currentColor" stroke="none" d="M6 3h10v8c0 3.8-2.5 6-6.4 6H6l-3-3 2-2 2 2h2.6c2 0 3.4-1.1 3.4-3V6H6z"/><path fill="currentColor" stroke="none" d="M16 15h3v2h-3z" opacity=".7"/>',
   terminal: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="m6 8 2 2-2 2m4 0h4"/>',
   powershell: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
+  pwsh: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
+  shell: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="m6 8 2 2-2 2m4 0h4"/>',
+  zsh: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M6 8h3l-3 4h3m2 0h3"/>',
+  bash: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M6.5 7.5v5m0-2.5h1.5a1.2 1.2 0 0 0 0-2.5H6.5m0 2.5H8a1.3 1.3 0 0 1 0 2.5H6.5m4.5 0h3"/>',
+  fish: '<path d="M3 10c2-3 5-4 8-4 2 0 4 1.5 5 4-1 2.5-3 4-5 4-3 0-6-1-8-4Zm0 0-1-3m1 3-1 3m11.5-3h.1"/>',
+  nu: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M6 12.5v-5l3 5v-5m2.5 2v1.8c0 .7.6 1.2 1.2 1.2s1.3-.5 1.3-1.2V9.5"/>',
   cmd: '<rect x="2.5" y="4" width="15" height="12" rx="1.5"/><path d="M3 7h14m-11 4h2m2 2h4"/>',
   wsl: '<path d="M3 13c2-1 3-4 3-6a4 4 0 0 1 8 0c0 2 1 5 3 6l-2 3H5l-2-3Zm5-5h.1m3.9 0h.1M9 11l1 1 1-1"/>',
   stack: '<path d="m10 3 7 4-7 4-7-4 7-4Zm-7 7 7 4 7-4m-14 3 7 4 7-4"/>',
@@ -14,6 +20,7 @@ const glyphs = {
   image: '<rect x="3" y="4" width="14" height="12" rx="1.5"/><circle cx="7.5" cy="8" r="1.2"/><path d="m4 14 4-3 3 2 3-4 3 4"/>',
   back: '<path d="m12 5-5 5 5 5"/>',
   laptop: '<rect x="4" y="5" width="12" height="8" rx="1"/><path d="M2 15.5h16"/>',
+  phone: '<rect x="6" y="2.5" width="8" height="15" rx="2"/><path d="M9 15h2"/>',
   eye: '<path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/>',
   eyeOff: '<path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5ZM4 16 16 4"/>',
   refresh: '<path d="M16 8a6.3 6.3 0 0 0-11.5-1.5M4 3.5v3.3h3.3M4 12a6.3 6.3 0 0 0 11.5 1.5m.5 3v-3.3h-3.3"/>',
@@ -101,7 +108,83 @@ const glyphs = {
   comment: '<path d="M3.5 4.5h13v9H9l-4 3v-3H3.5z"/>',
   move: '<path d="M3 10h13m-4-4 4 4-4 4"/>',
 };
-const profileNames = { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' };
+// Platform conventions. macOS uses Cmd for app shortcuts and POSIX shells and paths; Windows uses Ctrl,
+// its own shells and drive paths. Linux follows the POSIX shells and paths with Ctrl shortcuts.
+const platform = window.jov?.platform || 'win32';
+const mac = platform === 'darwin';
+// The same ids and labels as src/main/shells.js, so saved profiles validate before the main process answers.
+const profileCatalogs = {
+  win32: { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' },
+  posix: { shell: 'Login Shell', zsh: 'zsh', bash: 'bash', fish: 'fish', nu: 'Nushell', pwsh: 'PowerShell' },
+};
+const profileNames = { ...(platform === 'win32' ? profileCatalogs.win32 : profileCatalogs.posix) };
+const defaultShellProfile = platform === 'win32' ? 'powershell' : 'shell';
+// The system file manager, for "Show in …" actions.
+const fileManagerName = platform === 'win32' ? 'File Explorer' : mac ? 'Finder' : 'File Manager';
+// The title bar and fonts follow the platform (see style.css).
+document.documentElement.dataset.platform = platform;
+// Profiles whose shell is installed. All of them until the main process reports what it found.
+const installedProfiles = new Set(Object.keys(profileNames));
+function shownProfiles() {
+  return Object.entries(profileNames).filter(([profile]) => installedProfiles.has(profile));
+}
+function loadShellProfiles() {
+  return window.jov.shellProfiles().then(result => {
+    if (!Array.isArray(result?.profiles)) return;
+    installedProfiles.clear();
+    for (const { id, label } of result.profiles) {
+      if (!Object.hasOwn(profileNames, id)) continue;
+      installedProfiles.add(id);
+      if (typeof label === 'string' && label) profileNames[id] = label.slice(0, 60);
+    }
+    for (const select of [$('profile'), $('saved-command-profile')]) fillProfileSelect(select);
+  }).catch(report);
+}
+// Keeps the current value selectable even when its shell is missing, so a saved choice is never rewritten.
+function fillProfileSelect(select) {
+  if (!select) return;
+  const value = select.value;
+  select.replaceChildren(...shownProfiles().map(([profile, name]) => new Option(name, profile)));
+  if (value && Object.hasOwn(profileNames, value)) {
+    if (!installedProfiles.has(value)) select.add(new Option(profileNames[value] + ' (not installed)', value));
+    select.value = value;
+  }
+}
+// The modifier for app shortcuts and for "open" or "run" clicks: Cmd on macOS, Ctrl elsewhere.
+function primaryKey(event) {
+  return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+// The letter or digit of a chord, in lower case. Option on macOS types another character (Option+1 is ¡), so
+// there the physical key decides; elsewhere the layout does, which keeps AltGr characters out of Ctrl+Alt chords.
+function chordKey(event) {
+  const physical = mac && event.altKey ? /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] : undefined;
+  return (physical || event.key).toLowerCase();
+}
+// Shortcut text is written with Ctrl; macOS shows the Cmd symbols. Ctrl+Tab stays Ctrl on every platform.
+function shortcutLabel(text) {
+  if (!mac || typeof text !== 'string') return text;
+  return text.replace(/Ctrl\+Shift\+Tab/g, '⌃⇧Tab').replace(/Ctrl\+Tab/g, '⌃Tab')
+    .replace(/Ctrl\+Shift\+Alt\+/g, '⌥⇧⌘').replace(/Ctrl\+Alt\+/g, '⌥⌘').replace(/Ctrl\+Shift\+/g, '⇧⌘')
+    .replace(/Ctrl\+/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Shift\+/g, '⇧');
+}
+// Paths join with the platform separator and compare case-insensitively on Windows only.
+const pathSeparator = platform === 'win32' ? '\\' : '/';
+function pathKeyText(value) {
+  return platform === 'win32' ? value?.toLowerCase() : value;
+}
+// Characters a file or folder name cannot hold, and the message that lists them.
+const invalidNameText = platform === 'win32'
+  ? [/[<>:"/\\|?*\x00-\x1f]/, 'Names cannot contain < > : " / \\ | ? * or be . or ..']
+  : [/[/\x00-\x1f\x7f]/, 'Names cannot contain / or be . or ..'];
+// Dragging a file copies it with Option held on macOS and Ctrl elsewhere, as each file manager does.
+function copyModifier(event) {
+  return mac ? event.altKey : event.ctrlKey;
+}
+// A local absolute path for this platform, as text: a drive or network path on Windows, a rooted path elsewhere.
+function isLocalPathText(value) {
+  if (typeof value !== 'string' || value.length > 4096) return false;
+  return platform === 'win32' ? /^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)[^\x00-\x1f]*$/i.test(value) : /^\/[^\x00-\x1f\x7f]*$/.test(value);
+}
 // Shells a container terminal may start; src/main/terminal.js accepts the same list.
 const containerShells = ['sh', 'bash', 'ash', 'zsh'];
 const tabBackgrounds = { '': 'None', slate: 'Slate', tide: 'Tide', moss: 'Moss', ember: 'Ember', plum: 'Plum' };
@@ -130,7 +213,7 @@ function initTooltips() {
     anchor = button;
     timer = setTimeout(() => {
       if (!button.isConnected || !button.getClientRects().length) return hide();
-      tip.textContent = button.dataset.tooltip;
+      tip.textContent = shortcutLabel(button.dataset.tooltip);
       tip.showPopover();
       const bounds = button.getBoundingClientRect();
       const side = button.closest('.widget-bar') ? bounds.left - tip.offsetWidth - 8 : bounds.left + (bounds.width - tip.offsetWidth) / 2;
@@ -552,7 +635,6 @@ function showMenu(menu, rows, x, y, source) {
 
 const commands = [
   ['New terminal', 'plus', 'Ctrl+Shift+T', () => addTab()],
-  ...Object.entries(profileNames).map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]),
   ['Widget actions', 'stack', '', () => {
     const bounds = active.current.getBoundingClientRect();
     openWidgetMenu(active, active.current, bounds.left + 8, bounds.top + 8);
@@ -655,11 +737,11 @@ function commandResults() {
   const widgets = [...widgetRegistry].filter(([type, definition]) => (!blocks || type !== 'terminal') && definition.available?.() !== false).map(([type, definition]) =>
     [(blocks ? '' : 'Add Widget: ') + definition.label, definition.icon, '', () => launchWidget(type)]);
   const connections = sshProfiles.map(entry => {
-    const options = { remote: entry, profile: 'powershell' };
+    const options = { remote: entry, profile: defaultShellProfile };
     return ['Connect: ' + entry.name, 'remote', '', () => blocks ? addTerminal(active, undefined, options) : addTab(options)];
   });
   if (blocks) {
-    const shells = Object.entries(profileNames).map(([profile, name]) =>
+    const shells = shownProfiles().map(([profile, name]) =>
       [name, profile, '', () => addTerminal(active, undefined, { profile, directory: currentDirectory(active, profile) })]);
     return matching([...shells, ...widgets, ...saved, ...connections]);
   }
@@ -676,7 +758,8 @@ function commandResults() {
     ['Git: Show Diff with Branch…', 'compare', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'choose-ref', ...viewedRemote }), viewer.config.name],
   ] : [];
   const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
-  return matching([...available, ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
+  const shells = shownProfiles().map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]);
+  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
 }
 
 function executeCommand(command, alternate = false) {
@@ -703,7 +786,7 @@ function renderCommands() {
   commandIndex = 0;
   for (const command of commandResults()) {
     const [title, symbol, shortcut, , detail] = command;
-    const row = actionRow(symbol, title, event => executeCommand(command, event.ctrlKey), detail?.slice(0, 200).replaceAll('\n', ' ⏎ '));
+    const row = actionRow(symbol, title, event => executeCommand(command, primaryKey(event)), detail?.slice(0, 200).replaceAll('\n', ' ⏎ '));
     row.className = 'command-row';
     row.id = 'command-' + list.childElementCount;
     row.setAttribute('role', 'option');
@@ -711,7 +794,7 @@ function renderCommands() {
     row.onmousedown = event => event.preventDefault();
     if (shortcut) {
       const hint = document.createElement('kbd');
-      hint.textContent = shortcut;
+      hint.textContent = shortcutLabel(shortcut);
       row.append(hint);
     }
     list.append(row);
@@ -1099,6 +1182,7 @@ function initBackgroundLibrary() {
 // One media element at most, for the active tab: its own image or video, else the default one.
 let backdropMedia = '';
 function updateBackdrop() {
+  queuePhoneLook();
   const root = document.documentElement;
   const own = active?.media;
   const media = own === 'none' ? '' : own || settings.backgroundMedia;
@@ -1221,7 +1305,7 @@ function paneMetadata(pane, session) {
   else if (session.container) part(session.container.shell + ' · ' + session.container.id.slice(0, 12), 'pane-path');
   else if (session.directory) {
     const parts = session.directory.split(/[\\/]/).filter(Boolean);
-    part(parts.length > 3 ? '…\\' + parts.slice(-2).join('\\') : session.directory, 'pane-path');
+    part(parts.length > 3 ? '…' + pathSeparator + parts.slice(-2).join(pathSeparator) : session.directory, 'pane-path');
   }
   part(session.branch, 'pane-branch', 'branch');
   const branch = meta.querySelector('.pane-branch');
@@ -1292,14 +1376,21 @@ function toggleWidgetBar() {
 function renderLauncher(launcher) {
   launcher.replaceChildren();
   const row = (symbol, title, action) => actionRow(symbol, title, () => { launcher.hidePopover(); action(); });
-  group(launcher, 'Local', Object.entries(profileNames).map(([profile, name]) => row(profile, name, () => addTab({ profile }))));
+  group(launcher, 'Local', shownProfiles().map(([profile, name]) => row(profile, name, () => addTab({ profile }))));
   group(launcher, 'SSH', [
-    ...sshProfiles.map(entry => row('remote', entry.name, () => addTab({ remote: entry, profile: 'powershell' }))),
+    ...sshProfiles.map(entry => row('remote', entry.name, () => addTab({ remote: entry, profile: defaultShellProfile }))),
     row('plus', 'Manage SSH Profiles…', openSsh),
   ]);
 }
 
 function initChrome() {
+  // macOS hides the traffic lights in fullscreen, and the title bar then needs no room for them.
+  window.jov.onFullscreen?.(value => document.documentElement.toggleAttribute('data-fullscreen', value));
+  if (mac) {
+    const walker = document.createTreeWalker($('command-hint'), NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) walker.currentNode.nodeValue = shortcutLabel(walker.currentNode.nodeValue.replace('Ctrl+click', '⌘-click'));
+  }
+  loadShellProfiles();
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
   for (const node of document.querySelectorAll('button[data-icon][title]')) enableTooltip(node);
   initTooltips();
@@ -1312,7 +1403,7 @@ function initChrome() {
     const results = commandResults();
     if (event.key === 'Enter' && event.target !== $('command-query')) return;
     event.preventDefault();
-    if (event.key === 'Enter') executeCommand(results[commandIndex], event.ctrlKey);
+    if (event.key === 'Enter') executeCommand(results[commandIndex], primaryKey(event));
     else if (results.length) {
       commandIndex = (commandIndex + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length;
       $('command-query').focus({ preventScroll: true });
@@ -1388,13 +1479,14 @@ function initChrome() {
   categories[0].click();
   const shortcuts = [...commands.filter(command => command[2]).map(command => [command[0], command[2]]),
     ['Command palette', 'Ctrl+Shift+P'], ['Switch tabs', 'Ctrl+Tab / Ctrl+Shift+Tab'], ['Move focused tab', 'Alt+← / →'],
-    ['Focus adjacent block', 'Ctrl+Shift+Arrow'], ['Focus block by number', 'Ctrl+Shift+1–9'], ['Copy terminal selection', 'Ctrl+Shift+C'], ['Paste in terminal', 'Ctrl+Shift+V']];
+    ['Focus adjacent block', 'Ctrl+Shift+Arrow'], ['Focus block by number', 'Ctrl+Shift+1–9'], ['Copy terminal selection', 'Ctrl+Shift+C'], ['Paste in terminal', 'Ctrl+Shift+V'],
+    ...(mac ? [['Copy, paste or clear terminal', '⌘C / ⌘V / ⌘K']] : [])];
   for (const [title, key] of shortcuts) {
     const label = document.createElement('dt');
     const detail = document.createElement('dd');
     const hint = document.createElement('kbd');
     label.textContent = title;
-    hint.textContent = key;
+    hint.textContent = shortcutLabel(key);
     detail.append(hint);
     $('shortcut-list').append(label, detail);
   }

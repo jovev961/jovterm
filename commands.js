@@ -20,7 +20,7 @@ function commandConfig(value) {
     name: plainLine(value?.name, 48) || 'Command',
     icon: Object.hasOwn(commandIcons, value?.icon) ? value.icon : 'run',
     command: plainLine(value?.command, 2000),
-    profile: Object.hasOwn(profileNames, value?.profile) ? value.profile : 'powershell',
+    profile: Object.hasOwn(profileNames, value?.profile) ? value.profile : defaultShellProfile,
   };
   const directory = plainLine(value?.directory, 32767);
   if (directory) config.directory = directory;
@@ -107,7 +107,7 @@ function useSnippet(entry, run) {
   const session = activeSession();
   if (session?.state !== 'running') return report('Focus a running terminal, then choose the snippet again.');
   if (!run && !insertsSafely(entry.text, session.term.modes.bracketedPasteMode)) {
-    return report('This shell would run each line as it is inserted. Press Ctrl+Enter to run the snippet instead.');
+    return report('This shell would run each line as it is inserted. Press ' + shortcutLabel('Ctrl+Enter') + ' to run the snippet instead.');
   }
   session.term.paste(entry.text);
   if (run) session.term.input('\r');

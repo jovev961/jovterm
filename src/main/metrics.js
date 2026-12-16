@@ -247,10 +247,12 @@ function createCollector({ provider, send }) {
 // One collector per context: this PC, and each SSH host with a Monitoring block open on it. A subscription
 // names its context; one on an SSH host also names the block's connection lease from metrics:ssh-connect.
 // `sshExec` may be a function returning it, since main creates it after monitoring.
-module.exports = function registerMetrics({ handle, send, helper, getAppPids, confirmEnd, sshExec: sshSource }) {
+module.exports = function registerMetrics({ handle, send, helper, getAppPids, confirmEnd, sshExec: sshSource, platform = process.platform }) {
   const { remoteProvider, metricsProbe } = require('./remote-metrics');
   const ssh = () => (typeof sshSource === 'function' ? sshSource() : sshSource);
-  const collector = createCollector({ provider: localProvider(helper, getAppPids), send });
+  // This PC: Windows counters through the PowerShell helper, macOS through short-lived system tools.
+  const mac = platform === 'darwin' ? require('./mac-metrics') : null;
+  const collector = createCollector({ provider: mac ? mac.macProvider(getAppPids) : localProvider(helper, getAppPids), send });
   // SSH host key → { collector, provider, name }.
   const remotes = new Map();
   // A block's connection lease → { key, info }.
@@ -300,6 +302,8 @@ module.exports = function registerMetrics({ handle, send, helper, getAppPids, co
     }
     if (context?.kind !== 'local' || context.reference != null) throw new Error('Monitoring is available for this PC and SSH hosts.');
     if (subscriptions.has(id)) unsubscribe(id);
+    // Windows and macOS have local collectors; other systems show this instead of invented values.
+    if (platform !== 'win32' && !mac) throw new Error('System monitoring is not available on this system yet.');
     collector.subscribe(id, fields, interval);
   });
   handle('metrics:unsubscribe', unsubscribe);
@@ -349,6 +353,9 @@ module.exports = function registerMetrics({ handle, send, helper, getAppPids, co
     // A Network block ends only a process that owns a socket in its latest snapshot.
     if (!collector.hasProcesses(lease) && !collector.findProcess(lease, pid, started)) throw new Error('The process has already exited or its PID was reused.');
     confirming = true;
+    if (mac) {
+      try { return await mac.endProcess(pid, started, confirmEnd, allowed); } finally { confirming = false; }
+    }
     try {
       const [name, creation] = (await helper.request('proc ' + pid)).split('\t');
       if (!creation) throw new Error('Windows could not verify this process. It may have exited or access may be restricted.');

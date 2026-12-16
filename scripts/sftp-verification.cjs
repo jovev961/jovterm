@@ -36,7 +36,7 @@ require.cache[modulePath].exports = Object.assign(options => {
       return spawn(process.execPath, [fakeSsh, ...args], {
         windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
         env: {
-          ...env, JOVTERM_FAKE_SFTP_ROOT: other ? otherRoot : root,
+          ...env, ELECTRON_RUN_AS_NODE: '1', JOVTERM_FAKE_SFTP_ROOT: other ? otherRoot : root,
           ...(mode.hostKey ? { JOVTERM_FAKE_SSH_HOSTKEY: '1' } : {}),
           ...(mode.password ? { JOVTERM_FAKE_SSH_PASSWORD: mode.password } : {}),
           ...(mode.refuse ? { JOVTERM_FAKE_SSH_REFUSE: '1' } : {}),

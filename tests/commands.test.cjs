@@ -5,11 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const registerTerminals = require('../src/main/terminal');
+const { sshProgram } = require('../src/main/util');
 const { commandLaunch, remoteCommandLaunch } = registerTerminals;
 
 // commands.js and projects.js are classic renderer scripts, so their few globals are supplied here.
 const context = vm.createContext({
   profileNames: { powershell: 'PowerShell', cmd: 'Command Prompt', wsl: 'WSL' },
+  defaultShellProfile: 'powershell',
   spaceIcons: { stack: 'Layers', folder: 'Folder' }, spaceColors: { accent: 'Accent', teal: 'Teal' },
   savedFilePath: value => /^[a-z]:[\\/]/i.test(value) ? value : undefined,
   savedCommands: [], snippets: [], projects: [], sshProfiles: [], space: undefined, registered: {},
@@ -96,7 +98,7 @@ test('invalid commands never start a process', async () => {
 
 test('commands over SSH go to the host as one argument after the host name', () => {
   const [exe, args] = remoteCommandLaunch({ host: 'build.example.com', user: 'ci', port: 2222 }, 'cd app && npm test "a b"');
-  assert.ok(exe.endsWith('ssh.exe'));
+  assert.equal(exe, sshProgram());
   assert.deepEqual(args, ['-t', '-p', '2222', '-l', 'ci', '--', 'build.example.com', 'cd app && npm test "a b"']);
   for (const value of ['', 'a\nb', 'a\x1b', 'x'.repeat(2001), 5]) assert.throws(() => remoteCommandLaunch({ host: 'h' }, value));
   assert.throws(() => remoteCommandLaunch({ host: '-oProxyCommand=calc' }, 'ls'));
@@ -120,7 +122,7 @@ test('command blocks keep a valid SSH host and its context', () => {
 test('a container shell on an SSH host runs docker exec there from quoted words', () => {
   const { remoteContainerLaunch } = registerTerminals;
   const [exe, args] = remoteContainerLaunch({ host: 'box', user: 'me' }, 'web_1', 'bash');
-  assert.ok(exe.endsWith('ssh.exe'));
+  assert.equal(exe, sshProgram());
   assert.deepEqual(args, ['-t', '-l', 'me', '--', 'box', "exec 'docker' 'exec' '-it' 'web_1' 'bash'"]);
   assert.throws(() => remoteContainerLaunch({ host: 'box' }, '-x', 'bash'), /valid container/);
   assert.throws(() => remoteContainerLaunch({ host: 'box' }, 'web', 'fish'), /valid container/);
@@ -144,7 +146,7 @@ test('container commands go to docker exec as one shell argument', () => {
   const { containerCommandLaunch, remoteContainerCommandLaunch } = registerTerminals;
   assert.deepEqual(containerCommandLaunch('C:\\docker.exe', 'web', 'sh', 'echo "$HOME" && ls'), ['C:\\docker.exe', ['exec', '-it', 'web', 'sh', '-c', 'echo "$HOME" && ls']]);
   const [exe, args] = remoteContainerCommandLaunch({ host: 'box', user: 'me' }, 'web', 'bash', "echo 'hi'; id");
-  assert.ok(exe.endsWith('ssh.exe'));
+  assert.match(exe, /ssh(\.exe)?$/);
   assert.deepEqual(args, ['-t', '-l', 'me', '--', 'box', "exec 'docker' 'exec' '-it' 'web' 'bash' '-c' 'echo '\\''hi'\\''; id'"]);
   assert.throws(() => containerCommandLaunch('d', '-x', 'sh', 'ls'), /valid container/);
   assert.throws(() => remoteContainerCommandLaunch({ host: 'box' }, 'web', 'sh', 'a\nb'), /one-line command/);

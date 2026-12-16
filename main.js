@@ -1,6 +1,8 @@
 const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session } = require('electron');
 const path = require('node:path');
+const os = require('node:os');
 const fs = require('node:fs/promises');
+const { isLocalPath } = require('./src/main/util');
 const { createHelper } = require('./src/main/helper');
 const Grants = require('./src/main/grants');
 const registerFiles = require('./src/main/files');
@@ -22,6 +24,7 @@ const registerBrowser = require('./src/main/browser');
 const registerNetwork = require('./src/main/network');
 const registerGithub = require('./src/main/github');
 const registerJira = require('./src/main/jira');
+const registerShare = require('./src/main/share');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -40,6 +43,7 @@ else if (app.getPath('userData') === path.join(app.getPath('appData'), app.getNa
 if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'dev.jovterm.app' : process.execPath);
 
 let win;
+const mac = process.platform === 'darwin';
 
 function handle(channel, action) {
   ipcMain.handle(channel, (event, ...args) => {
@@ -87,7 +91,7 @@ handle('folder:open', async defaultPath => {
   return result.canceled ? null : result.filePaths[0];
 });
 handle('folder:branch', async directory => {
-  if (typeof directory !== 'string' || !/^[a-z]:[\\/][^\x00-\x1f]*$/i.test(directory)) return null;
+  if (!isLocalPath(directory)) return null;
   let current = path.resolve(directory);
   while (true) {
     try {
@@ -115,10 +119,12 @@ handle('folder:branch', async directory => {
 });
 handle('window:theme', (color, symbolColor) => {
   if (/^#[0-9a-f]{6}$/i.test(color) && /^#[0-9a-f]{6}$/i.test(symbolColor)) {
-    win.setTitleBarOverlay({ color, symbolColor, height: 40 });
+    // macOS draws its own traffic lights; only Windows has a caption overlay to colour.
+    if (!mac) win.setTitleBarOverlay({ color, symbolColor, height: 40 });
     win.setBackgroundColor(color);
   }
 });
+handle('app:info', () => ({ platform: process.platform, hostname: os.hostname() }));
 handle('preview:open', async defaultPath => {
   const result = await dialog.showOpenDialog(win, { defaultPath, properties: ['openFile'] });
   return result.canceled ? null : readPreview(result.filePaths[0]);
@@ -154,6 +160,17 @@ const git = registerGit({
 const docker = registerDocker({ handle, send, confirm, sshExec, grants: filesystemGrants });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
 const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
+// Phone access: off until turned on in Settings; terminals are shared one by one from their header.
+// Verification harnesses set JOVTERM_SHARE_PORT and JOVTERM_SHARE_TAILSCALE=off, so a run never takes the port of a
+// JovTerm already open or changes the user's Tailscale Serve settings.
+const sharePort = Number(process.env.JOVTERM_SHARE_PORT);
+const share = registerShare({
+  handle, send, confirm, terminals, openExternal: url => shell.openExternal(url),
+  mediaDirectory: path.join(app.getPath('userData'), 'backgrounds'),
+  ...(Number.isInteger(sharePort) && sharePort >= 1024 && sharePort <= 65535 ? { port: sharePort } : {}),
+  ...(process.env.JOVTERM_SHARE_TAILSCALE === 'off' ? { locate: async () => null } : {}),
+});
+terminals.setTap(share.tap);
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
 const serial = registerSerial({ handle, send, helper: monitoringHelper });
@@ -185,20 +202,29 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
-  // The default menu binds Ctrl+R and Ctrl+W, which would reload or close every running shell.
-  Menu.setApplicationMenu(null);
+  // The default menu binds Ctrl+R and Ctrl+W (Cmd on macOS), which would reload or close every running shell.
+  // macOS still needs a menu for Cmd+C, Cmd+V, Cmd+Q and Cmd+H, so it gets one without those items.
+  Menu.setApplicationMenu(mac ? Menu.buildFromTemplate([
+    { role: 'appMenu', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
+    { role: 'editMenu', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+  ]) : null);
   await filesystemGrants.load();
   registerBackgrounds({ handle, protocol, dialog, getWindow: () => win, directory: path.join(app.getPath('userData'), 'backgrounds') });
   win = new BrowserWindow({
     title: developer ? 'JovTerm Dev' : 'JovTerm', width: 1200, height: 800, minWidth: 650, minHeight: 420,
     icon: path.join(__dirname, 'assets', 'jovterm.png'),
-    backgroundColor: '#0d0e12', autoHideMenuBar: true, titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0d0e12', symbolColor: '#ecedf3', height: 40 },
+    backgroundColor: '#0d0e12', autoHideMenuBar: true,
+    // Windows draws its caption buttons over the title bar; macOS places the traffic lights in the 40 px bar.
+    ...(mac
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } }
+      : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0d0e12', symbolColor: '#ecedf3', height: 40 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true },
   });
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) {
+      share.stop();
       filesystem.stopAll();
       git.stopAll();
       sshExec.stopAll();
@@ -214,7 +240,7 @@ app.whenReady().then(async () => {
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); github.stopAll(); jira.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { share.stop(); filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); github.stopAll(); jira.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -225,6 +251,9 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (developer) win.on('page-title-updated', event => event.preventDefault());
   win.on('focus', () => win.flashFrame(false));
+  // Fullscreen hides the traffic lights, so the title bar drops the room kept for them.
+  win.on('enter-full-screen', () => send('window:fullscreen', true));
+  win.on('leave-full-screen', () => send('window:fullscreen', false));
   win.on('closed', () => {
     win = undefined;
     notifications.stopAll();
@@ -246,6 +275,7 @@ app.whenReady().then(async () => {
   win.loadFile(path.join(__dirname, 'index.html'));
 });
 app.on('window-all-closed', async () => {
+  await share.stop();
   await terminals.settled();
   app.quit();
 });

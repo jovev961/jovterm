@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const { dialog, shell } = require('electron');
 const { spawn } = require('node:child_process');
-const { system, isId, isLocalPath, localChildPath } = require('./util');
+const { system, isId, isLocalPath, pathKey, validName, localChildPath } = require('./util');
 
 const listLimit = 10000;
 const { readContent, encodeText, editLimit } = require('./file-content');
@@ -67,7 +67,7 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
     if (!isLocalPath(filename)) throw new Error('Choose a local path.');
     const original = path.resolve(filename);
     const real = await grants.check(original, allowFile);
-    if (original.toLowerCase() !== real.toLowerCase()) throw new Error('Operations through links are unavailable.');
+    if (pathKey(original) !== pathKey(real)) throw new Error('Operations through links are unavailable.');
     return real;
   }
 
@@ -134,19 +134,29 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
     if (!isLocalPath(filename)) throw new Error('Choose a local path.');
     shell.showItemInFolder(await grants.check(path.resolve(filename), true));
   });
-  // Opens the Windows "How do you want to open this file?" chooser for one granted file.
+  // Opens one granted file in an app the user picks: the Windows "How do you want to open this file?" chooser,
+  // or on macOS an app chosen from Applications and opened with `open -a`.
   handle('fs:open-with', async filename => {
     if (!isLocalPath(filename)) throw new Error('Choose a local file.');
     const real = await grants.check(path.resolve(filename), true);
     if (!(await fs.stat(real)).isFile()) throw new Error('Choose a file.');
+    const launch = await openWithCommand(real, { platform: process.platform, chooseApp });
+    if (!launch) return;
     await new Promise((resolve, reject) => {
-      const child = spawn(path.join(system, 'System32', 'rundll32.exe'), ['shell32.dll,OpenAs_RunDLL', real], {
-        detached: true, stdio: 'ignore', windowsHide: false,
-      });
+      const child = spawn(launch[0], launch[1], { detached: true, stdio: 'ignore', windowsHide: false });
       child.once('error', reject);
       child.once('spawn', () => { child.unref(); resolve(); });
     });
   });
+  async function chooseApp() {
+    const options = {
+      title: 'Open With', buttonLabel: 'Open', defaultPath: '/Applications',
+      properties: ['openFile'], filters: [{ name: 'Applications', extensions: ['app'] }],
+    };
+    const window = getWindow();
+    const { canceled, filePaths } = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return canceled ? null : filePaths[0] || null;
+  }
   handle('fs:confirm-discard',() => confirm('Unsaved changes', 'Discard unsaved changes?', 'Discard Changes'));
 
   handle('fs:write', mutate(async (filename, text, revision, encoding) => {
@@ -188,7 +198,7 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
 
   async function movable(filename) {
     const real = await regularTarget(filename);
-    if (!grants.rootFor(path.dirname(real)) || grants.roots.some(root => root.toLowerCase() === real.toLowerCase())) {
+    if (!grants.rootFor(path.dirname(real)) || grants.roots.some(root => pathKey(root) === pathKey(real))) {
       throw new Error('Choose an item inside the granted folder.');
     }
     return real;
@@ -235,7 +245,8 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
 
   handle('fs:trash', mutate(async filename => {
     const real = await movable(filename);
-    if (!await confirm('Recycle item', 'Move ' + path.basename(real) + ' to the Recycle Bin?', 'Recycle Item')) return false;
+    const bin = process.platform === 'win32' ? ['Recycle item', 'the Recycle Bin', 'Recycle Item'] : ['Move to Trash', 'the Trash', 'Move to Trash'];
+    if (!await confirm(bin[0], 'Move ' + path.basename(real) + ' to ' + bin[1] + '?', bin[2])) return false;
     await shell.trashItem(real);
     return true;
   }));
@@ -252,7 +263,7 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
       if (pendingWatches.get(lease) === request) pendingWatches.delete(lease);
     }
     release(lease);
-    const key = resolved.toLowerCase();
+    const key = pathKey(resolved);
     let entry = watchers.get(key);
     if (!entry) {
       if (watchers.size >= 256) throw new Error('Too many folders are being watched.');
@@ -261,7 +272,7 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
       const changed = new Set();
       const watcher = fsSync.watch(resolved, { persistent: false }, (_, name) => {
         if (typeof name !== 'string' || changed.size >= 64) all = true;
-        else if (!all) changed.add(name.toLowerCase());
+        else if (!all) changed.add(pathKey(name));
         timer ??= setTimeout(() => {
           timer = undefined;
           if (watchers.get(key) !== entry) return;
@@ -312,4 +323,16 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
     stats: () => ({ watchers: watchers.size }),
   };
 };
+// The program and arguments that open `real` in a chosen app, or null when the user cancels the choice.
+async function openWithCommand(real, { platform, chooseApp }) {
+  if (platform === 'win32') return [path.win32.join(system, 'System32', 'rundll32.exe'), ['shell32.dll,OpenAs_RunDLL', real]];
+  if (platform !== 'darwin') throw new Error('Open With is available on Windows and macOS.');
+  const app = await chooseApp();
+  if (!app) return null;
+  if (!path.isAbsolute(app) || !/\.app$/i.test(app)) throw new Error('Choose an application.');
+  return ['/usr/bin/open', ['-a', app, real]];
+}
+
 module.exports.readFile = readFile;
+module.exports.openWithCommand = openWithCommand;
+module.exports.validName = validName;

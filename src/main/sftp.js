@@ -3,7 +3,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
-const { system, isId, isLocalPath, localChildPath } = require('./util');
+const { sshProgram, isId, isLocalPath, localChildPath } = require('./util');
 const { sshArgs } = require('./terminal');
 const { readContent, encodeText, editLimit } = require('./file-content');
 const { createSshPrompts, promptKind } = require('./ssh-prompt');
@@ -362,7 +362,7 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
   const connections = new Map();
   const leases = new Map();
   const copies = new Map();
-  const start = launch || ((args, env) => spawn(path.join(system, 'System32', 'OpenSSH', 'ssh.exe'), args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
+  const start = launch || ((args, env) => spawn(sshProgram(), args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
 
   function state(connection, value, message = '') {
     connection.state = value;

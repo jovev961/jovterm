@@ -63,7 +63,14 @@ function parseRemotePing(line) {
   return null;
 }
 
-module.exports = function registerNetwork({ handle, send, sshExec, sshKeyFor, spawn = spawnProcess, connect = net.connect }) {
+// macOS ping: reply lines read like Linux ones; a lost reply prints `Request timeout for icmp_seq 0`.
+function parseMacPing(line) {
+  if (/^Request timeout for icmp_seq/.test(line.trim())) return { status: 'timeout', ms: null, address: null };
+  return parseRemotePing(line);
+}
+
+module.exports = function registerNetwork({ handle, send, sshExec, sshKeyFor, spawn = spawnProcess, connect = net.connect, platform = process.platform }) {
+  const mac = platform === 'darwin';
   const running = new Map();
 
   function finish(id, entry) {
@@ -75,11 +82,20 @@ module.exports = function registerNetwork({ handle, send, sshExec, sshKeyFor, sp
       const replies = [];
       let buffer = '';
       let child;
+      let unresolved = false;
       try {
-        child = spawn(powershellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodeScript(pingScript)], {
-          windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, JOVTERM_PING_HOST: host },
-        });
+        child = mac
+          // macOS: the system ping (ping6 for an IPv6 address), one second per reply; stderr carries name errors.
+          ? spawn(net.isIPv6(host) ? '/sbin/ping6' : '/sbin/ping', net.isIPv6(host) ? ['-n', '-c', String(attempts), '-i', '1', '--', host]
+            : ['-n', '-c', String(attempts), '-W', '1000', '--', host], {
+            stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C' },
+          })
+          : spawn(powershellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodeScript(pingScript)], {
+            windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, JOVTERM_PING_HOST: host },
+          });
       } catch (error) { reject(error); return; }
+      child.stderr?.setEncoding('utf8');
+      child.stderr?.on('data', chunk => { if (/cannot resolve|unknown host/i.test(chunk)) unresolved = true; });
       const entry = { stop: () => { entry.cancelled = true; try { child.kill(); } catch {} } };
       running.set(id, entry);
       const timer = setTimeout(entry.stop, 20000);
@@ -89,7 +105,7 @@ module.exports = function registerNetwork({ handle, send, sshExec, sshKeyFor, sp
         if (buffer.length > replyLimit) { entry.stop(); return; }
         let index;
         while ((index = buffer.indexOf('\n')) !== -1) {
-          const reply = parseLocalPing(buffer.slice(0, index));
+          const reply = mac ? parseMacPing(buffer.slice(0, index)) : parseLocalPing(buffer.slice(0, index));
           buffer = buffer.slice(index + 1);
           if (reply && replies.length < attempts) { replies.push(reply); send('network:probe-reply', id, reply); }
         }
@@ -98,6 +114,10 @@ module.exports = function registerNetwork({ handle, send, sshExec, sshKeyFor, sp
       child.once('close', () => {
         clearTimeout(timer);
         finish(id, entry);
+        if (mac && !entry.cancelled) {
+          if (!replies.length && unresolved) replies.push({ status: 'unresolved', ms: null, address: null });
+          else while (replies.length < attempts) replies.push({ status: 'timeout', ms: null, address: null });
+        }
         resolve({ cancelled: Boolean(entry.cancelled), replies });
       });
     });
@@ -222,3 +242,4 @@ module.exports = function registerNetwork({ handle, send, sshExec, sshKeyFor, sp
 module.exports.validHost = validHost;
 module.exports.parseLocalPing = parseLocalPing;
 module.exports.parseRemotePing = parseRemotePing;
+module.exports.parseMacPing = parseMacPing;

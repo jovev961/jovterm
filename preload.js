@@ -1,7 +1,39 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('jov', {
+  // The renderer picks shell profiles, paths, shortcuts and window chrome for this platform.
+  platform: process.platform,
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  shellProfiles: () => ipcRenderer.invoke('shell:profiles'),
+  onFullscreen: callback => {
+    const listener = (_, value) => callback(value === true);
+    ipcRenderer.on('window:fullscreen', listener);
+    return () => ipcRenderer.removeListener('window:fullscreen', listener);
+  },
   start: (id, options) => ipcRenderer.invoke('term:start', id, options),
+  shareStatus: () => ipcRenderer.invoke('share:status'),
+  shareEnable: on => ipcRenderer.invoke('share:enable', on),
+  shareRefresh: () => ipcRenderer.invoke('share:refresh'),
+  shareOpenServeLink: () => ipcRenderer.invoke('share:open-serve-link'),
+  sharePair: () => ipcRenderer.invoke('share:pair'),
+  shareRevoke: id => ipcRenderer.invoke('share:revoke', id),
+  shareSet: (id, mode, details) => ipcRenderer.invoke('share:set', id, mode, details),
+  shareSnapshotReply: (requestId, screen) => ipcRenderer.invoke('share:snapshot-reply', requestId, screen),
+  onShareSnapshot: callback => {
+    const listener = (_, id, requestId) => callback(id, requestId);
+    ipcRenderer.on('share:snapshot', listener);
+    return () => ipcRenderer.removeListener('share:snapshot', listener);
+  },
+  onShareChanged: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('share:changed', listener);
+    return () => ipcRenderer.removeListener('share:changed', listener);
+  },
+  onShareActivity: callback => {
+    const listener = (_, id, kind, detail) => callback(id, kind, detail);
+    ipcRenderer.on('share:activity', listener);
+    return () => ipcRenderer.removeListener('share:activity', listener);
+  },
   input: (...args) => ipcRenderer.invoke('term:input', ...args),
   resize: (...args) => ipcRenderer.invoke('term:resize', ...args),
   close: id => ipcRenderer.invoke('term:close', id),

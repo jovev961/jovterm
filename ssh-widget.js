@@ -283,7 +283,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
     });
     form.addEventListener('submit', event => { event.preventDefault(); saveForm(); });
     form.addEventListener('keydown', event => {
-      if (event.key === 's' && event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); saveForm(); }
+      if (event.key === 's' && primaryKey(event) && !event.shiftKey && !event.altKey) { event.preventDefault(); saveForm(); }
       if (event.key === 'Escape' && dirty()) { event.preventDefault(); event.stopPropagation(); revert.click(); }
     });
 

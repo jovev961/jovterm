@@ -311,7 +311,7 @@ function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit =
     editTimer = setTimeout(() => flushEdit(), 150);
   });
   editor.addEventListener('keydown', event => {
-    if (event.key.toLowerCase() === 's' && event.ctrlKey && !event.altKey && !event.shiftKey) { event.preventDefault(); onSave(); }
+    if (event.key.toLowerCase() === 's' && primaryKey(event) && !event.altKey && !event.shiftKey) { event.preventDefault(); onSave(); }
   });
 
   // Puts one change back to the base lines through the textarea, so Ctrl+Z undoes it.

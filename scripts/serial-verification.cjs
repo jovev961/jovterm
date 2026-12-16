@@ -116,6 +116,21 @@ require.cache[modulePath].exports = options => {
         // Nothing lists or opens ports before a Serial block is shown.
         assert.deepEqual([listRequests, bridges.length, connections()], [0, 0, 0]);
 
+        // Outside Windows the block is not offered, and one restored from a Windows layout explains why
+        // without listing or opening anything.
+        if (process.platform !== 'win32') {
+          assert.equal(await js(`widgetBarItems().has('serial')`), false);
+          assert.equal(await js(`$('command-query').value = 'Serial'; paletteMode = 'all'; commandResults().filter(([title]) => /Serial/.test(title)).length`), 0);
+          await js(`window.serialPane = addWidget(active, widgetRecord('serial', serialConfig(), executionContext('local'))); 0`);
+          await until(async () => (await stateText('serialPane')).includes('Windows only'));
+          await shot('serial-unavailable');
+          assert.deepEqual([listRequests, bridges.length, connections()], [0, 0, 0]);
+          await js('closePane(active, serialPane)');
+          console.log('PASS serial on ' + process.platform + ': not offered, restored block explains, nothing listed or opened');
+          win.close();
+          return;
+        }
+
         // No ports: the block says so and offers Refresh.
         await js(`launchWidget('serial'); window.serialPane = active.page.querySelector('.pane.serial-block'); 0`);
         await until(async () => (await stateText('serialPane')).includes('No serial ports'));

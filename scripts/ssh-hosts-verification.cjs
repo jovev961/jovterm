@@ -12,7 +12,9 @@ const { app, dialog, protocol } = require('electron');
 protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,MacWebContentsOcclusion');
+// App shortcuts use Cmd on macOS and Ctrl elsewhere (primaryKey in chrome.js).
+const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
 
 (async () => {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-ssh-hosts-'));
@@ -108,7 +110,7 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
         assert.equal((await saved()).length, 3);
         await shot('ssh-hosts-invalid');
         await fill({ host: 'box.invalid' });
-        await js(`sshPane.querySelector('[name="ssh-host-port"]').dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }))`);
+        await js(`sshPane.querySelector('[name="ssh-host-port"]').dispatchEvent(new KeyboardEvent('keydown', { key: 's', ${primary}: true, bubbles: true }))`);
         await until(async () => (await saved()).length === 4);
         const box = (await saved()).at(-1);
         assert.deepEqual([box.name, box.host, box.user, box.port], ['Box', 'box.invalid', 'me', 2200]);

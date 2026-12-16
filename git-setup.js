@@ -163,7 +163,7 @@ function gitCloneForm({ id, api, clone, onCancel, onDone }) {
     hint: value => {
       if (!named) folder.input.value = value ? gitCloneName(value) : '';
       if (!value) return '';
-      return gitCloneParent ? 'Clones into ' + gitCloneParent.replace(/[\\/]$/, '') + '\\' + (folder.input.value.trim() || '…') + '.' : 'Choose the folder to clone into.';
+      return gitCloneParent ? 'Clones into ' + gitCloneParent.replace(/[\\/]$/, '') + pathSeparator + (folder.input.value.trim() || '…') + '.' : 'Choose the folder to clone into.';
     },
     action: async url => {
       if (!gitCloneParent) throw new Error('Choose the folder to clone into.');

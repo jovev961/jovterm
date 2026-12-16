@@ -152,7 +152,7 @@ test('a Network block lease ends only a process that owns a socket in its snapsh
     end: () => 'ok',
   });
   const monitoring = registerMetrics({
-    handle: (channel, action) => { handlers[channel] = action; }, send: (...args) => sent.push(args), helper,
+    handle: (channel, action) => { handlers[channel] = action; }, send: (...args) => sent.push(args), helper, platform: 'win32',
     getAppPids: () => [2000], confirmEnd: async (name, pid) => { confirms.push([name, pid]); return true; },
   });
   handlers['metrics:subscribe'](lease(1), { kind: 'local', reference: null }, ['sockets'], 2000);
@@ -246,7 +246,7 @@ test('local ping streams replies and Cancel ends the process', async () => {
   const sent = [];
   const children = [];
   const network = registerNetwork({
-    handle: (channel, action) => { handlers[channel] = action; }, send: (...args) => sent.push(args), sshKeyFor: () => null,
+    handle: (channel, action) => { handlers[channel] = action; }, send: (...args) => sent.push(args), sshKeyFor: () => null, platform: 'win32',
     spawn(file, args, options) {
       const child = new EventEmitter();
       child.stdout = new PassThrough();
@@ -269,6 +269,41 @@ test('local ping streams replies and Cancel ends the process', async () => {
   assert.equal(result.cancelled, true);
   assert.equal(children[0].killed, true);
   assert.equal(network.stats().running, 0);
+});
+
+test('local ping on macOS runs the system ping and pads lost replies', async () => {
+  const handlers = {};
+  const sent = [];
+  const children = [];
+  registerNetwork({
+    handle: (channel, action) => { handlers[channel] = action; }, send: (...args) => sent.push(args), sshKeyFor: () => null, platform: 'darwin',
+    spawn(file, args, options) {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      Object.assign(child, { file, args, options, kill() {} });
+      children.push(child);
+      return child;
+    },
+  });
+  const pending = handlers['network:probe'](lease(2), null, 'ping', 'example.com', null);
+  assert.equal(children[0].file, '/sbin/ping');
+  assert.deepEqual(children[0].args, ['-n', '-c', '4', '-W', '1000', '--', 'example.com']);
+  children[0].stdout.end('PING example.com (93.184.216.34): 56 data bytes\n64 bytes from 93.184.216.34: icmp_seq=0 ttl=56 time=12.5 ms\nRequest timeout for icmp_seq 1\n');
+  await wait(() => sent.length === 2);
+  children[0].emit('close', 2);
+  const result = await pending;
+  assert.deepEqual(result.replies.map(reply => reply.status), ['reply', 'timeout', 'timeout', 'timeout']);
+  assert.equal(result.replies[0].ms, 12.5);
+
+  const unknown = handlers['network:probe'](lease(3), null, 'ping', 'nowhere.invalid', null);
+  children[1].stderr.write('ping: cannot resolve nowhere.invalid: Unknown host\n');
+  await new Promise(resolve => setImmediate(resolve));
+  children[1].emit('close', 68);
+  assert.deepEqual((await unknown).replies.map(reply => reply.status), ['unresolved']);
+  handlers['network:probe'](lease(4), null, 'ping', '::1', null);
+  assert.equal(children[2].file, '/sbin/ping6');
+  children[2].emit('close', 0);
 });
 
 test('remote ping and port tests run one quoted ssh command each', async () => {

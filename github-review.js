@@ -320,7 +320,7 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
       submit.disabled = busy || !box.value.trim();
     });
     box.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && event.ctrlKey) {
+      if (event.key === 'Enter' && primaryKey(event)) {
         event.preventDefault();
         event.stopPropagation();
         if (!submit.disabled) submit.click();
@@ -451,7 +451,7 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
       event.stopPropagation();
       closeSheet();
       scroll.focus({ preventScroll: true });
-    } else if (event.key === 'Enter' && event.ctrlKey) {
+    } else if (event.key === 'Enter' && primaryKey(event)) {
       event.preventDefault();
       event.stopPropagation();
       sheet.requestSubmit();
@@ -466,7 +466,7 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
     } else if (event.altKey && !event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
       step(event.key === 'ArrowUp' ? -1 : 1);
-    } else if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'r') {
+    } else if (primaryKey(event) && event.altKey && chordKey(event) === 'r') {
       event.preventDefault();
       event.stopPropagation();
       openSheet();
