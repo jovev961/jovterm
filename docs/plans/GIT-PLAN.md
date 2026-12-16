@@ -1,6 +1,6 @@
 # Git integration plan
 
-JovTerm's Git integration follows IntelliJ's Git tooling: a Commit window first, then update, branches, log, conflicts and the rest, delivered as independently verifiable slices. This file records the plan and its status; `ROADMAP.md` holds the summary and `ARCHITECTURE.md` the implemented design.
+JovTerm's Git integration follows IntelliJ's Git tooling: a Commit window first, then update, branches, log, conflicts and the rest, delivered as independently verifiable slices. This file records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
 
 ## Decisions
 
@@ -155,6 +155,6 @@ The widget gains top-level views **Commit | Log | Branches** as a segmented cont
 
 ## Resuming
 
-1. Read `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, then this file and the Git sections of `ARCHITECTURE.md`.
+1. Read `AGENTS.md`, `CLAUDE.md`, `../DESIGN.md`, then this file and the Git sections of `../ARCHITECTURE.md`.
 2. Start the next step in the Status table. Code lives in `src/main/git.js`, `git-widget.js` (repositories and changelists too), `git-push.js`, `git-branches.js`, `git-log.js`, `git-graph.js`, `git-stash.js`, `git-rebase.js`, `git-diff.js`, `git-diff-view.js`, `git-merge-view.js` and `src/renderer/style.css` (Git and diff tokens).
 3. Verify with `npm run check`, `npm test` and `npm run verify:git`; inspect `screenshots/git/`; update this table and the docs.
