@@ -290,7 +290,7 @@ let gitService;
         await js(`gitPane.querySelector('.git-diff-editor').focus({ preventScroll: true })`);
         // The revert goes through the editing commands, so the undo shortcut undoes it. Chromium runs those
         // commands only while the window has OS focus; without it the edit is not undoable. On macOS the
-        // textarea's undo history is gone after the revert in this run even with focus (MACOS-PLAN.md,
+        // textarea's undo history is gone after the revert in this run even with focus (docs/plans/MACOS-PLAN.md,
         // step 8). In both cases the text is put back directly and the undo check is reported as skipped.
         if (process.platform !== 'darwin' && await js('document.hasFocus()')) {
           win.webContents.undo();

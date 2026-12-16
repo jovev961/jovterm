@@ -26,7 +26,7 @@ The app icon is Panes: a rounded tile with a tall pane holding a prompt and two 
 
 - Use Segoe UI Variable Text with Segoe UI fallback. Controls and navigation use 13 px, dialog headings use 16 px, and pane labels and session status use 12 px. Section labels and dense metadata use 11 px. Use medium or semibold weights only for hierarchy and selection.
 - Use the selected monospace family for terminal text. Default to Cascadia Mono with Consolas as a Windows fallback. Keep the default at 15 px and the supported range at 10–32 px. Paths, dimensions, and shortcut hints use monospace with tabular numerals where applicable.
-- Bundle the upstream [Nerd Fonts v3.4.0 Symbols Only](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.4.0) monospaced face. The local face supplements private-use code points after the chosen and Windows fallback faces. It leaves ordinary text and cell measurement to the selected monospace stack and requires no OS font installation. See the [bundled license](assets/fonts/LICENSE).
+- Bundle the upstream [Nerd Fonts v3.4.0 Symbols Only](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.4.0) monospaced face. The local face supplements private-use code points after the chosen and Windows fallback faces. It leaves ordinary text and cell measurement to the selected monospace stack and requires no OS font installation. See the [bundled license](../assets/fonts/LICENSE).
 - Use 4, 8, 12, 16, and 24 px for spacing. The title bar is 40 px, the widget bar is 58 px, block headers are 30 px, gaps are 5 px, and the optional footer is 27 px. Controls use a 5 px radius and blocks use 8 px. Reserve elevation for the magnified block and transient overlays.
 
 ## Chrome and navigation
@@ -121,7 +121,7 @@ Conflicted files name their kind after the file name in the tree ("Both modified
 
 Warp informed the uninterrupted reading surface. Zed informed the separation of UI and terminal typography. Raycast informed keyboard command rows. WezTerm informed the symbols-only fallback strategy. Wave informed the block layout, widget bar, magnify, tab backgrounds, and workspace switcher.
 
-- [Warp and Raycast references](awesome-design-md/design-md/)
+- [Warp and Raycast references](../awesome-design-md/design-md/)
 - [Zed visual customization](https://zed.dev/docs/visual-customization)
 - [Ghostty configuration](https://ghostty.org/docs/config/reference)
 - [WezTerm font fallback](https://wezterm.org/config/fonts.html)

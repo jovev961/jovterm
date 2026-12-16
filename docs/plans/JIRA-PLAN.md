@@ -1,6 +1,6 @@
 # Jira integration plan
 
-The Jira block is the second developer service (roadmap phase 6). It lists Jira Cloud work items (assigned to me, reported by me, a project, or a JQL query), shows details with comments, and performs the common write actions, through the official Atlassian CLI (`acli`). This file records the plan and its status; `ROADMAP.md` holds the summary and `ARCHITECTURE.md` the implemented design.
+The Jira block is the second developer service (roadmap phase 6). It lists Jira Cloud work items (assigned to me, reported by me, a project, or a JQL query), shows details with comments, and performs the common write actions, through the official Atlassian CLI (`acli`). This file records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
 
 ## Decisions
 
@@ -23,7 +23,7 @@ The Jira block is the second developer service (roadmap phase 6). It lists Jira 
 | J6 | Project and board choosers in the body and searchable pickers in the header and New Work Item | Done |
 | Later | Jira over SSH, board column configuration (acli cannot read it), backlog, work-item keys in Git branch names | Planned |
 
-Verified on 2026-12-14 against a scripted acli (see `VERIFICATION.md`), and the read channels against a real acli 1.3.42 sign-in. Writes have not been run against a real site yet. J4–J6 were verified on 2026-12-15 against the scripted acli and a scripted preview session, and their reads against the real sign-in.
+Verified on 2026-12-14 against a scripted acli (see `../VERIFICATION.md`), and the read channels against a real acli 1.3.42 sign-in. Writes have not been run against a real site yet. J4–J6 were verified on 2026-12-15 against the scripted acli and a scripted preview session, and their reads against the real sign-in.
 
 What J0 found about acli 1.3.42:
 
@@ -52,6 +52,6 @@ What J4–J5 found:
 
 ## Resuming
 
-1. Read `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, then this file and `GITHUB-PLAN.md` (the block follows the GitHub block's patterns).
+1. Read `AGENTS.md`, `CLAUDE.md`, `../DESIGN.md`, then this file and `GITHUB-PLAN.md` (the block follows the GitHub block's patterns).
 2. Code lives in `src/main/jira.js`, `jira-widget.js` (the block), `jira-board.js` (board columns), `jira-rich.js` (marks, rich text, attachments, image viewer), `jira-picker.js` (choosers) and the Jira section of `src/renderer/style.css`; fixtures in `tests/fixtures/jira/`.
 3. Verify with `npm run check`, `node --test tests/jira.test.cjs` and `npm run verify:jira`; inspect `screenshots/jira/`.

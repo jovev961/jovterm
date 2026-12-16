@@ -1,6 +1,6 @@
 # GitHub integration plan
 
-The GitHub block is the first developer service (roadmap phase 6). It shows pull requests, issues and Actions runs for the GitHub repository of a local folder, and performs the common write actions, through the GitHub CLI (`gh`). This file records the plan and its status; `ROADMAP.md` holds the summary and `ARCHITECTURE.md` the implemented design.
+The GitHub block is the first developer service (roadmap phase 6). It shows pull requests, issues and Actions runs for the GitHub repository of a local folder, and performs the common write actions, through the GitHub CLI (`gh`). This file records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
 
 ## Decisions
 
@@ -22,7 +22,7 @@ The GitHub block is the first developer service (roadmap phase 6). It shows pull
 | P7 | Notifications: an Inbox view, mark as read, opt-in alerts while hidden | Done |
 | P8 | GitHub over SSH: gh on the host, connection chip | Done |
 
-Verified on 2026-12-14 against a scripted gh (see `VERIFICATION.md`); a run against a real gh sign-in is still to do.
+Verified on 2026-12-14 against a scripted gh (see `../VERIFICATION.md`); a run against a real gh sign-in is still to do.
 
 ## Rules for every step
 
@@ -34,6 +34,6 @@ Verified on 2026-12-14 against a scripted gh (see `VERIFICATION.md`); a run agai
 
 ## Resuming
 
-1. Read `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, then this file and the GitHub paragraph of `ARCHITECTURE.md`.
+1. Read `AGENTS.md`, `CLAUDE.md`, `../DESIGN.md`, then this file and the GitHub paragraph of `../ARCHITECTURE.md`.
 2. Code lives in `src/main/github.js`, `github-widget.js`, `github-review.js` (Files changed) and the GitHub section of `src/renderer/style.css`.
 3. Verify with `npm run check`, `node --test tests/github.test.cjs` and `npm run verify:github`; inspect `screenshots/github/`.

@@ -388,7 +388,7 @@ function connectionChip(remote, action) {
 }
 
 // Widget kit. Every widget builds its header tools, settings panel, empty/loading/error state and status
-// line from these, so widgets look and behave alike. See DESIGN.md, Workspace widgets.
+// line from these, so widgets look and behave alike. See docs/DESIGN.md, Workspace widgets.
 function uiElement(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;

@@ -4,7 +4,7 @@
 
 ## Context
 
-JovTerm has one Electron window and renderer, a sandboxed bridge, xterm.js, and Windows PTYs through node-pty. The [Windows baseline](../../PERFORMANCE.md) measures the complete discoverable process tree, not just the renderer. A one-pane session used 345 MiB private memory in the baseline, of which about 95 MiB belonged to the configured PowerShell process. A different UI runtime cannot eliminate that shell cost. The benchmark also exposed avoidable IPC overhead independent of runtime choice.
+JovTerm has one Electron window and renderer, a sandboxed bridge, xterm.js, and Windows PTYs through node-pty. The [Windows baseline](../PERFORMANCE.md) measures the complete discoverable process tree, not just the renderer. A one-pane session used 345 MiB private memory in the baseline, of which about 95 MiB belonged to the configured PowerShell process. A different UI runtime cannot eliminate that shell cost. The benchmark also exposed avoidable IPC overhead independent of runtime choice.
 
 ## Alternatives
 

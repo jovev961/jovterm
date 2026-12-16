@@ -21,7 +21,7 @@ The reference host was Windows build 26200 x64, Intel Core i7-1255U, 12 logical 
 
 ## Reference measurements
 
-Values are baseline → batched. Memory is MiB and CPU is percent of one logical core. See [baseline JSON](performance/baseline.json) and [batched JSON](performance/batched.json) for process-type, GPU, IPC, and timer detail.
+Values are baseline → batched. Memory is MiB and CPU is percent of one logical core. See [baseline JSON](../performance/baseline.json) and [batched JSON](../performance/batched.json) for process-type, GPU, IPC, and timer detail.
 
 | Scenario | Private memory | Working set | Processes | CPU | Timing or activity |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -61,7 +61,7 @@ The automated `--check` gate uses conservative reference-host limits. Run it on 
 
 Also enforce one application renderer at eight panes, zero application IPC and sampled main timers at settled idle/minimized, bounded 4,000-line scrollback plus viewport, and zero surviving tracked closed shells. The independent budget run passed and recorded 325 output messages and zero tracked closed shells. The desktop regression run also passed final output ordering before the exit notification, terminal I/O, search, workspace restore, previews, SSH refusal, and settings persistence. The short automated check is a smoke gate. Profile sustained workloads, simultaneous activity across panes, and long-duration churn before making release performance claims.
 
-New widgets must be idle without a visible consumer, share system sampling and watchers, and release timers, observers and leases on close. Use bounded queues and caches and keep IPC payloads scoped. Any additional renderer, dependency, synchronous hot-path work, or new background activity requires a measured justification in the change. See [AGENTS.md](AGENTS.md) for the permanent requirements.
+New widgets must be idle without a visible consumer, share system sampling and watchers, and release timers, observers and leases on close. Use bounded queues and caches and keep IPC payloads scoped. Any additional renderer, dependency, synchronous hot-path work, or new background activity requires a measured justification in the change. See [AGENTS.md](../AGENTS.md) for the permanent requirements.
 
 
 ## Phase 4 modular workspace measurements
@@ -87,7 +87,7 @@ The final run passed all thresholds and recorded one application renderer, zero 
 
 The functional suite checks that filesystem changes are observed while the explorer is visible, that the last hidden consumer stops native notifications, and that the listing refreshes on resume. The terminal benchmark does not measure mixed-widget memory or long-session throughput.
 
-Raw reports are available for [before](performance/phase4-before.json), [first completed after](performance/phase4-after.json), and [final after](performance/phase4-final.json).
+Raw reports are available for [before](../performance/phase4-before.json), [first completed after](../performance/phase4-after.json), and [final after](../performance/phase4-final.json).
 
 ## Phase 5 monitoring measurements
 
@@ -130,7 +130,7 @@ Four simultaneous widgets queried each requested field 3–4 times per window, m
 
 Two runs passed the full existing smoke gate. One run recorded a single `term:exit` during the terminal-only minimized stage and failed the zero-IPC gate before opening any monitoring widget. The existing node-pty `AttachConsole failed` cleanup diagnostic also appeared. All three runs passed the monitoring assertions and recorded zero surviving tracked closed shells at settled cleanup.
 
-Raw reports are available for [run 1](performance/phase5-run-1.json), [run 2](performance/phase5-run-2.json), and [run 3](performance/phase5-run-3.json).
+Raw reports are available for [run 1](../performance/phase5-run-1.json), [run 2](../performance/phase5-run-2.json), and [run 3](../performance/phase5-run-3.json).
 
 
 ## Phase 6 filesystem measurements
@@ -155,7 +155,7 @@ The original baseline attempt was blocked by the Windows AppContainer ACL check.
 | Four-terminal restore / 30 switches | — | 315.7 / 125.3 ms |
 | Tracked closed shells surviving cleanup | 0 in all three runs | 0 / 1 / 0 |
 
-Two runs passed all gates. The other completed capture failed the cleanup invariant with one tracked closed shell still present at sampling. The existing node-pty `AttachConsole failed` diagnostic was also present. No like-for-like pre-change comparison or sustained mixed filesystem-plus-terminal performance claim is available. Raw reports are available for [run 3](performance/phase6-files-after-3.json), [run 4](performance/phase6-files-after-4.json), and [run 5](performance/phase6-files-after-5.json).
+Two runs passed all gates. The other completed capture failed the cleanup invariant with one tracked closed shell still present at sampling. The existing node-pty `AttachConsole failed` diagnostic was also present. No like-for-like pre-change comparison or sustained mixed filesystem-plus-terminal performance claim is available. Raw reports are available for [run 3](../performance/phase6-files-after-3.json), [run 4](../performance/phase6-files-after-4.json), and [run 5](../performance/phase6-files-after-5.json).
 
 The optional `--monitoring` extension reached the four-monitor stage with four active leases and six metric batches in its sample. The terminal output marker timed out in the next stage, so the run produced no complete report or gate result.
 
@@ -179,11 +179,11 @@ The first baseline run had a cold 1,809.5 ms startup, and the burst, restore, an
 
 The trial attached `@xterm/addon-webgl` 0.19.0 to visible terminals and released it on suspend. All three runs exceeded a gate for memory, churn growth, or tab switching, with no meaningful throughput gain, so the addon was removed. Pooling contexts was not tried.
 
-One `--monitoring` run passed on the new layout. Four monitoring widgets used 481.0 MiB and 8.9% CPU. Magnifying the terminal over them released every lease. Memory retained after closing panes is still unexplained and remains the next performance investigation. Raw reports are in [performance/wave](performance/wave/).
+One `--monitoring` run passed on the new layout. Four monitoring widgets used 481.0 MiB and 8.9% CPU. Magnifying the terminal over them released every lease. Memory retained after closing panes is still unexplained and remains the next performance investigation. Raw reports are in [performance/wave](../performance/wave/).
 
 ### Phase 2 commands, snippets, and projects
 
-Three runs before the phase passed every gate ([phase2-before-1.json](performance/wave/phase2-before-1.json) to `phase2-before-3.json`). Medians were 735.1 ms startup, 30.3 ms input, 296.0 / 390.8 / 493.2 MiB for one / four / eight panes, a 782.4 ms burst, 41.3 MiB churn growth, 142.8 ms restore, 112.7 ms for 30 switches, and 415.3 MiB settled. **The matching runs after the phase are still outstanding.** The host ran low on memory and the run was stopped, so no before/after comparison exists yet.
+Three runs before the phase passed every gate ([phase2-before-1.json](../performance/wave/phase2-before-1.json) to `phase2-before-3.json`). Medians were 735.1 ms startup, 30.3 ms input, 296.0 / 390.8 / 493.2 MiB for one / four / eight panes, a 782.4 ms burst, 41.3 MiB churn growth, 142.8 ms restore, 112.7 ms for 30 switches, and 415.3 MiB settled. **The matching runs after the phase are still outstanding.** The host ran low on memory and the run was stopped, so no before/after comparison exists yet.
 
 Shells and commands that exited by themselves were never released by node-pty 1.1.0, because it frees them only in `kill()`. Thirty short `cmd` commands in a plain Node process, sampled 7 seconds after each batch of ten:
 
@@ -196,8 +196,8 @@ Shells and commands that exited by themselves were never released by node-pty 1.
 
 The After column was measured on a scratch copy with the same release steps. About three native handles per exit remain inside node-pty. The benchmark closes panes instead of letting shells exit, so this does not explain the memory it retains.
 
-Three runs after the File Explorer rebuild passed every gate ([performance/wave/explorer-1.json](performance/wave/explorer-1.json) to `explorer-3.json`). Medians were 704.4 ms startup, 30.1 ms input, 293.4 / 388.7 / 491.4 MiB for one / four / eight panes, and a 685.1 ms burst. Four-terminal restore measured 309.1 ms (270.9 to 314.2) against 143.8 ms in the Phase 1 runs and 273.2 ms in the original baseline. The workload opens no explorer, and restore time has varied between sessions, but the cause was not isolated. Recheck it with the pane-retention investigation.
+Three runs after the File Explorer rebuild passed every gate ([performance/wave/explorer-1.json](../performance/wave/explorer-1.json) to `explorer-3.json`). Medians were 704.4 ms startup, 30.1 ms input, 293.4 / 388.7 / 491.4 MiB for one / four / eight panes, and a 685.1 ms burst. Four-terminal restore measured 309.1 ms (270.9 to 314.2) against 143.8 ms in the Phase 1 runs and 273.2 ms in the original baseline. The workload opens no explorer, and restore time has varied between sessions, but the cause was not isolated. Recheck it with the pane-retention investigation.
 
 ## UI refresh and background media
 
-One clean run with terminals always transparent ([ui-transparent-terminals.json](performance/wave/ui-transparent-terminals.json)) passed every gate but measured a 1123 ms burst, against 773–891 ms in `phase2-before-*`; an earlier run of the same build measured 1029 ms. Terminals therefore use a transparent canvas only while a background image or video is shown, and the default path keeps the opaque canvas. **The after-change runs for the default path are still outstanding:** later runs on 2026-12-04 overlapped heavy IDE and browser load (startup up to 1952 ms, idle CPU about 19%) and were discarded. Background media itself (image, video, blur) has not been benchmarked; measure it separately before relying on it for long sessions.
+One clean run with terminals always transparent ([ui-transparent-terminals.json](../performance/wave/ui-transparent-terminals.json)) passed every gate but measured a 1123 ms burst, against 773–891 ms in `phase2-before-*`; an earlier run of the same build measured 1029 ms. Terminals therefore use a transparent canvas only while a background image or video is shown, and the default path keeps the opaque canvas. **The after-change runs for the default path are still outstanding:** later runs on 2026-12-04 overlapped heavy IDE and browser load (startup up to 1952 ms, idle CPU about 19%) and were discarded. Background media itself (image, video, blur) has not been benchmarked; measure it separately before relying on it for long sessions.

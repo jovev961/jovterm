@@ -16,7 +16,7 @@ Discover and apply additional installed skills where they help. For example, `co
 
 ## Design
 
-- Always read the root `DESIGN.md` before modifying any UI component. If it is missing, establish and read it before UI work begins.
+- Always read the root `docs/DESIGN.md` before modifying any UI component. If it is missing, establish and read it before UI work begins.
 - Design JovTerm as a premium native desktop terminal. Give terminal content priority over application chrome and keep the interface dense, legible, and visually consistent.
 - Maintain centralized design tokens and reusable components. Use existing tokens wherever they cover a styling value.
 - Use restrained, purposeful styling. Avoid generic AI-generated aesthetics, unnecessary cards or gradients, oversized typography, and excessive rounding.
@@ -36,7 +36,7 @@ Discover and apply additional installed skills where they help. For example, `co
 
 ## Performance requirements
 
-- Run and record relevant before/after benchmarks for significant architecture, frontend, and backend changes. Use [PERFORMANCE.md](PERFORMANCE.md) for the workload, reference environment, smoke gates, and measurement limits.
+- Run and record relevant before/after benchmarks for significant architecture, frontend, and backend changes. Use [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the workload, reference environment, smoke gates, and measurement limits.
 - Keep production idle without unnecessary polling. Share metrics samplers, watchers, and subscriptions. Stop them when the last eligible consumer releases its lease.
 - Bound scrollback, caches, queues, and preview data. Preserve terminal byte ordering, avoid synchronous blocking UI work, and release listeners, timers, observers, and native handles on close.
 - Avoid rendering hidden widgets or starting extra renderer processes. Preserve live terminal session semantics when presentation is suspended. Justify new dependencies and processes with measured need.
@@ -63,24 +63,24 @@ Completion requires verification beyond successful compilation. Report any appli
 These come from the project owner and apply on every machine:
 
 - **Testing scope:** for small fixes, run targeted checks (`npm run check`, the affected test file, the relevant harness) instead of every suite. Larger slices still run `npm run check`, `npm test` and the relevant `verify:*` harnesses.
-- **Benchmarks:** do not run `npm run benchmark` unless the owner asks (they request it when memory use looks high). This overrides the "significant changes" benchmark step above; the budgets in `PERFORMANCE.md` still apply when benchmarks are run.
+- **Benchmarks:** do not run `npm run benchmark` unless the owner asks (they request it when memory use looks high). This overrides the "significant changes" benchmark step above; the budgets in `docs/PERFORMANCE.md` still apply when benchmarks are run.
 - **Commits and releases:** commit, push or tag only when asked. Releases go through `.github/workflows/release.yml` (`npm version <level>` then `git push --follow-tags`).
 - **Node.js:** use Node.js 22. On the Windows machine it is the nvm install under `%LOCALAPPDATA%\Author Software
 vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
 - **macOS:** the owner also works on an Apple silicon Mac. Run `npm install` there (its postinstall makes node-pty's `spawn-helper` executable). `npm test`, `verify:git`, `verify:attention` and `capture:macos` run on macOS; harness screenshots taken on macOS go to `screenshots/macos/` so the Windows references stay intact. Keep platform differences in the existing helpers (`src/main/shells.js`, `src/main/util.js`, the platform helpers at the top of `chrome.js`).
 - **Editing files on Windows:** never rewrite source files with PowerShell `Get-Content`/`Set-Content` (encoding and line endings change); use the editor tools or a script that writes UTF-8 without changing line endings.
-- **Source layout:** code lives under `src/main/`, `src/preload/` and `src/renderer/` (`core/` for the app shell, `widgets/` for blocks, with a folder per multi-file block). Never add `.js` files to the repository root; follow "Source layout" in `ARCHITECTURE.md`.
-- **Plans:** multi-step work is tracked in plan files in the repository (`GIT-PLAN.md`, `GITHUB-PLAN.md`, `MACOS-PLAN.md`) so it can continue on another machine. Update their status tables as steps land.
+- **Source layout:** code lives under `src/main/`, `src/preload/` and `src/renderer/` (`core/` for the app shell, `widgets/` for blocks, with a folder per multi-file block). Never add `.js` files to the repository root; follow "Source layout" in `docs/ARCHITECTURE.md`.
+- **Plans:** multi-step work is tracked in plan files in the repository (`docs/plans/GIT-PLAN.md`, `docs/plans/GITHUB-PLAN.md`, `docs/plans/MACOS-PLAN.md`) so it can continue on another machine. Update their status tables as steps land.
 
 ## Project documentation
 
 - `AGENTS.md` defines permanent agent instructions and engineering standards.
-- `DESIGN.md` defines visual identity, design tokens, and UI/UX standards.
+- `docs/DESIGN.md` defines visual identity, design tokens, and UI/UX standards.
 - `README.md` explains the project, setup, and usage.
-- `ARCHITECTURE.md` describes application architecture and technical decisions.
-- `PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
-- `ROADMAP.md` records implementation priorities and acceptance criteria.
-- `GIT-PLAN.md` tracks the Git integration slices and phases; `GITHUB-PLAN.md` the GitHub block; `JIRA-PLAN.md` the Jira block; `MACOS-PLAN.md` the macOS port.
-- `VERIFICATION.md` records verification runs, harnesses and screenshots.
+- `docs/ARCHITECTURE.md` describes application architecture and technical decisions.
+- `docs/PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
+- `docs/ROADMAP.md` records implementation priorities and acceptance criteria.
+- `docs/plans/GIT-PLAN.md` tracks the Git integration slices and phases; `docs/plans/GITHUB-PLAN.md` the GitHub block; `docs/plans/JIRA-PLAN.md` the Jira block; `docs/plans/MACOS-PLAN.md` the macOS port.
+- `docs/VERIFICATION.md` records verification runs, harnesses and screenshots.
 
 Keep these documents synchronized with the implementation. Clearly label planned functionality and describe it as complete only after it is implemented.
