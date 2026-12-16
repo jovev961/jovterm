@@ -1,5 +1,4 @@
 const glyphs = {
-  brand: '<path fill="currentColor" stroke="none" d="M6 3h10v8c0 3.8-2.5 6-6.4 6H6l-3-3 2-2 2 2h2.6c2 0 3.4-1.1 3.4-3V6H6z"/><path fill="currentColor" stroke="none" d="M16 15h3v2h-3z" opacity=".7"/>',
   terminal: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="m6 8 2 2-2 2m4 0h4"/>',
   powershell: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
   pwsh: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
@@ -188,6 +187,90 @@ function isLocalPathText(value) {
 // Shells a container terminal may start; src/main/terminal.js accepts the same list.
 const containerShells = ['sh', 'bash', 'ash', 'zsh'];
 const tabBackgrounds = { '': 'None', slate: 'Slate', tide: 'Tide', moss: 'Moss', ember: 'Ember', plum: 'Plum' };
+// Terminal color schemes chosen apart from the app theme, from their published palettes. `ansi` lists black,
+// red, green, yellow, blue, magenta, cyan and white, then their bright forms.
+const terminalSchemes = {
+  campbell: { name: 'Campbell', background: '#0c0c0c', foreground: '#cccccc', cursor: '#ffffff', selection: '#3a3d41',
+    ansi: ['#0c0c0c', '#c50f1f', '#13a10e', '#c19c00', '#0037da', '#881798', '#3a96dd', '#cccccc', '#767676', '#e74856', '#16c60c', '#f9f1a5', '#3b78ff', '#b4009e', '#61d6d6', '#f2f2f2'] },
+  'one-half-dark': { name: 'One Half Dark', background: '#282c34', foreground: '#dcdfe4', cursor: '#a3b3cc', selection: '#474e5d',
+    ansi: ['#282c34', '#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#dcdfe4', '#5a6374', '#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#dcdfe4'] },
+  'one-half-light': { name: 'One Half Light', background: '#fafafa', foreground: '#383a42', cursor: '#4f525e', selection: '#bfceff',
+    ansi: ['#383a42', '#e45649', '#50a14f', '#c18401', '#0184bc', '#a626a4', '#0997b3', '#fafafa', '#4f525e', '#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#ffffff'] },
+  'solarized-dark': { name: 'Solarized Dark', background: '#002b36', foreground: '#839496', cursor: '#93a1a1', selection: '#073642',
+    ansi: ['#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5', '#586e75', '#cb4b16', '#586e75', '#657b83', '#839496', '#6c71c4', '#93a1a1', '#fdf6e3'] },
+  'solarized-light': { name: 'Solarized Light', background: '#fdf6e3', foreground: '#657b83', cursor: '#586e75', selection: '#eee8d5',
+    ansi: ['#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5', '#586e75', '#cb4b16', '#586e75', '#657b83', '#839496', '#6c71c4', '#93a1a1', '#fdf6e3'] },
+  nord: { name: 'Nord', background: '#2e3440', foreground: '#d8dee9', cursor: '#d8dee9', selection: '#434c5e',
+    ansi: ['#3b4252', '#bf616a', '#a3be8c', '#ebcb8b', '#81a1c1', '#b48ead', '#88c0d0', '#e5e9f0', '#4c566a', '#bf616a', '#a3be8c', '#ebcb8b', '#81a1c1', '#b48ead', '#8fbcbb', '#eceff4'] },
+  'gruvbox-dark': { name: 'Gruvbox Dark', background: '#282828', foreground: '#ebdbb2', cursor: '#ebdbb2', selection: '#504945',
+    ansi: ['#282828', '#cc241d', '#98971a', '#d79921', '#458588', '#b16286', '#689d6a', '#a89984', '#928374', '#fb4934', '#b8bb26', '#fabd2f', '#83a598', '#d3869b', '#8ec07c', '#ebdbb2'] },
+  dracula: { name: 'Dracula', background: '#282a36', foreground: '#f8f8f2', cursor: '#f8f8f2', selection: '#44475a',
+    ansi: ['#21222c', '#ff5555', '#50fa7b', '#f1fa8c', '#bd93f9', '#ff79c6', '#8be9fd', '#f8f8f2', '#6272a4', '#ff6e6e', '#69ff94', '#ffffa5', '#d6acff', '#ff92df', '#a4ffff', '#ffffff'] },
+  'tokyo-night': { name: 'Tokyo Night', background: '#1a1b26', foreground: '#c0caf5', cursor: '#c0caf5', selection: '#33467c',
+    ansi: ['#15161e', '#f7768e', '#9ece6a', '#e0af68', '#7aa2f7', '#bb9af7', '#7dcfff', '#a9b1d6', '#414868', '#f7768e', '#9ece6a', '#e0af68', '#7aa2f7', '#bb9af7', '#7dcfff', '#c0caf5'] },
+  'catppuccin-mocha': { name: 'Catppuccin Mocha', background: '#1e1e2e', foreground: '#cdd6f4', cursor: '#f5e0dc', selection: '#585b70',
+    ansi: ['#45475a', '#f38ba8', '#a6e3a1', '#f9e2af', '#89b4fa', '#f5c2e7', '#94e2d5', '#bac2de', '#585b70', '#f38ba8', '#a6e3a1', '#f9e2af', '#89b4fa', '#f5c2e7', '#94e2d5', '#a6adc8'] },
+};
+const ansiNames = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
+// A few lines in the chosen colors, drawn while Settings is open.
+function renderTerminalColorsPreview() {
+  const box = $('terminal-colors-preview');
+  if (!box || !$('preferences').open || !terminalTheme) return;
+  const theme = terminalTheme;
+  const background = theme.background.slice(0, 7);
+  const span = (text, color) => {
+    const node = document.createElement('span');
+    node.textContent = text;
+    if (color) node.style.color = color;
+    return node;
+  };
+  const line = (...parts) => {
+    const node = document.createElement('div');
+    node.append(...parts);
+    return node;
+  };
+  const cursor = span(' ');
+  cursor.className = 'terminal-colors-cursor';
+  cursor.style.background = theme.cursor;
+  const swatches = document.createElement('div');
+  swatches.className = 'terminal-colors-swatches';
+  for (const prefix of ['', 'bright']) {
+    for (const name of ansiNames) {
+      const swatch = document.createElement('span');
+      swatch.style.background = theme[prefix ? prefix + name[0].toUpperCase() + name.slice(1) : name];
+      swatches.append(swatch);
+    }
+  }
+  box.style.background = background;
+  box.style.color = theme.foreground;
+  box.replaceChildren(
+    line(span('~/jovterm ', theme.blue), span('main ', theme.magenta), span('$ git status')),
+    line(span('modified:   ', theme.red), span('src/app.js')),
+    line(span('passed ', theme.green), span('312  '), span('skipped ', theme.yellow), span('5  '), span('docs ', theme.cyan), span('ok')),
+    line(span('~/jovterm ', theme.blue), span('$ '), cursor),
+    swatches,
+  );
+}
+
+// The title bar and Settings show the icon the taskbar or Dock shows now. The pictures come from main once.
+let appIconPreviews;
+let appIconShown = ['dark', ''];
+function renderAppIconPreview(theme, accent) {
+  appIconShown = [theme, accent];
+  if (!appIconPreviews) {
+    appIconPreviews = window.jov.appIconPreviews().then(previews => {
+      appIconPreviews = previews || {};
+      renderAppIconPreview(...appIconShown);
+    }, () => { appIconPreviews = {}; });
+    return;
+  }
+  if (appIconPreviews instanceof Promise) return;
+  const source = appIconPreviews[`${theme}-${accent || 'default'}`];
+  for (const image of [$('brand-icon'), $('app-icon-preview')]) {
+    if (source && image.getAttribute('src') !== source) image.src = source;
+    image.hidden = !source;
+  }
+}
 let commandIndex = 0;
 let paletteMode = 'all';
 let draggingTab;

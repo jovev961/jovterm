@@ -18,7 +18,6 @@
   --selection-opacity: 47;
   --shadow: 0 14px 42px #080a1380; --scrim: #080a1388;
   --pane-active: color-mix(in srgb, var(--accent) 7%, var(--bg));
-  --brand-fill: color-mix(in srgb, var(--accent) 16%, var(--chrome));
   --terminal-scroll: #747e9c55; --terminal-scroll-hover: #8c98ba80; --terminal-scroll-active: #a7afc6aa;
   --on-accent: #151722;
   --field: color-mix(in srgb, var(--fg) 5%, var(--surface));
@@ -139,7 +138,8 @@ button .icon { pointer-events: none; }
 #space-menu { min-width: 236px; max-height: calc(100vh - 60px); overflow: auto; overscroll-behavior: contain; }
 .popup .sidebar-section { margin-top: var(--s2); }
 .popup .sidebar-group { margin-bottom: var(--s1); }
-.brand-mark { display: grid; place-items: center; width: 23px; height: 23px; border-radius: var(--radius); color: var(--accent); background: var(--brand-fill); }
+.brand-mark { display: grid; place-items: center; width: 23px; height: 23px; }
+.brand-mark img { width: 23px; height: 23px; border-radius: 22%; box-shadow: 0 0 0 1px var(--edge); }
 .drag-space { flex: 1; min-width: var(--s3); }
 .tab-label { height: 100%; max-width: 202px; --rule: var(--tint, var(--accent)); }
 .tab-label [role="tab"] span, .pane-title span, .sidebar-row span, #cwd-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -214,9 +214,9 @@ button .icon { pointer-events: none; }
 @container (max-width: 260px) {
   .pane-meta { display: none; }
 }
-.terminal { flex: 1; min-height: 0; padding: var(--s1) 6px 6px 10px; overflow: hidden; }
+.terminal { flex: 1; min-height: 0; padding: var(--s1) 6px 6px 10px; overflow: hidden; background: var(--terminal-bg, transparent); }
 .terminal > .xterm { height: 100%; }
-.terminal .xterm .xterm-viewport { background: var(--bg); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.terminal .xterm .xterm-viewport { background: var(--terminal-bg, var(--bg)); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .terminal .xterm .xterm-scrollable-element > .scrollbar { background: transparent; }
 .terminal .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider { border-inline: 4px solid transparent; border-radius: 8px; background-clip: padding-box; }
 .terminal .xterm .composition-view { background: var(--surface); color: var(--fg); }
@@ -412,7 +412,6 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .preview-text.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .preview-image { width: 100%; object-fit: contain; }
 
-.brand-mark .icon { width: 18px; height: 18px; }
 /* An inactive tab with a background color keeps a faint rule in its tint. Low specificity, so the drop marker wins. */
 .tab-label:where([data-background]:not([data-background=""]):not(:has([aria-selected="true"])))::after { content: ""; position: absolute; inset: auto var(--s3) 0; height: 2px; border-radius: 1px 1px 0 0; background: var(--rule); opacity: .45; pointer-events: none; }
 #tab-menu [data-background] .icon { color: var(--tint, var(--muted)); }
@@ -751,6 +750,9 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 :root[data-backdrop] .pane { --bg: transparent; --panel: color-mix(in srgb, var(--fg) 4%, transparent); background: var(--pane-fill); }
 :root[data-backdrop][data-blur] .pane { backdrop-filter: blur(18px) saturate(1.15); }
 :root[data-backdrop] .page .pane.magnified { background: var(--pane-fill-raised); }
+/* A terminal color scheme tints the block like the theme does, so the image still shows through. */
+:root[data-backdrop] .terminal { background: color-mix(in srgb, var(--terminal-bg, transparent) var(--pane-alpha), transparent); }
+:root[data-backdrop] .terminal .xterm .xterm-viewport { background: transparent; }
 
 /* A quiet notice for a downloaded update. It never blocks input and stays until acted on or dismissed. */
 .notice { position: fixed; right: var(--s4); bottom: calc(var(--s4) + var(--gap)); z-index: 3; display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px var(--s3); border: 1px solid var(--line); border-radius: var(--block-radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow); font-size: var(--text-meta); }
@@ -2096,3 +2098,11 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .phone-list > .setting-row small { color: var(--muted); font-size: var(--text-meta); }
 .phone-empty { padding: var(--s2) 0; color: var(--muted); }
 .phone-log .phone-event { padding: 3px 0; font-family: var(--mono); font-size: var(--text-meta); color: var(--muted); white-space: pre-wrap; }
+
+/* Settings: app icon and terminal colors. */
+.app-icon-choice { display: flex; align-items: center; gap: var(--s2); }
+.app-icon-choice img { flex: none; width: 28px; height: 28px; border-radius: 22%; box-shadow: 0 0 0 1px var(--line); }
+.terminal-colors-preview { display: grid; gap: 1px; margin: 0 0 var(--s2); padding: 10px 12px; border: 1px solid var(--edge); border-radius: var(--radius); font: 13px/1.45 var(--mono); white-space: pre; overflow: hidden; }
+.terminal-colors-cursor { display: inline-block; width: 1ch; }
+.terminal-colors-swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; margin-top: 8px; }
+.terminal-colors-swatches span { height: 10px; border-radius: 2px; }

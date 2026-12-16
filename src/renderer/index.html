@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="style.css">
 <header class="titlebar">
-  <div class="brand" translate="no" role="img" aria-label="JovTerm"><span class="brand-mark" data-icon="brand"></span></div>
+  <div class="brand" translate="no" role="img" aria-label="JovTerm"><span class="brand-mark"><img id="brand-icon" alt="" width="23" height="23" hidden></span></div>
   <div id="space-tabs" role="tablist" aria-label="Workspaces"></div>
   <div class="tab-tools">
     <button id="space-add" data-icon="plus" title="New workspace" aria-label="New workspace"></button>
@@ -272,6 +272,7 @@
       <section data-setting-page="appearance"><h3>Appearance</h3>
         <label>Theme <select id="theme" name="theme"><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></label>
         <label>Accent <select id="accent" name="accent"><option value="">Theme default</option><option value="teal">Teal</option><option value="violet">Violet</option></select></label>
+        <label><span>App icon<small>The taskbar or Dock icon while JovTerm runs. Shortcuts and the installer keep Graphite.</small></span><span class="app-icon-choice"><img id="app-icon-preview" alt="" width="28" height="28" hidden><select id="app-icon" name="app-icon"><option value="theme">Match theme</option><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></span></label>
         <label><span>Show status bar</span><input id="show-status" name="show-status" type="checkbox" role="switch"></label>
         <label><span>Show directory in status bar</span><input id="show-cwd" name="show-cwd" type="checkbox" role="switch"></label>
         <label><span>Show terminal dimensions in status bar</span><input id="show-grid" name="show-grid" type="checkbox" role="switch"></label>
@@ -294,6 +295,8 @@
         <label><span>Reopen workspaces at launch</span><input id="restore-session" name="restore-session" type="checkbox" role="switch"></label>
         <label>Font family <select id="font-family" name="font-family"><option value="Cascadia Mono">Cascadia Mono</option><option value="Consolas">Consolas</option><option value="Cascadia Code">Cascadia Code</option><option value="Lucida Console">Lucida Console</option></select></label>
         <label>Font size <input id="font" name="font" type="number" min="10" max="32" step="1"></label>
+        <label><span>Colors<small>Match theme follows Appearance. A scheme keeps its own colors in every theme.</small></span><select id="terminal-colors" name="terminal-colors"></select></label>
+        <div id="terminal-colors-preview" class="terminal-colors-preview" aria-hidden="true"></div>
         <label>Cursor <select id="cursor" name="cursor"><option value="block">Block</option><option value="bar">Bar</option><option value="underline">Underline</option></select></label>
         <label><span>Copy on select<small>Copies the selection to the clipboard when you release the mouse.</small></span><input id="copy-on-select" name="copy-on-select" type="checkbox" role="switch"></label>
         <label><span>Right-click paste<small>Right-click pastes the clipboard, or copies the selection if there is one. Hold Shift in programs that use the mouse.</small></span><input id="right-click-paste" name="right-click-paste" type="checkbox" role="switch"></label>
