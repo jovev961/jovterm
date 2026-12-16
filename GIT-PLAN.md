@@ -33,7 +33,7 @@ JovTerm's Git integration follows IntelliJ's Git tooling: a Commit window first,
 ## Commit window
 
 ### Slice 1: Git service (done)
-`src/main/git.js`, registered in `main.js` through the validated `handle()` wrapper and stopped on navigation, renderer crash and window close.
+`src/main/git.js`, registered in `src/main/app.js` through the validated `handle()` wrapper and stopped on navigation, renderer crash and window close.
 - Every call uses `-C root` and turns off repository-configured programs: `core.fsmonitor=false`, empty `diff.external`, `core.pager=cat`, `core.editor=false`, `sequence.editor=false`, and filter drivers disabled on reads (`required=false`). `GIT_LITERAL_PATHSPECS=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`.
 - Hooks run only on Commit; the **Run Git hooks** setting passes `--no-verify` and points `core.hooksPath` at a missing folder when off.
 - Channels: `git:available`, `git:status`, `git:log`, `git:versions` (HEAD, index and working text, 2 MiB per side, binary and UTF-8 round-trip flags), `git:head-message`, `git:commit`, `git:push`, `git:add`, `git:rollback` (native `git-rollback` confirmation), `git:delete` (native `git-delete` confirmation, Recycle Bin), `git:switch`, `git:watch` / `git:unwatch` (later phases add the channels listed under them).
@@ -156,5 +156,5 @@ The widget gains top-level views **Commit | Log | Branches** as a segmented cont
 ## Resuming
 
 1. Read `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, then this file and the Git sections of `ARCHITECTURE.md`.
-2. Start the next step in the Status table. Code lives in `src/main/git.js`, `git-widget.js` (repositories and changelists too), `git-push.js`, `git-branches.js`, `git-log.js`, `git-graph.js`, `git-stash.js`, `git-rebase.js`, `git-diff.js`, `git-diff-view.js`, `git-merge-view.js` and `style.css` (Git and diff tokens).
+2. Start the next step in the Status table. Code lives in `src/main/git.js`, `git-widget.js` (repositories and changelists too), `git-push.js`, `git-branches.js`, `git-log.js`, `git-graph.js`, `git-stash.js`, `git-rebase.js`, `git-diff.js`, `git-diff-view.js`, `git-merge-view.js` and `src/renderer/style.css` (Git and diff tokens).
 3. Verify with `npm run check`, `npm test` and `npm run verify:git`; inspect `screenshots/git/`; update this table and the docs.

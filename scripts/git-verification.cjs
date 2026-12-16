@@ -1390,5 +1390,5 @@ let gitService;
   const gitModulePath = require.resolve('../src/main/git');
   const registerGitService = require(gitModulePath);
   require.cache[gitModulePath].exports = Object.assign((...args) => (gitService = registerGitService(...args)), registerGitService);
-  require('../main');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });

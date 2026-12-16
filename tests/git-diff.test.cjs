@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { gitSplitLines, gitMyers, gitDiffLines, gitChunkKind, gitWordDiff, gitDiffSegments, gitSideRow, gitSharedRow } = require('../git-diff');
+const { gitSplitLines, gitMyers, gitDiffLines, gitChunkKind, gitWordDiff, gitDiffSegments, gitSideRow, gitSharedRow } = require('../src/renderer/widgets/git/git-diff');
 
 const shape = diff => diff.chunks.map(chunk => [chunk.leftStart, chunk.leftEnd, chunk.rightStart, chunk.rightEnd]);
 
@@ -98,7 +98,7 @@ test('segments fold long equal runs symmetrically and share one scroll position'
   }
 });
 
-const { gitSplitKeep, gitChunkSignatures, gitChunkGroups, gitComposeText } = require('../git-diff');
+const { gitSplitKeep, gitChunkSignatures, gitChunkGroups, gitComposeText } = require('../src/renderer/widgets/git/git-diff');
 
 test('composed text keeps included chunks and restores excluded ones', () => {
   const base = 'a\nb\nc\nd\ne\n';
@@ -140,7 +140,7 @@ test('chunks shown with whitespace ignored group the exact chunks they cover', (
   assert.deepEqual(gitChunkGroups(exact, exact), exact.chunks.map((_, index) => [index]));
 });
 
-const { gitRevertEdit } = require('../git-diff');
+const { gitRevertEdit } = require('../src/renderer/widgets/git/git-diff');
 
 test('reverting a chunk restores the base lines in the working text', () => {
   const revert = (base, work, index) => {
@@ -161,7 +161,7 @@ test('reverting a chunk restores the base lines in the working text', () => {
   assert.equal(revert('old\n', '', 0), 'old\n');
 });
 
-const merge = require('../git-diff');
+const merge = require('../src/renderer/widgets/git/git-diff');
 
 test('three-way merge applies one-sided changes and finds conflicts', () => {
   const base = 'a\nb\nc\nd\ne\nf\ng\n';

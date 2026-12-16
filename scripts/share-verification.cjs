@@ -354,5 +354,5 @@ function viewer(id, cookie) {
       }
     });
   });
-  require('../main');
+  require('../src/main/app.js');
 })();

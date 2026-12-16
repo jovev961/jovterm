@@ -2,29 +2,29 @@ const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
-const { isLocalPath } = require('./src/main/util');
-const { createHelper } = require('./src/main/helper');
-const Grants = require('./src/main/grants');
-const registerFiles = require('./src/main/files');
-const registerMetrics = require('./src/main/metrics');
-const registerTerminals = require('./src/main/terminal');
-const registerBackgrounds = require('./src/main/backgrounds');
-const registerUpdates = require('./src/main/updates');
-const registerConfirm = require('./src/main/confirm');
-const registerNotifications = require('./src/main/notify');
-const registerGit = require('./src/main/git');
-const registerDocker = require('./src/main/docker');
-const registerSftp = require('./src/main/sftp');
-const { createAskpass } = require('./src/main/askpass');
-const { createSshPrompts } = require('./src/main/ssh-prompt');
-const { createSshExec } = require('./src/main/ssh-exec');
-const registerSshConfig = require('./src/main/ssh-config');
-const registerSerial = require('./src/main/serial');
-const registerBrowser = require('./src/main/browser');
-const registerNetwork = require('./src/main/network');
-const registerGithub = require('./src/main/github');
-const registerJira = require('./src/main/jira');
-const registerShare = require('./src/main/share');
+const { isLocalPath } = require('./util');
+const { createHelper } = require('./helper');
+const Grants = require('./grants');
+const registerFiles = require('./files');
+const registerMetrics = require('./metrics');
+const registerTerminals = require('./terminal');
+const registerBackgrounds = require('./backgrounds');
+const registerUpdates = require('./updates');
+const registerConfirm = require('./confirm');
+const registerNotifications = require('./notify');
+const registerGit = require('./git');
+const registerDocker = require('./docker');
+const registerSftp = require('./sftp');
+const { createAskpass } = require('./askpass');
+const { createSshPrompts } = require('./ssh-prompt');
+const { createSshExec } = require('./ssh-exec');
+const registerSshConfig = require('./ssh-config');
+const registerSerial = require('./serial');
+const registerBrowser = require('./browser');
+const registerNetwork = require('./network');
+const registerGithub = require('./github');
+const registerJira = require('./jira');
+const registerShare = require('./share');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -213,13 +213,13 @@ app.whenReady().then(async () => {
   registerBackgrounds({ handle, protocol, dialog, getWindow: () => win, directory: path.join(app.getPath('userData'), 'backgrounds') });
   win = new BrowserWindow({
     title: developer ? 'JovTerm Dev' : 'JovTerm', width: 1200, height: 800, minWidth: 650, minHeight: 420,
-    icon: path.join(__dirname, 'assets', 'jovterm.png'),
+    icon: path.join(__dirname, '..', '..', 'assets', 'jovterm.png'),
     backgroundColor: '#0d0e12', autoHideMenuBar: true,
     // Windows draws its caption buttons over the title bar; macOS places the traffic lights in the 40 px bar.
     ...(mac
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } }
       : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0d0e12', symbolColor: '#ecedf3', height: 40 } }),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true },
+    webPreferences: { preload: path.join(__dirname, '..', 'preload', 'preload.js'), sandbox: true, contextIsolation: true },
   });
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.on('did-start-navigation', details => {
@@ -272,7 +272,7 @@ app.whenReady().then(async () => {
     monitoring.stopAll();
     terminals.stopAll();
   });
-  win.loadFile(path.join(__dirname, 'index.html'));
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 });
 app.on('window-all-closed', async () => {
   await share.stop();

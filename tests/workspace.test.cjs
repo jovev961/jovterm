@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 // widgets.js is a classic renderer script, so it is evaluated with its few globals supplied.
 const context = vm.createContext({ crypto: globalThis.crypto, AbortController, terminalContext: () => ({ kind: 'local' }) });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../widgets.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/widgets.js'), 'utf8'), context);
 vm.runInContext(`registerWidget('terminal', { contexts: ['local'], validate: value => ({ profile: value?.profile || 'powershell' }) });`, context);
 const normalize = entry => JSON.parse(JSON.stringify(context.normalizeWorkspace(entry)));
 const leaf = (id, extra) => ({ id, type: 'terminal', version: 1, config: {}, context: { kind: 'local' }, ...extra });

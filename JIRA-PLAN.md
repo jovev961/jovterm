@@ -53,5 +53,5 @@ What J4–J5 found:
 ## Resuming
 
 1. Read `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, then this file and `GITHUB-PLAN.md` (the block follows the GitHub block's patterns).
-2. Code lives in `src/main/jira.js`, `jira-widget.js` (the block), `jira-board.js` (board columns), `jira-rich.js` (marks, rich text, attachments, image viewer), `jira-picker.js` (choosers) and the Jira section of `style.css`; fixtures in `tests/fixtures/jira/`.
+2. Code lives in `src/main/jira.js`, `jira-widget.js` (the block), `jira-board.js` (board columns), `jira-rich.js` (marks, rich text, attachments, image viewer), `jira-picker.js` (choosers) and the Jira section of `src/renderer/style.css`; fixtures in `tests/fixtures/jira/`.
 3. Verify with `npm run check`, `node --test tests/jira.test.cjs` and `npm run verify:jira`; inspect `screenshots/jira/`.

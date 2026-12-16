@@ -276,7 +276,7 @@ test('clearing browsing data needs confirmation', async () => {
 
 // browser-widget.js is a classic renderer script; its pure helpers are evaluated on their own.
 const context = vm.createContext({ URL });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../browser-widget.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/widgets/browser-widget.js'), 'utf8'), context);
 
 test('saved browser config is validated', () => {
   const config = value => JSON.parse(JSON.stringify(context.browserConfig(value)));

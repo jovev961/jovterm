@@ -63,7 +63,7 @@ test('each platform has its own shell profiles and default', () => {
   assert.throws(() => shells.resolve('__proto__', 'darwin'), /Unknown/);
   assert.throws(() => shells.resolve('zsh', 'win32'), /Unknown/);
   // The renderer keeps the same catalog so saved profiles validate before the main process answers.
-  const chrome = fs.readFileSync(path.join(__dirname, '..', 'chrome.js'), 'utf8');
+  const chrome = fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/chrome.js'), 'utf8');
   for (const [id, label] of [...Object.entries(shells.catalogs.win32), ...Object.entries(shells.catalogs.posix)]) {
     assert.ok(chrome.includes(id + ": '" + label + "'"), id);
   }
@@ -278,7 +278,7 @@ test('POSIX askpass answers only the connection that asked and cleans up', { ski
 
 // chrome.js is a classic renderer script; its platform block is read on its own for each system.
 function rendererPlatform(platform) {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'chrome.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/chrome.js'), 'utf8');
   const start = source.indexOf('const platform = window.jov?.platform');
   const end = source.indexOf('// Paths join with the platform separator');
   assert.ok(start > 0 && end > start);
@@ -313,8 +313,11 @@ test('Option chords on macOS read the physical key, AltGr on Windows keeps its c
 });
 
 test('blocks leave the shortcut modifier to primaryKey', () => {
-  for (const file of fs.readdirSync(path.join(__dirname, '..')).filter(name => name.endsWith('.js') && name !== 'chrome.js')) {
-    const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const renderer = path.join(__dirname, '..', 'src', 'renderer');
+  const files = fs.readdirSync(renderer, { recursive: true }).filter(name => name.endsWith('.js') && path.basename(name) !== 'chrome.js');
+  assert.ok(files.length > 20);
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(renderer, file), 'utf8');
     assert.doesNotMatch(source, /'Enter' && event\.ctrlKey|event\.ctrlKey && event\.altKey/, file);
   }
 });

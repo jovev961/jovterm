@@ -318,5 +318,5 @@ for (const [name, set] of [['../src/main/metrics', value => { monitoring = value
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });
