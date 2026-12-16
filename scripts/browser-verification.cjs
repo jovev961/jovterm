@@ -1,7 +1,9 @@
 // Verifies the Browser block against pages served on 127.0.0.1: off by default, turning it on, isolation
 // (no window.jov, no Node), navigation and history, blocked schemes, window.open, denied permissions,
 // placement over the block, hiding under menus and dialogs and in hidden tabs, keys sent back to the app,
-// restore only when shown, setting off, and no leaked web contents after repeated open and close.
+// restore only when shown, setting off, and no leaked web contents after repeated open and close. Also
+// find in page, a download saved to a temporary folder (the save dialog is answered by the harness), and a
+// sign-in pop-up that reaches its opener and closes with the setting.
 // Captures go to screenshots/browser in all three themes.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -9,7 +11,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
-const { app, protocol, webContents } = require('electron');
+const { app, protocol, webContents, BrowserWindow } = require('electron');
 protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
@@ -19,10 +21,19 @@ const pages = {
   '/': `<!doctype html><title>Jov Test</title><style>body{font:16px system-ui;margin:24px;background:#f4f1ea;color:#222}
     h1{font-size:22px}a{display:block;margin:8px 0}</style><h1>Local test page</h1><p>Served on 127.0.0.1 for the Browser block check.</p>
     <a id="two" href="/two">Second page</a><a id="file" href="file:///C:/Windows/win.ini">A file link</a>
-    <button id="popup" onclick="window.open('/two')">window.open</button>`,
+    <button id="popup" onclick="window.open('/two')">window.open</button>
+    <button id="signin" onclick="window.open('/signin', 'signin', 'width=480,height=560')">Sign in</button>
+    <a id="download" href="/file.txt">Download</a><p>needle, needle and needle</p>
+    <script>addEventListener('message', event => { window.got = event.data; });</script>`,
+  '/signin': `<!doctype html><title>Sign in</title><body style="font:16px system-ui;margin:24px"><h1>Sign in</h1>
+    <script>window.opener.postMessage('signed-in', '*');</script></body>`,
   '/two': '<!doctype html><title>Second</title><body style="font:16px system-ui;margin:24px"><h1>Second page</h1></body>',
 };
 const server = http.createServer((request, response) => {
+  if (new URL(request.url, 'http://x').pathname === '/file.txt') {
+    response.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="file.txt"' });
+    return response.end('downloaded by the Browser block check\n');
+  }
   const body = pages[new URL(request.url, 'http://x').pathname];
   response.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
   response.end(body || 'missing');
@@ -32,9 +43,19 @@ const views = [];
 const modulePath = require.resolve('../src/main/browser');
 const register = require(modulePath);
 let browser;
+// The save dialog is answered with a path in the temporary profile, before the service sees the download.
+let saveFolder;
 require.cache[modulePath].exports = Object.assign(options => {
   browser = register({
     ...options,
+    getSession: name => {
+      const session = options.getSession(name);
+      if (!session.harnessed) {
+        session.harnessed = true;
+        session.on('will-download', (_event, item) => item.setSavePath(path.join(saveFolder, item.getFilename())));
+      }
+      return session;
+    },
     createView: settings => {
       const view = options.createView(settings);
       view.shown = false;
@@ -50,12 +71,16 @@ require.cache[modulePath].exports = Object.assign(options => {
 (async () => {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-browser-'));
   app.setPath('userData', userData);
+  saveFolder = path.join(userData, 'downloads');
+  await fs.mkdir(saveFolder);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
   const shots = path.join(__dirname, '..', 'screenshots', 'browser');
   await fs.mkdir(shots, { recursive: true });
 
   app.on('browser-window-created', (_, win) => {
+    // Sign-in pop-ups are windows too; only the app's window runs the check.
+    if (win.getParentWindow()) return;
     const js = source => win.webContents.executeJavaScript(source);
     async function until(condition, timeout = 10000) {
       const end = performance.now() + timeout;
@@ -113,6 +138,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         assert.notEqual(page().webContents.session, win.webContents.session);
         await until(() => page().shown);
         await until(async () => JSON.stringify(page().getBounds()) === JSON.stringify(await surfaceBounds('browserPane')));
+        const full0 = page().getBounds();
 
         // Address field and history.
         await js(`const field = browserPane.querySelector('.browser-address'); field.value = '127.0.0.1:${server.address().port}/two';
@@ -136,6 +162,50 @@ require.cache[modulePath].exports = Object.assign(options => {
         await js(`browserPane.querySelector('[data-icon="back"]').click()`);
         await until(async () => (await titleOf('browserPane')) === 'Jov Test');
         await shot('browser-page');
+
+        // Find in page: Ctrl+F in the page opens the block's find row, which counts and steps through matches.
+        page().webContents.focus();
+        page().webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['control'] });
+        await until(() => js(`!browserPane.querySelector('.browser-find').hidden && document.activeElement === browserPane.querySelector('.browser-find-input')`));
+        await js(`{ const input = browserPane.querySelector('.browser-find-input'); input.value = 'needle'; input.dispatchEvent(new Event('input')) }`);
+        const findResult = () => js(`browserPane.querySelector('.browser-find-result').textContent`);
+        await until(async () => (await findResult()) === '1 of 3');
+        await js(`browserPane.querySelector('.browser-find-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+        await until(async () => (await findResult()) === '2 of 3');
+        await js(`browserPane.querySelector('.browser-find-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }))`);
+        await until(async () => (await findResult()) === '1 of 3');
+        await js(`{ const input = browserPane.querySelector('.browser-find-input'); input.value = 'nothing here'; input.dispatchEvent(new Event('input')) }`);
+        await until(async () => (await findResult()) === 'No matches');
+        // The page moves down under the row, and back when it closes.
+        await until(async () => JSON.stringify(page().getBounds()) === JSON.stringify(await surfaceBounds('browserPane')) && page().getBounds().y > full0.y);
+        await js(`browserPane.querySelector('.browser-find-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        await until(() => js(`browserPane.querySelector('.browser-find').hidden`));
+        await until(async () => JSON.stringify(page().getBounds()) === JSON.stringify(full0));
+        // The app's find (Ctrl+Shift+F) goes to the Browser block's row, not the terminal find bar.
+        await js('focusPane(active, browserPane); showFind()');
+        assert.equal(await js(`!browserPane.querySelector('.browser-find').hidden && $('find-bar').hidden`), true);
+        await js(`{ const input = browserPane.querySelector('.browser-find-input'); input.value = 'needle'; input.dispatchEvent(new Event('input')) }`);
+        await until(async () => (await findResult()) === '1 of 3');
+
+        // A download is saved where the dialog says and reported in the status line with Show in Folder.
+        await pageJs(`document.getElementById('download').click()`);
+        await until(() => js(`browserPane.querySelector('.widget-status').textContent.startsWith('Saved file.txt')`));
+        assert.equal(await js(`browserPane.querySelector('.widget-status-action').textContent`), 'Show in Folder');
+        assert.equal(await fs.readFile(path.join(saveFolder, 'file.txt'), 'utf8'), 'downloaded by the Browser block check\n');
+        await shot('browser-find-download');
+
+        // A sign-in pop-up opens its own small window in the same partition, keeps window.opener and shows its host.
+        await pageJs(`document.getElementById('signin').click()`);
+        await until(() => browser.stats().popups === 1);
+        const popup = BrowserWindow.getAllWindows().find(item => item.getParentWindow() === win);
+        assert.ok(popup);
+        await until(() => popup.getTitle() === '127.0.0.1:' + server.address().port + ' \u2014 Sign in');
+        await until(async () => (await pageJs('window.got')) === 'signed-in');
+        assert.equal(popup.webContents.session, page().webContents.session);
+        assert.deepEqual(await popup.webContents.executeJavaScript('[typeof window.jov, typeof require]'), ['undefined', 'undefined']);
+        await wait(300);
+        await fs.writeFile(path.join(shots, 'browser-popup.png'), (await popup.capturePage()).toPNG());
+        win.focus();
 
         // Menus and dialogs cover the page with its picture.
         await js('openPalette()');
@@ -220,6 +290,8 @@ require.cache[modulePath].exports = Object.assign(options => {
         // Turning the setting off closes every page; on again reopens a visible block.
         await js('setBrowserBlocks(false)');
         await until(() => open() === 0);
+        assert.equal(browser.stats().popups, 0);
+        await until(() => popup.isDestroyed());
         await until(async () => (await stateText('browserPane')).includes('Browser blocks are off'));
         await js('setBrowserBlocks(true)');
         await until(() => open() === 1);
@@ -235,7 +307,7 @@ require.cache[modulePath].exports = Object.assign(options => {
           await until(() => open() === 0);
         }
         await until(() => webContents.getAllWebContents().length === baseline, 15000);
-        console.log('PASS browser off by default, turn on, isolation, address and history, blocked file links, window.open, denied permissions, placement, covering, hidden tabs, magnify, app keys, restore when shown, setting off, 20 open/close cycles, themes');
+        console.log('PASS browser off by default, turn on, isolation, address and history, blocked file links, window.open, denied permissions, placement, covering, hidden tabs, magnify, app keys, restore when shown, setting off, 20 open/close cycles, themes, find in page, download, sign-in pop-up');
         win.close();
         server.close();
       } catch (error) {

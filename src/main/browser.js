@@ -3,9 +3,19 @@
 // Browser block: one WebContentsView per open block, laid over the block's area of the window. Pages run
 // in their own persistent partition with no preload, sandboxed and context-isolated, so they cannot reach
 // window.jov, the app's own storage or the jov-media scheme. Views are created only when a block opens a
-// page and only while the Browser block setting is on; closing a block closes its web contents.
+// page and only while the Browser block setting is on; closing a block closes its web contents and its
+// pop-up windows.
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
 const partition = 'persist:jov-browser';
 const maxViews = 8;
+// Sign-in pop-ups (window.open with window features) per block. A pop-up cannot open further windows.
+const maxPopups = 2;
+// Downloads running at once across every block, and finished ones kept for Show in Folder.
+const maxDownloads = 4;
+const keptDownloads = 20;
+const maxFind = 256;
 const commands = new Set(['back', 'forward', 'reload', 'stop', 'focus', 'devtools']);
 // Only writing to the clipboard from a user gesture is allowed; camera, location, notifications, devices,
 // fullscreen and the rest are refused.
@@ -21,19 +31,19 @@ function webUrl(value) {
 
 // JovTerm's own chords keep working while a page has focus: they go to the window instead of the page.
 // The app modifier is Cmd on macOS and Ctrl elsewhere, as in the renderer (`primaryKey`); Ctrl+Tab is Ctrl on
-// every platform. Shift with C, V and F stays with the page (copy, paste, find in page tools).
-const forwardedCodes = /^(Key[PJBNOGSRMDETW]|Digit[1-9]|Arrow(Left|Right|Up|Down))$/;
+// every platform. Shift with C and V stays with the page (copy, paste).
+const forwardedCodes = /^(Key[PJBNOGSRMDETWF]|Digit[1-9]|Arrow(Left|Right|Up|Down))$/;
 
 function primaryHeld(input, platform) {
   return platform === 'darwin' ? Boolean(input.meta) && !input.control : Boolean(input.control) && !input.meta;
 }
 
-// The app modifier with L goes to the block's address field.
+// The app modifier with L goes to the block's address field, and with F to its find row.
 function forwardedKey(input, platform = process.platform) {
   if (input?.type !== 'keyDown' || input.alt) return null;
   if (input.code === 'Tab' && input.control && !input.meta) return { code: 'Tab', shift: Boolean(input.shift) };
   if (!primaryHeld(input, platform)) return null;
-  if (input.code === 'KeyL' && !input.shift) return { code: 'KeyL', shift: false };
+  if ((input.code === 'KeyL' || input.code === 'KeyF') && !input.shift) return { code: input.code, shift: false };
   if (input.shift && forwardedCodes.test(input.code)) return { code: input.code, shift: true };
   return null;
 }
@@ -69,10 +79,28 @@ const zoomFactor = value => {
   return Number.isFinite(factor) && factor >= 0.25 && factor <= 5 ? factor : 1;
 };
 
-function registerBrowser({ handle, send, getWindow, createView, getSession, openExternal, confirm }) {
+// A pop-up's title bar starts with its host, so the page cannot hide where it is.
+function popupTitle(url, title) {
+  const href = webUrl(url);
+  if (!href) return 'Sign-in window';
+  const host = new URL(href).host;
+  const text = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return text && text !== url && text !== href && text !== host ? host + ' — ' + text : host;
+}
+
+// A download's name for the block's status line and the save dialog: no folders, no reserved characters.
+function downloadName(value) {
+  const name = String(value ?? '').replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 200);
+  return name || 'download';
+}
+
+function registerBrowser({ handle, send, getWindow, createView, getSession, openExternal, confirm, downloadsFolder = () => '', showItem = () => {}, windowIcon }) {
   const views = new Map();
+  const downloads = new Map();
   let enabled = false;
   let hardened;
+  // One download's save dialog at a time; a page cannot stack them.
+  let choosing = false;
 
   function prepareSession() {
     if (hardened) return hardened;
@@ -81,12 +109,126 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     hardened.setPermissionCheckHandler((_contents, permission) => allowedPermissions.has(permission));
     hardened.setDevicePermissionHandler?.(() => false);
     hardened.on('will-download', (event, item, contents) => {
-      event.preventDefault();
-      item?.cancel?.();
-      const entry = [...views.values()].find(view => view.contents === contents);
-      if (entry) state(entry, { notice: 'Downloads are not supported in Browser blocks. Open the page in your browser to download.' });
+      const entry = ownerOf(contents);
+      const running = [...downloads.values()].filter(record => record.item).length;
+      if (!entry || choosing || running >= maxDownloads) {
+        event.preventDefault();
+        item?.cancel?.();
+        if (entry) state(entry, { notice: choosing ? 'A download was refused while another one waits for a place to save.' : 'At most ' + maxDownloads + ' downloads can run at once.' });
+        return;
+      }
+      startDownload(entry, item);
     });
     return hardened;
+  }
+
+  function ownerOf(contents) {
+    for (const entry of views.values()) {
+      if (entry.contents === contents) return entry;
+      for (const popup of entry.popups) if (popup.contents === contents) return entry;
+    }
+    return null;
+  }
+
+  // No save path is set, so Electron asks where to save; choosing nothing cancels the download. The block
+  // hears of a download only by id once it has a place: saved paths stay in this process.
+  function startDownload(entry, item) {
+    const record = { id: randomUUID(), block: entry.id, item, name: downloadName(item.getFilename?.()), file: '', state: 'choosing', reported: false, sentAt: 0 };
+    downloads.set(record.id, record);
+    choosing = true;
+    const folder = downloadsFolder();
+    item.setSaveDialogOptions?.({ title: 'Save Download', defaultPath: folder ? path.join(folder, record.name) : record.name });
+    item.on('updated', () => {
+      if (record.state === 'choosing') {
+        choosing = false;
+        record.state = 'progressing';
+        record.name = downloadName(path.basename(item.getSavePath?.() || '') || record.name);
+      }
+      report(record, false);
+    });
+    item.once('done', (_event, done) => {
+      const unchosen = record.state === 'choosing';
+      if (unchosen) choosing = false;
+      record.state = done === 'completed' ? 'completed' : done === 'cancelled' ? 'cancelled' : 'failed';
+      if (record.state === 'completed') {
+        record.file = item.getSavePath?.() || '';
+        record.name = downloadName(path.basename(record.file) || record.name);
+      }
+      // Cancelling the save dialog is the person's own choice, so the block does not report it.
+      if (unchosen && record.state === 'cancelled') downloads.delete(record.id);
+      else report(record, true);
+      record.item = null;
+      prune();
+    });
+  }
+
+  function report(record, force) {
+    const now = Date.now();
+    if (!force && record.reported && now - record.sentAt < 250) return;
+    record.reported = true;
+    record.sentAt = now;
+    const { item } = record;
+    send('browser:download', record.block, {
+      id: record.id, name: record.name, state: record.state,
+      received: Math.max(0, Number(item?.getReceivedBytes?.()) || 0), total: Math.max(0, Number(item?.getTotalBytes?.()) || 0),
+    });
+  }
+
+  function prune() {
+    const finished = [...downloads.values()].filter(record => !record.item);
+    for (const record of finished.slice(0, Math.max(0, finished.length - keptDownloads))) downloads.delete(record.id);
+  }
+
+  // Navigation stays on http(s); a page cannot attach webviews or hold its window open with an unload prompt.
+  function guard(contents) {
+    const block = (event, target) => { if (!webUrl(target)) event.preventDefault(); };
+    contents.on('will-navigate', (event, target) => block(event, event.url ?? target));
+    contents.on('will-redirect', (event, target) => block(event, event.url ?? target));
+    contents.on('will-frame-navigate', event => { if (!webUrl(event.url)) event.preventDefault(); });
+    contents.on('will-attach-webview', event => event.preventDefault());
+    contents.on('will-prevent-unload', event => event.preventDefault());
+  }
+
+  const preferences = () => ({
+    partition, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
+    webviewTag: false, spellcheck: false, safeDialogs: true, navigateOnDragDrop: false,
+    autoplayPolicy: 'document-user-activation-required',
+  });
+
+  // A sign-in pop-up: a small window above JovTerm's, in the same partition with the same limits, so the
+  // page that opened it keeps its window.opener link. It closes with its block.
+  function popupOptions() {
+    return {
+      parent: getWindow(), show: true, autoHideMenuBar: true, minimizable: false, fullscreenable: false,
+      // Sign-in pages expect the web's usual white canvas, whatever the app's theme.
+      backgroundColor: '#ffffff', ...(windowIcon ? { icon: windowIcon } : {}),
+      webPreferences: preferences(),
+    };
+  }
+
+  function adoptPopup(entry, child) {
+    const contents = child.webContents;
+    const popup = { window: child, contents };
+    entry.popups.add(popup);
+    guard(contents);
+    contents.setWindowOpenHandler(({ url: target, disposition }) => {
+      const next = webUrl(target);
+      if (next && disposition === 'background-tab') openExternal(next).catch(() => {});
+      else if (next) contents.loadURL(next).catch(() => {});
+      return { action: 'deny' };
+    });
+    const title = () => { if (!child.isDestroyed()) child.setTitle(popupTitle(contents.getURL(), contents.getTitle())); };
+    contents.on('page-title-updated', event => { event.preventDefault(); title(); });
+    contents.on('did-navigate', title);
+    contents.on('did-navigate-in-page', title);
+    contents.on('before-input-event', (event, input) => {
+      if (input?.type === 'keyDown' && primaryHeld(input, process.platform) && !input.shift && !input.alt && input.code === 'KeyW') {
+        event.preventDefault();
+        child.close();
+      }
+    });
+    child.on('closed', () => entry.popups.delete(popup));
+    title();
   }
 
   function state(entry, extra = {}) {
@@ -105,12 +247,19 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     const entry = views.get(id);
     if (!entry) return;
     views.delete(id);
+    for (const popup of entry.popups) if (!popup.window.isDestroyed()) popup.window.destroy();
+    entry.popups.clear();
     try { getWindow()?.contentView.removeChildView(entry.view); } catch {}
     if (!entry.contents.isDestroyed()) entry.contents.close();
   }
 
+  // Downloads outlive their block, so closing one does not lose a file; turning Browser blocks off,
+  // reloading the window and quitting cancel them.
   function stopAll() {
     for (const id of [...views.keys()]) close(id);
+    for (const record of downloads.values()) record.item?.cancel();
+    downloads.clear();
+    choosing = false;
   }
 
   handle('browser:enable', on => {
@@ -127,35 +276,35 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     const win = getWindow();
     if (!win) throw new Error('The window is closed.');
     prepareSession();
-    const view = createView({
-      webPreferences: {
-        partition, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
-        webviewTag: false, spellcheck: false, safeDialogs: true, navigateOnDragDrop: false,
-        autoplayPolicy: 'document-user-activation-required',
-      },
-    });
+    const view = createView({ webPreferences: preferences() });
     const contents = view.webContents;
-    const entry = { id, view, contents, error: '' };
+    const background = /^#[0-9a-f]{6}$/i.test(options?.background) ? options.background : '';
+    const entry = { id, view, contents, error: '', background, popups: new Set() };
     views.set(id, entry);
-    if (/^#[0-9a-f]{6}$/i.test(options?.background)) view.setBackgroundColor(options.background);
+    if (background) view.setBackgroundColor(background);
     view.setVisible(false);
     win.contentView.addChildView(view);
     contents.setZoomFactor(zoomFactor(options?.zoom));
 
-    const block = (event, target) => { if (!webUrl(target)) event.preventDefault(); };
-    contents.on('will-navigate', (event, target) => block(event, event.url ?? target));
-    contents.on('will-redirect', (event, target) => block(event, event.url ?? target));
-    contents.on('will-frame-navigate', event => { if (!webUrl(event.url)) event.preventDefault(); });
-    // No new windows. A link meant for a new tab opens in this block; Ctrl and middle-click open the system browser.
+    // Closing a block never waits on a page's "Leave site?" prompt.
+    guard(contents);
+    // window.open with window features (a sign-in pop-up) gets a small window. A link meant for a new tab
+    // opens in this block; Ctrl and middle-click open the system browser.
     contents.setWindowOpenHandler(({ url: target, disposition }) => {
       const next = webUrl(target);
+      if (disposition === 'new-window' && (next || target === 'about:blank')) {
+        if (entry.popups.size < maxPopups && getWindow()) return { action: 'allow', overrideBrowserWindowOptions: popupOptions() };
+        state(entry, { notice: 'Close the open pop-up window before the page opens another.' });
+        return { action: 'deny' };
+      }
       if (next && disposition === 'background-tab') openExternal(next).catch(() => {});
       else if (next) contents.loadURL(next).catch(() => {});
       return { action: 'deny' };
     });
-    contents.on('will-attach-webview', event => event.preventDefault());
-    // Closing a block never waits on a page's "Leave site?" prompt.
-    contents.on('will-prevent-unload', event => event.preventDefault());
+    contents.on('did-create-window', child => adoptPopup(entry, child));
+    contents.on('found-in-page', (_event, result) => {
+      send('browser:found', id, { active: Math.max(0, Number(result?.activeMatchOrdinal) || 0), matches: Math.max(0, Number(result?.matches) || 0) });
+    });
     contents.on('did-start-loading', () => { entry.error = ''; state(entry); });
     contents.on('did-stop-loading', () => state(entry));
     contents.on('did-navigate', () => state(entry));
@@ -231,6 +380,32 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     else if (command === 'devtools') contents.openDevTools({ mode: 'detach' });
   }
 
+  // Find in page: `start` begins a search for new text; later requests step through its matches.
+  handle('browser:find', (id, text, options) => {
+    const entry = views.get(id);
+    if (!entry || entry.contents.isDestroyed() || typeof text !== 'string' || !text || text.length > maxFind) return;
+    entry.contents.findInPage(text, { forward: options?.forward !== false, findNext: options?.start === true });
+  });
+
+  handle('browser:find-stop', id => {
+    const entry = views.get(id);
+    if (entry && !entry.contents.isDestroyed()) entry.contents.stopFindInPage('keepSelection');
+  });
+
+  handle('browser:download-cancel', (id, downloadId) => {
+    const record = downloads.get(downloadId);
+    if (record && record.block === id) record.item?.cancel();
+  });
+
+  // Shows a finished download's file, which the person chose in the save dialog, in its folder. Downloads
+  // are never opened from the block.
+  handle('browser:download-show', (id, downloadId) => {
+    const record = downloads.get(downloadId);
+    if (!record || record.block !== id || record.state !== 'completed' || !record.file) return false;
+    showItem(record.file);
+    return true;
+  });
+
   // A picture of the page, shown in its place while app menus and dialogs cover the block.
   handle('browser:snapshot', async id => {
     const entry = views.get(id);
@@ -249,7 +424,14 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
 
   handle('browser:close', id => close(id));
 
-  return { stopAll, stats: () => ({ views: views.size, enabled }) };
+  return {
+    stopAll,
+    stats: () => ({
+      views: views.size, enabled,
+      popups: [...views.values()].reduce((sum, entry) => sum + entry.popups.size, 0),
+      downloads: [...downloads.values()].filter(record => record.item).length,
+    }),
+  };
 }
 
 module.exports = registerBrowser;
@@ -258,3 +440,5 @@ module.exports.forwardedKey = forwardedKey;
 module.exports.pageKey = pageKey;
 module.exports.bounds = bounds;
 module.exports.partition = partition;
+module.exports.popupTitle = popupTitle;
+module.exports.downloadName = downloadName;

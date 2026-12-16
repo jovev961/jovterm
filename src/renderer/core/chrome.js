@@ -480,10 +480,15 @@ function widgetStatus() {
   return {
     element,
     // `action` is an optional [label, handler] button after the text, such as Cancel for a running copy.
+    // Progress updates that keep the same action change the text in place, so the button stays under the pointer.
     set(text, tone = 'notice', action) {
       element.hidden = !text;
       element.dataset.tone = tone;
-      if (action) {
+      const [label, current] = element.children;
+      if (action && element.childElementCount === 2 && current.className === 'widget-status-action' && current.textContent === action[0]) {
+        label.textContent = text;
+        current.onclick = action[1];
+      } else if (action) {
         const control = button(action[0], action[1]);
         control.className = 'widget-status-action';
         element.replaceChildren(uiElement('span', '', text), control);
@@ -696,6 +701,7 @@ const commands = [
   ['Network: Test Reachability…', 'pulse', 'Ping a host or test a port', () => networkCommand('probe')],
   ['Browser: Open Address…', 'globe', 'Ctrl+L in Browser', () => browserCommand('address')],
   ['Browser: Reload', 'refresh', 'F5 in Browser', () => browserCommand('reload')],
+  ['Browser: Find in Page', 'search', 'Ctrl+F in Browser', () => browserCommand('find')],
   ['Open block launcher', 'grid', 'Ctrl+Shift+N', () => openPalette('blocks')],
   ['Switch workspace', 'stack', 'Ctrl+Shift+O', () => openSpaceMenu()],
   ['New workspace', 'plus', '', () => newSpace()],

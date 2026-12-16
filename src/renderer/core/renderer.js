@@ -1070,6 +1070,11 @@ function find(next, incremental = false) {
 }
 
 function showFind() {
+  // A Browser block finds in its page, in its own find row.
+  if (workspaceWidgets.get(active.current)?.record.type === 'browser') {
+    active.current.dispatchEvent(new CustomEvent('browser-command', { detail: 'find' }));
+    return;
+  }
   $('find-bar').hidden = false;
   $('query').focus();
   $('query').select();
