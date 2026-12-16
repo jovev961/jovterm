@@ -119,7 +119,8 @@ require.cache[modulePath].exports = Object.assign(options => {
         // Off by default: not offered, and a restored block explains instead of opening anything.
         assert.equal(await js('settings.browserBlock'), false);
         assert.equal(await js(`widgetBarItems().has('browser')`), false);
-        assert.equal(await js(`$('command-query').value = 'Browser'; paletteMode = 'all'; commandResults().filter(row => String(row[0]).startsWith('Browser:')).length`), 0);
+        // GitHub and Jira offer "Open … in Browser" (the system browser); nothing of the Browser block itself shows.
+        assert.equal(await js(`$('command-query').value = 'Browser'; paletteMode = 'all'; commandResults().filter(([title]) => /^(Browser:|Add Widget: Browser)/.test(title)).length`), 0);
         await js(`window.browserPane = addWidget(active, widgetRecord('browser', browserConfig({ url: '${origin}/' }), executionContext('local'))); 0`);
         await until(async () => (await stateText('browserPane')).includes('Browser blocks are off'));
         await wait(200);
@@ -253,7 +254,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         // The app's chords work while the page has focus: Ctrl+Shift+P opens the palette.
         await js('focusPane(active, browserPane)');
         await until(() => page().webContents.isFocused());
-        page().webContents.sendInputEvent({ type: 'keyDown', keyCode: 'P', modifiers: ['control', 'shift'] });
+        page().webContents.sendInputEvent({ type: 'keyDown', keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control', 'shift'] });
         await until(() => js(`$('palette').open`));
         await js(`$('palette').close()`);
         await until(() => page().shown);
@@ -317,5 +318,5 @@ require.cache[modulePath].exports = Object.assign(options => {
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });

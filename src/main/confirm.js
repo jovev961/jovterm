@@ -2,6 +2,8 @@
 
 // Renderer confirmations go through native dialogs with Cancel focused. The renderer names only a kind and
 // the item; the main process writes the text, so a page cannot word a dialog of its own.
+// Deleted files go to the Recycle Bin on Windows and the Trash elsewhere.
+const bin = process.platform === 'win32' ? 'the Recycle Bin' : 'the Trash';
 const kinds = {
   'delete-command': name => ({ title: 'Delete command', message: 'Delete ' + name + '?', detail: 'Blocks already open keep running. The command leaves the library and the widget bar.', action: 'Delete' }),
   'delete-snippet': name => ({ title: 'Delete snippet', message: 'Delete ' + name + '?', action: 'Delete' }),
@@ -12,6 +14,13 @@ const kinds = {
   'close-workspace': (name, count) => ({
     title: 'Close workspace', message: 'Close ' + name + '?',
     detail: count === 1 ? 'Its running terminal will stop.' : 'Its ' + count + ' running terminals will stop.', action: 'Close Workspace',
+  }),
+  'share-enable': () => ({
+    title: 'Phone access', message: 'Turn on phone access to shared terminals?',
+    detail: 'JovTerm starts a server on this computer and, when Tailscale is running, publishes it to your own tailnet only. ' +
+      'A phone must be paired with a code from Settings → Phone, and sees only the terminals you choose to share. ' +
+      'A terminal shared as "Can type" accepts keystrokes from your paired phones.',
+    action: 'Turn On',
   }),
   'terminal-switch': name => ({
     title: 'Change connection', message: 'Close ' + name + ' and open a shell on the new connection?', detail: 'The running shell and anything it is doing stop.', action: 'Change Connection',
@@ -49,7 +58,7 @@ const kinds = {
     detail: 'Local changes are replaced with the last commit. Files added since then stay on disk as unversioned files.', action: 'Rollback',
   }),
   'git-delete': (name, count) => ({
-    title: 'Delete unversioned files', message: count === 1 ? 'Move ' + name + ' to the Recycle Bin?' : 'Move ' + count + ' unversioned items to the Recycle Bin?',
+    title: 'Delete unversioned files', message: count === 1 ? 'Move ' + name + ' to ' + bin + '?' : 'Move ' + count + ' unversioned items to ' + bin + '?',
     action: 'Delete',
   }),
   'git-accept-yours': (name, count) => ({
@@ -86,6 +95,30 @@ const kinds = {
   'docker-remove-image': name => ({
     title: 'Remove image', message: 'Remove the image ' + name + '?',
     detail: 'An image with several tags loses only this tag. Docker refuses images that containers still use.', action: 'Remove',
+  }),
+  'docker-remove-volume': name => ({
+    title: 'Remove volume', message: 'Remove the volume ' + name + '?',
+    detail: 'Its data is deleted and cannot be recovered. Docker refuses volumes that containers still use.', action: 'Remove',
+  }),
+  'docker-remove-network': name => ({
+    title: 'Remove network', message: 'Remove the network ' + name + '?',
+    detail: 'Docker refuses networks that running containers are attached to.', action: 'Remove',
+  }),
+  'docker-prune-volumes': name => ({
+    title: 'Prune volumes', message: 'Remove every unused volume on ' + name + '?',
+    detail: 'Volumes no container uses are deleted with their data. This cannot be undone.', action: 'Prune',
+  }),
+  'docker-prune-networks': name => ({
+    title: 'Prune networks', message: 'Remove every unused network on ' + name + '?',
+    detail: 'Networks no container is attached to are removed. Docker’s own networks stay.', action: 'Prune',
+  }),
+  'docker-prune-images': name => ({
+    title: 'Prune images', message: 'Remove every dangling image on ' + name + '?',
+    detail: 'Untagged images no container uses are deleted. Tagged images stay.', action: 'Prune',
+  }),
+  'docker-compose-down': name => ({
+    title: 'Compose down', message: 'Stop and remove the Compose project ' + name + '?',
+    detail: 'Its containers and networks are removed; volumes and images stay. Up starts it again from its compose files.', action: 'Down',
   }),
   'github-merge': name => ({
     title: 'Merge pull request', message: 'Merge ' + name + '?',

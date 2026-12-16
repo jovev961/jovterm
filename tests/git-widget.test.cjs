@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { gitChangelists, gitChangelistName, gitChange } = require('../git-widget');
+const { gitChangelists, gitChangelistName, gitChange } = require('../src/renderer/widgets/git/git-widget');
 
 test('saved changelists keep valid unique names and paths, each path once', () => {
   const lists = gitChangelists([

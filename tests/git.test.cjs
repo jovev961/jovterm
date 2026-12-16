@@ -43,7 +43,9 @@ test('commit requests are validated and normalized', () => {
     null, { message: ' ', entries: [{ path: 'a', mode: 'whole' }] }, { message: 'x', entries: [] },
     { message: 'x', entries: [{ path: '../a', mode: 'whole' }] }, { message: 'x', entries: [{ path: 'a', mode: 'patch' }] },
     { message: 'x', entries: [{ path: 'a', mode: 'content' }] }, { message: 'x', push: 'yes', entries: [{ path: 'a', mode: 'whole' }] },
-    { message: 'x', entries: [{ path: 'A', mode: 'whole' }, { path: 'a', mode: 'whole' }] },
+    { message: 'x', entries: [{ path: 'a', mode: 'whole' }, { path: 'a', mode: 'whole' }] },
+    // Paths differing only in case are the same file on Windows.
+    ...(process.platform === 'win32' ? [{ message: 'x', entries: [{ path: 'A', mode: 'whole' }, { path: 'a', mode: 'whole' }] }] : []),
   ]) assert.throws(() => commitRequest(value));
 });
 
@@ -560,16 +562,19 @@ const { branchName, parseRefs } = registerGit;
 test('branch names and ref listings are read safely', () => {
   assert.equal(branchName('fix/login'), true);
   for (const bad of ['', '-x', 'a b', 'a~1', 'a:b', 'a\nb', 'x'.repeat(256)]) assert.equal(branchName(bad), false, bad);
+  // Worktree paths use this platform's absolute form.
+  const repo = process.platform === 'win32' ? 'C:\\repo' : '/repo';
+  const elsewhere = process.platform === 'win32' ? 'C:\\elsewhere' : '/elsewhere';
   const refs = parseRefs({
-    root: 'C:\\repo',
-    heads: ['main\x1forigin/main\x1fahead 2, behind 1\x1f1700000000\x1f*\x1fC:\\repo', 'fix/a\x1f\x1f\x1f1700000001\x1f \x1f', 'old\x1forigin/old\x1fgone\x1f1\x1f \x1f', 'wt\x1f\x1f\x1f1\x1f \x1fC:\\elsewhere'].join('\n'),
+    root: repo,
+    heads: ['main\x1forigin/main\x1fahead 2, behind 1\x1f1700000000\x1f*\x1f' + repo, 'fix/a\x1f\x1f\x1f1700000001\x1f \x1f', 'old\x1forigin/old\x1fgone\x1f1\x1f \x1f', 'wt\x1f\x1f\x1f1\x1f \x1f' + elsewhere].join('\n'),
     remotes: 'origin/HEAD\x1frefs/remotes/origin/main\norigin/main\x1f\norigin/fix/b\x1f\norigin\x1f',
     tags: 'v2\nv1\n',
     reflog: 'checkout: moving from fix/a to main\ncommit: x\ncheckout: moving from main to fix/a\ncheckout: moving from deleted to main',
   });
   assert.deepEqual(refs.local[0], { name: 'main', upstream: 'origin/main', gone: false, ahead: 2, behind: 1, date: 1700000000000, current: true, worktree: null });
   assert.equal(refs.local[2].gone, true);
-  assert.equal(refs.local[3].worktree, 'C:\\elsewhere');
+  assert.equal(refs.local[3].worktree, elsewhere);
   assert.deepEqual(refs.remote, [{ name: 'origin/main', remote: 'origin' }, { name: 'origin/fix/b', remote: 'origin' }]);
   assert.deepEqual(refs.tags, ['v2', 'v1']);
   assert.deepEqual(refs.recent, ['fix/a']);

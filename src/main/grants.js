@@ -1,8 +1,17 @@
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const { realpathSync } = require('node:fs');
+const { pathKey } = require('./util');
 
 const maxRoots = 64;
+
+// Access checks compare real paths, so a grant is stored with its links resolved. On macOS /tmp and /var
+// are links into /private, and a folder chosen through them must still match its own contents.
+function realPath(target) {
+  const resolved = path.resolve(target);
+  try { return realpathSync.native(resolved); } catch { return resolved; }
+}
 
 // Tracks the local folders the renderer may read or write.
 // Roots come from native pickers and are persisted by the main process.
@@ -35,15 +44,15 @@ class Grants {
   }
 
   addRoot(directory) {
-    const resolved = path.resolve(directory);
-    this.roots = [resolved, ...this.roots.filter(item => item.toLowerCase() !== resolved.toLowerCase())].slice(0, maxRoots);
+    const resolved = realPath(directory);
+    this.roots = [resolved, ...this.roots.filter(item => pathKey(item) !== pathKey(resolved))].slice(0, maxRoots);
     this.persist();
     return resolved;
   }
 
   addFile(filename) {
-    const resolved = path.resolve(filename);
-    this.files = [resolved, ...this.files.filter(item => item.toLowerCase() !== resolved.toLowerCase())].slice(0, maxRoots);
+    const resolved = realPath(filename);
+    this.files = [resolved, ...this.files.filter(item => pathKey(item) !== pathKey(resolved))].slice(0, maxRoots);
     this.persist();
     return resolved;
   }
@@ -61,7 +70,7 @@ class Grants {
   // Resolves symbolic links before checking so a link cannot escape a granted folder.
   async check(target, allowFile = false) {
     const real = await fs.realpath(target);
-    if (!this.rootFor(real) && !(allowFile && this.files.some(item => item.toLowerCase() === real.toLowerCase()))) throw new Error('JovTerm does not have access to this location. Choose the folder with Browse first.');
+    if (!this.rootFor(real) && !(allowFile && this.files.some(item => pathKey(item) === pathKey(real)))) throw new Error('JovTerm does not have access to this location. Choose the folder with Browse first.');
     return real;
   }
 }

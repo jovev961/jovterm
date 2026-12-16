@@ -355,5 +355,5 @@ function checkBudgets(report) {
       win.close();
     });
   });
-  require(path.join(root, 'main.js'));
+  require(path.join(root, 'src', 'main', 'app.js'));
 })().catch(error => { console.error(error); app.exit(1); });

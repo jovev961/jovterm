@@ -1,0 +1,141 @@
+/* JovTerm on a phone. Graphite in dark mode and Porcelain in light mode, from the desktop tokens in style.css. */
+:root {
+  color-scheme: dark;
+  --bg: #16171c; --panel: #1c1d23; --chrome: #0d0e12; --surface: #22242b;
+  --edge: #2a2c34; --line: #3a3c47; --fg: #ecedf3; --muted: #a9adbd; --accent: #bdc6ff; --danger: #f3a19a;
+  --on-accent: #151722;
+  --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --radius: 8px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f9f9fc; --panel: #f0f1f6; --chrome: #e2e4ec; --surface: #ffffff;
+    --edge: #d3d7e3; --line: #c3c8d8; --fg: #252937; --muted: #505971; --accent: #444e98; --danger: #973c36;
+    --on-accent: #ffffff;
+  }
+}
+/* Powerline and Nerd Font prompt symbols, bundled with the app as on the desktop. */
+@font-face { font-family: "JovTerm Symbols"; src: url("/symbols.ttf") format("truetype"); font-display: swap; unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+  font: 15px/1.4 var(--ui); -webkit-text-size-adjust: 100%;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+button { font: inherit; color: inherit; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.bar {
+  display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px;
+  background: var(--chrome); border-bottom: 1px solid var(--edge); flex: none;
+}
+.bar h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon {
+  min-width: 40px; height: 36px; padding: 0 8px; border: 1px solid var(--edge); border-radius: var(--radius);
+  background: var(--surface); font-size: 15px;
+}
+#back { font-size: 24px; line-height: 1; border: 0; background: transparent; min-width: 32px; padding: 0 4px; }
+.badge {
+  padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--surface); color: var(--muted); border: 1px solid var(--edge); white-space: nowrap;
+}
+.badge[data-mode="type"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#list-view { padding: 16px; overflow: auto; }
+.message { margin: 4px 0 16px; color: var(--muted); }
+.message[data-tone="error"] { color: var(--danger); }
+.shares { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.shares button {
+  display: grid; gap: 2px; width: 100%; padding: 12px 14px; text-align: left;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius);
+}
+.shares button:active { background: var(--surface); }
+.shares strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shares small { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#terminal-view { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+/* The terminal keeps the desktop's columns and rows; the phone pans across it and can pinch to zoom. */
+.screen { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; padding: 6px; background: var(--bg); }
+.screen .xterm { display: inline-block; }
+/* Swipes scroll the history here; xterm's own scrollbar would only cover the right edge of the rows. */
+.screen .xterm-scrollable-element > .scrollbar { display: none; }
+/* The desktop's background behind a shared terminal, fitted, turned and dimmed as on the desktop. */
+#terminal-view { isolation: isolate; }
+.backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; container-type: size; background: var(--look-chrome, var(--chrome)); pointer-events: none; }
+.backdrop[hidden] { display: none; }
+.backdrop > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: center / cover no-repeat; }
+.backdrop[data-fit="contain"] > * { object-fit: contain; background-size: contain; }
+.backdrop[data-fit="center"] > * { object-fit: none; background-size: auto; }
+.backdrop[data-fit="tile"] > div { background: 0 0 / auto repeat; }
+.backdrop[data-rotate="180"] > * { rotate: 180deg; }
+.backdrop:is([data-rotate="90"], [data-rotate="270"]) > * { inset: auto; left: 50%; top: 50%; width: 100cqh; height: 100cqw; translate: -50% -50%; rotate: 90deg; }
+.backdrop[data-rotate="270"] > * { rotate: -90deg; }
+.backdrop::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--look-chrome) var(--look-dim, 0%), transparent); }
+#terminal-view.with-look .screen { background: var(--look-bg); }
+/* Readable: a phone shows a small slice of a wide picture behind small text, so it is blurred and the fill is kept strong. */
+#terminal-view[data-bg="readable"] .backdrop > * { filter: blur(16px) saturate(1.15); scale: 1.12; }
+#terminal-view.with-backdrop .xterm-viewport { background: transparent !important; }
+#terminal-view.with-backdrop .screen { background: color-mix(in srgb, var(--look-bg) var(--look-alpha), transparent); }
+.view-tools {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px; overflow-x: auto; flex: none;
+  background: var(--chrome); border-bottom: 1px solid var(--edge);
+}
+.view-tools[hidden] { display: none; }
+.view-tools output { min-width: 44px; text-align: center; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.view-tools .icon { flex: none; }
+#view[aria-expanded="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+/* Full screen: the terminal takes the page; the key row stays for typing. */
+body.immersive .bar, body.immersive .view-tools { display: none; }
+.exit-full {
+  position: absolute; top: 8px; right: 8px; z-index: 3; width: 38px; height: 38px; border-radius: 999px;
+  border: 1px solid var(--edge); background: color-mix(in srgb, var(--surface) 80%, transparent); font-size: 18px;
+}
+.zoom-level {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 3; padding: 8px 14px;
+  border-radius: 999px; background: color-mix(in srgb, var(--surface) 90%, transparent); border: 1px solid var(--line);
+  font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.latest {
+  position: absolute; right: 14px; bottom: 14px; z-index: 2; height: 36px; padding: 0 14px; border-radius: 999px;
+  background: var(--accent); color: var(--on-accent); border: 0; font-weight: 600; box-shadow: 0 4px 14px #0006;
+}
+.state {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; margin: 0; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); color: var(--muted);
+}
+
+.keys {
+  display: flex; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: var(--chrome); border-top: 1px solid var(--edge); overflow-x: auto; flex: none;
+}
+.keys button {
+  flex: none; min-width: 44px; height: 38px; padding: 0 10px; border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--edge); font-family: ui-monospace, Menlo, monospace; font-size: 14px;
+}
+.keys button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+
+/* A short screen (a phone on its side): the terminal gets the height. The header and the key row share one
+   compact row at the bottom, the title gives way, and the home-indicator margin is halved. */
+@media (orientation: landscape) and (max-height: 520px) {
+  body.in-terminal {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "tools tools" "main main" "bar keys";
+    background: var(--chrome);
+  }
+  body.in-terminal > main { grid-area: main; background: var(--bg); }
+  body.in-terminal > .view-tools { grid-area: tools; padding-block: 4px; }
+  body.in-terminal > .bar {
+    grid-area: bar; min-height: 0; gap: 6px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom) / 2);
+    border-bottom: 0; border-top: 1px solid var(--edge);
+  }
+  body.in-terminal:has(#keys[hidden]) > .bar { grid-column: 1 / -1; }
+  body.in-terminal > .bar h1 { display: none; }
+  body.in-terminal:has(#keys[hidden]) > .bar h1 { display: block; font-size: 14px; }
+  body.in-terminal > .keys { grid-area: keys; gap: 4px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom) / 2); }
+  body.in-terminal .icon, body.in-terminal .keys button { height: 32px; min-width: 38px; }
+  body.in-terminal #back { min-width: 28px; }
+  .view-tools .icon { height: 30px; }
+}

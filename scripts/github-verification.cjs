@@ -15,7 +15,9 @@ const { app, dialog, protocol } = require('electron');
 protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,MacWebContentsOcclusion');
+// App shortcuts use Cmd on macOS and Ctrl elsewhere (primaryKey in chrome.js).
+const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
 
 const hour = 3600 * 1000;
 const ago = ms => new Date(Date.now() - ms).toISOString();
@@ -369,7 +371,7 @@ function git(cwd, ...args) {
 
         // gh is missing: install hint and a Retry that looks again.
         await until(async () => (await stateText()).includes('GitHub CLI not found'));
-        assert.match(await stateText(), /winget install --id GitHub\.cli/);
+        assert.match(await stateText(), process.platform === 'win32' ? /winget install --id GitHub\.cli/ : /brew install gh/);
         await shot('github-missing');
         mode = 'noauth';
         await press('Retry');
@@ -424,7 +426,7 @@ function git(cwd, ...args) {
         await review(`Array.from(view.querySelectorAll('.github-review-line[data-kind=del] .github-review-add'))[0].click()`);
         await until(() => review('Boolean(view.querySelector(".github-review-composer textarea"))'));
         await review(`(() => { const box = view.querySelector('.github-review-composer textarea'); box.value = 'Keep a named export?'; box.dispatchEvent(new Event('input'));
-          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); })()`);
+          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ${primary}: true, bubbles: true })); })()`);
         await until(async () => (await statusText()).includes('Commented on line 2'));
         const posted = ran.filter(item => item.args.includes('--method=POST')).at(-1);
         assert.deepEqual(posted.args, ['api', '--hostname=github.com', '--method=POST', 'repos/octo/shop/pulls/40/comments', '--input=-']);
@@ -477,7 +479,7 @@ function git(cwd, ...args) {
         // A comment goes on standard input; Ctrl+Enter posts it.
         await until(() => js('Boolean(githubPane.querySelector(".github-comment-box"))'));
         await js(`{ const box = githubPane.querySelector('.github-comment-box'); box.value = 'Added the test --repo=x'; box.dispatchEvent(new Event('input'));
-          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); }`);
+          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ${primary}: true, bubbles: true })); }`);
         await until(async () => (await statusText()).includes('Commented on #40'));
         assert.deepEqual([last('pr comment').args, last('pr comment').input], [['pr', 'comment', '40', '--repo=github.com/octo/shop', '--body-file=-'], 'Added the test --repo=x']);
 
@@ -513,7 +515,7 @@ function git(cwd, ...args) {
         await until(async () => (await rows()).length === 4);
 
         // New Pull Request: the form starts from the last commit and the upstream branch.
-        await key('ctrlKey: true, altKey: true', 'n');
+        await key(primary + ': true, altKey: true', 'n');
         await until(() => js('Boolean(githubPane.querySelector(".github-form input[name=github-pr-title]"))'));
         assert.equal(await js('githubPane.querySelector(".github-form input").value'), 'Keep the return URL after sign-in');
         assert.match(await js('githubPane.querySelector(".github-form-branch").textContent'), /Merge feature\/login into the base branch/);
@@ -738,7 +740,7 @@ function git(cwd, ...args) {
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });
 
 // A git process on the scripted host can still hold the folder for a moment; a leftover temporary folder is harmless.

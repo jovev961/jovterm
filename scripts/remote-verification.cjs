@@ -38,6 +38,7 @@ const host = {
   ],
   tick: 0,
   events: new Set(),
+  stats: new Set(),
 };
 const launched = [];
 const ran = [];
@@ -80,6 +81,11 @@ function dockerReply(args) {
   if (verb === 'stop' && row) { [row.state, row.status] = ['exited', 'Exited (0) 1 second ago']; changed(); return row.id; }
   if (verb === 'start' && row) { [row.state, row.status] = ['running', 'Up 1 second']; changed(); return row.id; }
   if (verb === 'rm' && row) { host.containers.splice(host.containers.indexOf(row), 1); changed(); return row.id; }
+  if (verb === 'compose' && args[1] === '-p') {
+    for (const item of host.containers.filter(value => value.compose === args[2])) [item.state, item.status] = args.at(-1) === 'stop' ? ['exited', 'Exited (0) 1 second ago'] : ['running', 'Up 1 second'];
+    changed();
+    return '';
+  }
   throw new Error('fake host: unexpected docker ' + args.join(' '));
 }
 
@@ -116,7 +122,7 @@ function launch(args) {
   child.stderr = new EventEmitter();
   let input = '';
   let closed = false;
-  const close = code => { if (closed) return; closed = true; host.events.delete(child); setImmediate(() => child.emit('close', code)); };
+  const close = code => { if (closed) return; closed = true; host.events.delete(child); host.stats.delete(child); setImmediate(() => child.emit('close', code)); };
   const out = text => setImmediate(() => { if (!closed) child.stdout.emit('data', Buffer.from(text)); });
   child.kill = () => close(null);
   child.stdin = Object.assign(new EventEmitter(), {
@@ -150,6 +156,15 @@ function launch(args) {
     const dockerArgs = list.slice(4);
     ran.push(dockerArgs.join(' '));
     if (dockerArgs[0] === 'events') { host.events.add(child); return; }
+    if (dockerArgs[0] === 'stats') {
+      // Like the real CLI, a frame about every second.
+      host.stats.add(child);
+      const frame = () => out(host.containers.filter(item => item.state === 'running').map((item, index) => JSON.stringify({ ID: item.id, Name: item.name, CPUPerc: (index + 2.5) + '%', MemUsage: (64 + index * 32) + 'MiB / 15.5GiB', MemPerc: '0.4%', NetIO: '2MB / 1MB', BlockIO: '0B / 0B', PIDs: '7' })).join('\n') + '\n');
+      frame();
+      const timer = setInterval(frame, 500);
+      child.once('close', () => clearInterval(timer));
+      return;
+    }
     try { out(dockerReply(dockerArgs)); setTimeout(() => close(0), 5); } catch (error) { child.stderr.emit('data', Buffer.from(error.message)); close(1); }
   });
   return child;
@@ -239,6 +254,17 @@ let profile;
         assert.equal(prompts[0], 'Remove the container grafana on build-box?');
         await until(`dockerPane.querySelector('.pane-meta').textContent === '3 running · 3 total'`, 'removed on host');
 
+        // Usage arrives through one stats stream on the host; Compose actions run there too.
+        await until(() => host.stats.size === 1 && docker.stats().usageReaders === 1, 'one remote stats reader');
+        await until(`[...dockerPane.querySelectorAll('.docker-row:not([hidden])')].some(row => row.textContent.includes('api') && row.textContent.includes('2.5%') && row.textContent.includes('64MiB'))`, 'remote usage');
+        await js(`dockerPane.querySelector('.docker-row[data-kind="group"]').click()`);
+        await until(`dockerPane.querySelector('.docker-detail-head strong').textContent === 'shop'`, 'project details');
+        await js(`[...dockerPane.querySelectorAll('.docker-actions button')].find(node => node.textContent === 'Stop').click()`);
+        await until(`dockerPane.querySelector('.pane-meta').textContent === '0 running · 3 total'`, 'compose stop on host');
+        assert.ok(ran.includes('compose -p shop stop'), ran.join('\n'));
+        await js(`[...dockerPane.querySelectorAll('.docker-actions button')].find(node => node.textContent === 'Start').click()`);
+        await until(`dockerPane.querySelector('.pane-meta').textContent === '3 running · 3 total'`, 'compose start on host');
+
         // Open Shell runs docker exec through ssh on the host, in a terminal beside the block.
         await js(`[...dockerPane.querySelectorAll('.docker-row:not([hidden])')].find(row => row.textContent.includes('api')).click()`);
         await js(`[...dockerPane.querySelectorAll('button')].find(node => node.textContent === 'Open Shell').click()`);
@@ -291,7 +317,7 @@ let profile;
 
         // Closing the blocks releases the leases, the readers and the host.
         for (const name of ['monitorPane', 'processPane', 'dockerPane']) { await js('closePane(active, ' + name + '); 0'); await wait(150); }
-        await until(() => monitoring.remoteStats().hosts === 0 && docker.stats().engines <= 1 && host.events.size === 0, 'released readers');
+        await until(() => monitoring.remoteStats().hosts === 0 && docker.stats().engines <= 1 && host.events.size === 0 && host.stats.size === 0, 'released readers');
         await until(() => sshExec.stats().hosts === 0, 'released host');
 
         // A host without the Docker CLI, and one without /proc, say so in the block.
@@ -314,7 +340,7 @@ let profile;
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });
 
 app.on('quit', () => {

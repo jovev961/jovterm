@@ -487,13 +487,19 @@ function parseJson(stdout) {
   try { return JSON.parse(String(stdout).replace(/^﻿/, '')); } catch { throw new Error('The Atlassian CLI returned an unexpected answer.'); }
 }
 
-// Where acli is commonly put on Windows, for one installed after JovTerm started (PATH is read at start).
-function installPaths(env) {
+// Where acli is commonly put, for one installed after JovTerm started (PATH is read at start): the Store, winget
+// and scoop on Windows; Homebrew and user folders elsewhere.
+function installPaths(env, platform = process.platform) {
   const list = [];
-  if (env.LOCALAPPDATA) {
-    list.push(path.join(env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'acli.exe'), path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'acli.exe'), path.join(env.LOCALAPPDATA, 'Programs', 'acli', 'acli.exe'));
+  if (platform === 'win32') {
+    const join = path.win32.join;
+    if (env.LOCALAPPDATA) {
+      list.push(join(env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'acli.exe'), join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'acli.exe'), join(env.LOCALAPPDATA, 'Programs', 'acli', 'acli.exe'));
+    }
+    if (env.USERPROFILE) list.push(join(env.USERPROFILE, 'scoop', 'shims', 'acli.exe'), join(env.USERPROFILE, 'bin', 'acli.exe'));
+  } else {
+    for (const directory of util.posixToolDirectories(env)) list.push(path.posix.join(directory, 'acli'));
   }
-  if (env.USERPROFILE) list.push(path.join(env.USERPROFILE, 'scoop', 'shims', 'acli.exe'), path.join(env.USERPROFILE, 'bin', 'acli.exe'));
   return [...new Set(list)];
 }
 

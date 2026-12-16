@@ -2,10 +2,10 @@
   "name": "jovterm",
   "version": "0.3.0",
   "private": true,
-  "main": "main.js",
+  "main": "src/main/app.js",
   "scripts": {
     "start": "electron .",
-    "check": "node --check main.js && node --check preload.js && node --check chrome.js && node --check spaces.js && node --check commands.js && node --check projects.js &&node --check file-widgets.js && node --check git-diff.js && node --check git-diff-view.js && node --check git-merge-view.js && node --check git-branches.js && node --check git-graph.js && node --check git-log.js && node --check git-stash.js && node --check git-rebase.js && node --check git-setup.js && node --check git-push.js && node --check git-widget.js && node --check docker-widget.js && node --check ssh-widget.js && node --check serial-widget.js && node --check browser-widget.js && node --check network-widget.js && node --check github-widget.js && node --check github-review.js && node --check jira-rich.js && node --check jira-picker.js && node --check jira-board.js && node --check jira-widget.js && node --check src/main/jira.js && node --check scripts/jira-verification.cjs && node --check src/main/network.js && node --check src/main/network-data.js && node --check src/main/github.js && node --check scripts/network-verification.cjs && node --check scripts/github-verification.cjs && node --check src/main/browser.js && node --check src/main/ssh-config.js && node --check src/main/files.js && node --check src/main/file-content.js && node --check src/main/sftp.js && node --check src/main/askpass.js && node --check src/main/ssh-prompt.js && node --check src/main/ssh-exec.js && node --check scripts/fake-ssh-git.cjs && node --check src/main/askpass-helper.js && node --check scripts/fake-sftp-server.cjs && node --check src/main/grants.js && node --check widgets.js && node --check renderer.js && node --check scripts/performance.cjs && node --check scripts/widget-verification.cjs && node --check monitoring.js && node --check src/main/metrics.js && node --check src/main/remote-metrics.js && node --check src/main/helper.js && node --check scripts/monitoring-verification.cjs && node --check src/main/terminal.js && node --check src/main/backgrounds.js && node --check src/main/media-links.js && node --check src/main/updates.js && node --check src/main/confirm.js && node --check src/main/notify.js && node --check attention.js && node --check src/main/git.js && node --check src/main/docker.js && node --check src/main/serial.js && node --check scripts/performance-summary.cjs && node --check scripts/shell-verification.cjs && node --check scripts/ui-captures.cjs && node --check scripts/attention-verification.cjs && node --check scripts/git-verification.cjs && node --check scripts/docker-verification.cjs && node --check scripts/sftp-verification.cjs && node --check scripts/git-ssh-verification.cjs && node --check scripts/ssh-hosts-verification.cjs && node --check scripts/remote-verification.cjs && node --check scripts/serial-verification.cjs && node --check scripts/browser-verification.cjs",
+    "check": "node scripts/check.cjs",
     "test": "node --test \"tests/*.test.cjs\"",
     "verify:widgets": "electron scripts/widget-verification.cjs",
     "benchmark": "electron scripts/performance.cjs",
@@ -24,17 +24,24 @@
     "verify:sftp": "electron scripts/sftp-verification.cjs",
     "verify:git-ssh": "electron scripts/git-ssh-verification.cjs",
     "verify:remote": "electron scripts/remote-verification.cjs",
+    "verify:share": "electron scripts/share-verification.cjs",
     "icon": "electron scripts/make-icon.cjs",
     "dist": "electron-builder --win nsis",
-    "pack": "electron-builder --win dir"
+    "pack": "electron-builder --win dir",
+    "postinstall": "node scripts/fix-pty.cjs",
+    "capture:macos": "electron scripts/macos-captures.cjs",
+    "dist:mac": "electron-builder --mac dmg zip --arm64",
+    "pack:mac": "electron-builder --mac dir --arm64"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-serialize": "^0.14.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
     "electron-updater": "^6.8.11",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "electron": "45.5.0",
@@ -52,42 +59,10 @@
     },
     "files": [
       "package.json",
-      "main.js",
-      "preload.js",
-      "index.html",
-      "style.css",
-      "widgets.js",
-      "chrome.js",
-      "spaces.js",
-      "commands.js",
-      "projects.js",
-      "monitoring.js",
-      "file-widgets.js",
-      "attention.js",
-      "git-diff.js",
-      "git-diff-view.js",
-      "git-merge-view.js",
-      "git-branches.js",
-      "git-graph.js",
-      "git-log.js",
-      "git-stash.js",
-      "git-rebase.js",
-      "git-setup.js",
-      "git-push.js",
-      "git-widget.js",
-      "docker-widget.js",
-      "ssh-widget.js",
-      "serial-widget.js",
-      "browser-widget.js",
-      "network-widget.js",
-      "github-widget.js",
-      "jira-rich.js",
-      "jira-picker.js",
-      "jira-board.js",
-      "jira-widget.js",
-      "renderer.js",
+      "src/**",
+      "share/**",
       "assets/**",
-      "src/main/**",
+      "shell-integration/**",
       "LICENSE"
     ],
     "asar": false,
@@ -112,6 +87,32 @@
       "shortcutName": "JovTerm",
       "artifactName": "JovTerm-Setup-${version}.exe"
     },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "JovTerm-${version}-${arch}.${ext}"
+    },
+    "dmg": {
+      "artifactName": "JovTerm-${version}-${arch}.${ext}",
+      "writeUpdateInfo": false
+    },
     "publish": [
       {
         "provider": "github",
@@ -119,7 +120,8 @@
         "repo": "jovterm",
         "releaseType": "release"
       }
-    ]
+    ],
+    "afterPack": "scripts/after-pack.cjs"
   },
   "license": "MIT",
   "repository": {

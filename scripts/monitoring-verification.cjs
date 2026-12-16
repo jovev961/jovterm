@@ -154,5 +154,5 @@ require.cache[modulePath].exports = options => {
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });

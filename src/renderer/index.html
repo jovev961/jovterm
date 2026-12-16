@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data: jov-media:; media-src jov-media:">
+<title>JovTerm</title>
+<link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+<header class="titlebar">
+  <div class="brand" translate="no" role="img" aria-label="JovTerm"><span class="brand-mark" data-icon="brand"></span></div>
+  <div id="space-tabs" role="tablist" aria-label="Workspaces"></div>
+  <div class="tab-tools">
+    <button id="space-add" data-icon="plus" title="New workspace" aria-label="New workspace"></button>
+    <button id="space-switch" data-icon="chevron" popovertarget="space-menu" title="All workspaces (Ctrl+Shift+O)" aria-label="All workspaces"></button>
+  </div>
+  <div class="drag-space"></div>
+</header>
+<div id="space-menu" class="popup" popover aria-label="Workspaces"></div>
+<div id="launcher" class="popup" popover aria-label="New terminal profile"></div>
+<div id="project-menu" class="popup" popover aria-label="Projects"></div>
+<div id="project-options" class="popup" popover role="menu" aria-label="Project actions"></div>
+<div id="widget-bar-menu" class="popup" popover role="menu" aria-label="Widget bar item actions"></div>
+<div id="widget-menu" class="popup" popover role="menu" aria-label="Widget actions"></div>
+<div id="tab-menu" class="popup" popover role="menu" aria-label="Tab actions"></div>
+<div id="space-tab-menu" class="popup" popover role="menu" aria-label="Workspace actions"></div>
+<a class="skip" href="#workspace">Focus terminal area</a>
+<div class="shell">
+  <div class="canvas">
+    <nav class="tab-strip" aria-label="Tabs">
+      <div id="tabs" role="tablist" aria-label="Tabs"></div>
+      <div class="tab-tools">
+        <button id="add" data-icon="plus" title="New tab (Ctrl+Shift+T)" aria-label="New tab"></button>
+        <button id="profile-menu" data-icon="chevron" popovertarget="launcher" title="New terminal profile" aria-label="New terminal profile"></button>
+      </div>
+    </nav>
+    <form id="find-bar" hidden role="search" autocomplete="off">
+      <span data-icon="search"></span>
+      <input id="query" name="query" type="search" spellcheck="false" maxlength="256" placeholder="Find in active terminal…" aria-label="Find in active terminal">
+      <span id="find-result" role="status"></span>
+      <button id="find-prev" data-icon="up" type="button" title="Previous match" aria-label="Previous match"></button>
+      <button data-icon="down" type="submit" title="Next match" aria-label="Next match"></button>
+      <button id="find-close" data-icon="close" type="button" title="Close search" aria-label="Close search"></button>
+    </form>
+    <main id="workspace" tabindex="-1" aria-label="Workspace blocks"></main>
+  </div>
+  <nav id="widget-bar" class="widget-bar" aria-label="Widgets">
+    <ul id="widget-items"></ul>
+    <div class="widget-bar-tools">
+      <button id="find" data-icon="search" title="Find in terminal (Ctrl+Shift+F)" aria-label="Find in terminal"></button>
+      <button id="commands" data-icon="command" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"></button>
+      <button id="settings" data-icon="settings" title="Settings" aria-label="Settings"></button>
+    </div>
+  </nav>
+</div>
+<footer id="status-bar" aria-label="Session status">
+  <span id="session-status"></span>
+  <div class="status-location"><span id="cwd-status"></span><span id="branch-status" hidden></span></div>
+  <span id="grid-status" title="Terminal columns × rows" aria-label="Terminal dimensions" hidden></span>
+</footer>
+<output id="status" role="status" hidden></output>
+<div id="backdrop" aria-hidden="true"></div>
+<div id="update-notice" class="notice" role="status" hidden><span></span><button class="primary" type="button">Restart to Update</button><button type="button" data-icon="close" title="Later" aria-label="Dismiss update notice"></button></div>
+<div id="chrome-tooltip" popover="manual" aria-hidden="true"></div>
+<dialog id="palette" closedby="any" aria-label="Command palette">
+  <div class="palette-input"><span data-icon="command"></span><input id="command-query" name="command" type="search" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-list" aria-label="Search commands" placeholder="Search commands…"><kbd>Esc</kbd></div>
+  <div id="command-list" role="listbox" aria-label="Commands"></div>
+  <p id="command-empty" class="empty" role="status" hidden>No matching commands.</p>
+  <p id="command-hint" class="palette-hint" hidden><kbd>Enter</kbd> or click inserts. <kbd>Ctrl+Enter</kbd> or Ctrl+click inserts and runs.</p>
+</dialog>
+<dialog id="project-dialog" class="sheet library" aria-labelledby="project-heading" aria-describedby="project-description">
+  <form id="project-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="project-heading">Projects</h2><p id="project-description">Saved folders that open in their own workspace.</p></div>
+      <button type="button" data-dismiss="project-dialog" data-icon="close" title="Close" aria-label="Close projects"></button>
+    </header>
+    <div class="library-body">
+      <div class="library-side">
+        <button id="project-new" class="library-new" type="button"><span data-icon="plus"></span>New project</button>
+        <jov-list id="project-list" aria-label="Saved projects" data-empty="No projects yet."></jov-list>
+      </div>
+      <div class="sheet-fields">
+        <div class="row"><label for="project-folder">Folder</label><div class="field-row"><input id="project-folder" name="project-folder" class="mono" spellcheck="false" maxlength="4096" placeholder="D:\Work\shop…"><button id="project-browse" type="button">Browse…</button></div></div>
+        <label class="row">Name <input id="project-name" name="project-name" maxlength="48" placeholder="Named after the folder…"></label>
+        <label class="row">Icon <select id="project-icon" name="project-icon"></select></label>
+        <label class="row">Color <select id="project-color" name="project-color"></select></label>
+        <label class="row">On click, open <select id="project-open" name="project-open"></select></label>
+        <p class="form-note">Link saved commands and snippets to a project in their own dialogs. File Explorer needs the folder chosen with Browse once.</p>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button id="project-delete" class="danger" type="button">Delete</button>
+      <output id="project-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="project-dialog">Close</button>
+      <button class="primary" type="submit">Save Project</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="saved-command-dialog" class="sheet library" aria-labelledby="saved-command-heading" aria-describedby="saved-command-description">
+  <form id="saved-command-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="saved-command-heading">Saved commands</h2><p id="saved-command-description">One-line commands that run in their own block.</p></div>
+      <button type="button" data-dismiss="saved-command-dialog" data-icon="close" title="Close" aria-label="Close saved commands"></button>
+    </header>
+    <div class="library-body">
+      <div class="library-side">
+        <button id="saved-command-new" class="library-new" type="button"><span data-icon="plus"></span>New command</button>
+        <jov-list id="saved-command-list" aria-label="Saved commands" data-empty="No saved commands yet."></jov-list>
+      </div>
+      <div class="sheet-fields">
+        <label class="row">Name <input id="saved-command-name" name="saved-command-name" maxlength="48" placeholder="Dev server…"></label>
+        <label class="row">Command <input id="saved-command-text" name="saved-command-text" class="mono" spellcheck="false" maxlength="2000" placeholder="npm run dev…"></label>
+        <label class="row">Run on <select id="saved-command-host" name="saved-command-host"></select></label>
+        <div class="row" id="saved-command-container-row"><label for="saved-command-container">Container</label><div class="field-row"><input id="saved-command-container" name="saved-command-container" class="mono" spellcheck="false" maxlength="128" list="saved-command-containers" placeholder="None: run on the host itself" aria-describedby="saved-command-container-hint"><select id="saved-command-container-shell" name="saved-command-container-shell" aria-label="Container shell"></select></div><small id="saved-command-container-hint" class="row-hint">Runs the command with docker exec in this running container.</small><datalist id="saved-command-containers"></datalist></div>
+        <label class="row" id="saved-command-shell-row">Shell <select id="saved-command-profile" name="saved-command-profile"></select></label>
+        <div class="row" id="saved-command-folder-row"><label for="saved-command-folder">Folder</label><div class="field-row"><input id="saved-command-folder" name="saved-command-folder" class="mono" spellcheck="false" maxlength="4096" placeholder="Project or current folder…"><button id="saved-command-browse" type="button">Browse…</button></div></div>
+        <label class="row">Project <select id="saved-command-project" name="saved-command-project"></select></label>
+        <label class="row">Icon <select id="saved-command-icon" name="saved-command-icon"></select></label>
+        <label class="row switch-row"><span>Show in widget bar<small>Adds a button that runs this command.</small></span><input id="saved-command-bar" name="saved-command-bar" type="checkbox" role="switch"></label>
+        <label class="row switch-row"><span>Run when a workspace reopens<small>Otherwise the block waits for Run.</small></span><input id="saved-command-autorun" name="saved-command-autorun" type="checkbox" role="switch"></label>
+        <p class="form-note">Commands are saved as plain text on this computer. Leave out passwords and tokens.</p>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button id="saved-command-delete" class="danger" type="button">Delete</button>
+      <output id="saved-command-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="saved-command-dialog">Close</button>
+      <button class="primary" type="submit">Save Command</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="snippet-dialog" class="sheet library" aria-labelledby="snippet-heading" aria-describedby="snippet-description">
+  <form id="snippet-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="snippet-heading">Snippets</h2><p id="snippet-description">Text you insert into the focused terminal.</p></div>
+      <button type="button" data-dismiss="snippet-dialog" data-icon="close" title="Close" aria-label="Close snippets"></button>
+    </header>
+    <div class="library-body">
+      <div class="library-side">
+        <button id="snippet-new" class="library-new" type="button"><span data-icon="plus"></span>New snippet</button>
+        <jov-list id="snippet-list" aria-label="Saved snippets" data-empty="No snippets yet."></jov-list>
+      </div>
+      <div class="sheet-fields">
+        <label class="row">Name <input id="snippet-name" name="snippet-name" maxlength="48" placeholder="Tail web logs…"></label>
+        <div class="row stacked"><label for="snippet-text">Text</label><textarea id="snippet-text" name="snippet-text" class="mono" rows="6" spellcheck="false" maxlength="8000" placeholder="docker logs --tail 100 -f web…"></textarea></div>
+        <label class="row">Project <select id="snippet-project" name="snippet-project"></select></label>
+        <p class="form-note">Snippets are saved as plain text on this computer. Leave out passwords and tokens.</p>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button id="snippet-delete" class="danger" type="button">Delete</button>
+      <output id="snippet-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="snippet-dialog">Close</button>
+      <button class="primary" type="submit">Save Snippet</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="workspace-dialog" class="sheet library" aria-labelledby="workspace-heading" aria-describedby="workspace-description">
+  <form id="workspace-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="workspace-heading">Workspaces</h2><p id="workspace-description">Save the current tabs and blocks as a layout you can reopen.</p></div>
+      <button type="button" data-dismiss="workspace-dialog" data-icon="close" title="Close" aria-label="Close workspaces"></button>
+    </header>
+    <div class="library-body">
+      <div class="library-side">
+        <button id="workspace-new" class="library-new" type="button"><span data-icon="plus"></span>Current layout</button>
+        <jov-list id="workspace-list" aria-label="Saved workspaces" data-empty="No saved workspaces yet."></jov-list>
+      </div>
+      <div class="sheet-fields">
+        <label class="row">Name <input id="workspace-name" name="workspace-name" maxlength="48" required></label>
+        <label class="row">Icon <select id="workspace-icon" name="workspace-icon"></select></label>
+        <label class="row">Color <select id="workspace-color" name="workspace-color"></select></label>
+        <p class="form-note">Saving stores the current layout under this name. Shells start fresh when a workspace opens.</p>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button id="workspace-delete" class="danger" type="button">Delete</button>
+      <output id="workspace-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="workspace-dialog">Close</button>
+      <button id="workspace-open" type="button">Open as New Tabs</button>
+      <button class="primary" type="submit">Save Current Layout</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="ssh-dialog" class="sheet library" aria-labelledby="ssh-heading" aria-describedby="ssh-description">
+  <form id="ssh-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="ssh-heading">SSH profiles</h2><p id="ssh-description">OpenSSH handles keys and passwords. Nothing secret is stored.</p></div>
+      <button type="button" data-dismiss="ssh-dialog" data-icon="close" title="Close" aria-label="Close SSH profiles"></button>
+    </header>
+    <div class="library-body">
+      <div class="library-side">
+        <button id="ssh-new" class="library-new" type="button"><span data-icon="plus"></span>New profile</button>
+        <jov-list id="ssh-list" aria-label="Saved SSH profiles" data-empty="No profiles yet."></jov-list>
+      </div>
+      <div class="sheet-fields">
+        <label class="row">Name <input id="ssh-name" spellcheck="false" name="ssh-name" maxlength="48" required></label>
+        <label class="row">Host or alias <input id="ssh-host" class="mono" spellcheck="false" name="ssh-host" maxlength="253" required placeholder="server.example or alias…"></label>
+        <label class="row">Username <input id="ssh-user" class="mono" spellcheck="false" name="ssh-user" maxlength="128" placeholder="OpenSSH default"></label>
+        <label class="row">Port <input id="ssh-port" class="mono short" name="ssh-port" type="number" min="1" max="65535" placeholder="22"></label>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button id="ssh-delete" class="danger" type="button">Delete</button>
+      <button id="ssh-hosts" type="button" title="Open the SSH Hosts block">Open as Block</button>
+      <output id="ssh-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="ssh-dialog">Close</button>
+      <button type="submit">Save</button>
+      <button id="ssh-connect" class="primary" type="button">Connect</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="rename-dialog" class="sheet compact" closedby="any" aria-labelledby="rename-heading">
+  <form id="rename-form" autocomplete="off">
+    <header class="sheet-head">
+      <div><h2 id="rename-heading">Rename tab</h2></div>
+      <button type="button" data-dismiss="rename-dialog" data-icon="close" title="Close" aria-label="Close"></button>
+    </header>
+    <div class="sheet-fields">
+      <label class="row stacked">Name <input id="tab-name" name="tab-name" maxlength="40" required></label>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" data-dismiss="rename-dialog">Close</button>
+      <button class="primary" type="submit">Rename</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="link-dialog" class="sheet" closedby="any" aria-labelledby="link-heading" aria-describedby="link-description">
+  <form id="link-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="link-heading">Background from link</h2><p id="link-description">Paste a link to an image, a video, or a Pinterest pin.</p></div>
+      <button type="button" data-dismiss="link-dialog" data-icon="close" title="Close" aria-label="Close"></button>
+    </header>
+    <div class="sheet-fields">
+      <label class="row stacked">Link <input id="link-url" name="link-url" class="mono" type="url" spellcheck="false" maxlength="4096" placeholder="https://www.pinterest.com/pin/…" required></label>
+      <label class="row">Use for <select id="link-target" name="link-target"><option value="all">All tabs</option><option value="tab">This tab</option></select></label>
+      <p class="form-note">The file is downloaded once and kept on this computer. Pinterest compresses uploads, so a pin that links to its creator can offer a sharper original. Video sites other than direct links and Pinterest need yt-dlp installed.</p>
+    </div>
+    <footer class="sheet-foot">
+      <output id="link-status" class="form-status" role="status"></output>
+      <button id="link-original" type="button" hidden>Try Original</button>
+      <button id="link-cancel" type="button">Close</button>
+      <button id="link-submit" class="primary" type="submit">Download</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="backgrounds-dialog" class="sheet backgrounds" closedby="any" aria-labelledby="backgrounds-heading" aria-describedby="backgrounds-description">
+  <header class="sheet-head">
+    <div><h2 id="backgrounds-heading">Saved backgrounds</h2><p id="backgrounds-description">Images and videos you added stay on this PC until you delete them.</p></div>
+    <button type="button" data-dismiss="backgrounds-dialog" data-icon="close" title="Close" aria-label="Close saved backgrounds"></button>
+  </header>
+  <div class="sheet-fields">
+    <ul id="backgrounds-list" class="backgrounds-list" aria-label="Saved backgrounds"></ul>
+    <p id="backgrounds-empty" class="backgrounds-empty" hidden>No saved backgrounds yet. Add one from a link or a file.</p>
+  </div>
+  <footer class="sheet-foot">
+    <output id="backgrounds-summary" class="form-status"></output>
+    <button id="backgrounds-link" type="button">From Link…</button>
+    <button id="backgrounds-choose" type="button">Choose File…</button>
+    <button type="button" data-dismiss="backgrounds-dialog">Close</button>
+  </footer>
+</dialog>
+<dialog id="preferences" class="sheet" closedby="any" aria-labelledby="settings-title" aria-describedby="settings-description">
+  <header class="sheet-head">
+    <div><h2 id="settings-title">Settings</h2><p id="settings-description">Changes apply right away and are saved on this computer.</p></div>
+    <button type="button" data-dismiss="preferences" data-icon="close" title="Close settings" aria-label="Close settings"></button>
+  </header>
+  <div class="settings-layout">
+    <nav class="settings-nav" aria-label="Settings categories">
+      <button data-settings="appearance">Appearance</button><button data-settings="terminal">Terminal</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
+    </nav>
+    <div class="settings-content">
+      <section data-setting-page="appearance"><h3>Appearance</h3>
+        <label>Theme <select id="theme" name="theme"><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></label>
+        <label>Accent <select id="accent" name="accent"><option value="">Theme default</option><option value="teal">Teal</option><option value="violet">Violet</option></select></label>
+        <label><span>Show widget bar</span><input id="show-rail" name="show-rail" type="checkbox" role="switch"></label>
+        <label><span>Show status bar</span><input id="show-status" name="show-status" type="checkbox" role="switch"></label>
+        <label><span>Show directory in status bar</span><input id="show-cwd" name="show-cwd" type="checkbox" role="switch"></label>
+        <label><span>Show terminal dimensions in status bar</span><input id="show-grid" name="show-grid" type="checkbox" role="switch"></label>
+        <h4>Background</h4>
+        <div class="setting-row"><span>Image or video<small id="background-name">None. Tabs can also choose their own from the tab menu.</small></span><span class="setting-controls"><button id="background-clear" type="button">Remove</button><button id="background-library" type="button">Saved…</button><button id="background-link" type="button">From Link…</button><button id="background-choose" type="button">Choose…</button></span></div>
+        <label>Fit <select id="background-fit" name="background-fit"><option value="cover">Fill</option><option value="contain">Fit</option><option value="center">Center</option><option value="tile">Tile</option></select></label>
+        <label><span>Rotate<small>Turns the background showing now, for files saved sideways.</small></span><select id="background-rotate" name="background-rotate"><option value="0">None</option><option value="90">90° right</option><option value="180">180°</option><option value="270">90° left</option></select></label>
+        <label><span>Block background<small>Only the fill behind text. Text and icons stay solid.</small></span><span class="range"><input id="background-opacity" name="background-opacity" type="range" min="0" max="100" step="1"><output id="background-opacity-value" for="background-opacity"></output></span></label>
+        <label><span>Dim image</span><span class="range"><input id="background-dim" name="background-dim" type="range" min="0" max="80" step="1"><output id="background-dim-value" for="background-dim"></output></span></label>
+        <label><span>Blur behind blocks<small>Uses more GPU, most of all with video.</small></span><input id="background-blur" name="background-blur" type="checkbox" role="switch"></label>
+      </section>
+      <section data-setting-page="terminal" hidden><h3>Terminal</h3>
+        <label>Default shell <select id="profile" name="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="wsl">WSL</option></select></label>
+        <label><span>Reopen workspaces at launch</span><input id="restore-session" name="restore-session" type="checkbox" role="switch"></label>
+        <label>Font family <select id="font-family" name="font-family"><option value="Cascadia Mono">Cascadia Mono</option><option value="Consolas">Consolas</option><option value="Cascadia Code">Cascadia Code</option><option value="Lucida Console">Lucida Console</option></select></label>
+        <label>Font size <input id="font" name="font" type="number" min="10" max="32" step="1"></label>
+        <label>Cursor <select id="cursor" name="cursor"><option value="block">Block</option><option value="bar">Bar</option><option value="underline">Underline</option></select></label>
+        <label><span>Copy on select<small>Copies the selection to the clipboard when you release the mouse.</small></span><input id="copy-on-select" name="copy-on-select" type="checkbox" role="switch"></label>
+        <label><span>Right-click paste<small>Right-click pastes the clipboard, or copies the selection if there is one. Hold Shift in programs that use the mouse.</small></span><input id="right-click-paste" name="right-click-paste" type="checkbox" role="switch"></label>
+        <h4>Notifications</h4>
+        <label><span>Desktop notifications<small>When a block needs attention and is out of sight or the window is in the background. Tabs and workspaces always show a badge.</small></span><input id="notify-desktop" name="notify-desktop" type="checkbox" role="switch"></label>
+        <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
+        <label><span>Long commands<small>Notify when a command at the prompt runs at least this long, in shells that report their folder at each prompt.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
+      </section>
+      <section data-setting-page="connections" hidden><h3>Library</h3><div class="settings-actions"><button id="settings-projects">Manage Projects</button><button id="settings-commands">Manage Commands</button><button id="settings-snippets">Manage Snippets</button><button id="settings-workspaces">Manage Workspaces</button><button id="settings-ssh">Manage SSH Profiles</button></div>
+        <h4>Blocks</h4>
+        <label><span>Browser blocks<small>Open web pages in a block. Pages run in a separate web process with their own cookies and storage, and use more memory.</small></span><input id="browser-block" name="browser-block" type="checkbox" role="switch"></label>
+      </section>
+      <section data-setting-page="phone" hidden><h3>Phone</h3>
+        <label><span>Phone access<small>Watch and type into terminals you share, from your iPhone or iPad, through Tailscale on your own tailnet. Nothing is shared until you choose Share to Phone in a terminal's header.</small></span><input id="phone-access" name="phone-access" type="checkbox" role="switch"></label>
+        <div class="setting-row"><span>Tailscale<small id="phone-tailscale">Off.</small></span><span class="setting-controls"><button id="phone-serve" type="button" hidden>Enable Serve…</button><button id="phone-refresh" type="button">Check Again</button><button id="phone-pair" class="primary" type="button">Pair a Phone…</button></span></div>
+        <div id="phone-code" class="phone-code" hidden><canvas id="phone-qr" role="img" aria-label="Pairing code"></canvas><div><p id="phone-code-note"></p><code id="phone-url"></code><small id="phone-expiry"></small></div></div>
+        <h4>Paired devices</h4><ul id="phone-devices" class="phone-list"></ul>
+        <h4>Recent activity</h4><ul id="phone-activity" class="phone-list phone-log"></ul>
+      </section>
+      <section data-setting-page="shortcuts" hidden><h3>Keyboard shortcuts</h3><dl id="shortcut-list"></dl></section>
+      <section data-setting-page="about" hidden><h3>About</h3>
+        <div class="setting-row"><span>JovTerm<small id="app-version">Version</small></span><span class="setting-controls"><button id="open-repo" type="button">GitHub</button></span></div>
+        <div class="setting-row"><span>Updates<small id="update-state">Not checked yet.</small></span><span class="setting-controls"><button id="update-check" type="button">Check for Updates</button><button id="update-install" class="primary" type="button" hidden>Restart to Update</button></span></div>
+        <label><span>Check for updates automatically<small>At launch and every six hours. An update installs only when you restart or quit.</small></span><input id="auto-update" name="auto-update" type="checkbox" role="switch"></label>
+        <div class="setting-row"><span>License<small>MIT. The bundled symbols font is from Nerd Fonts under its own license.</small></span></div>
+      </section>
+    </div>
+  </div>
+</dialog>
+<script src="../../node_modules/@xterm/xterm/lib/xterm.js" defer></script>
+<script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js" defer></script>
+<script src="../../node_modules/@xterm/addon-search/lib/addon-search.js" defer></script>
+<script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js" defer></script>
+<script src="../../node_modules/@xterm/addon-serialize/lib/addon-serialize.js" defer></script>
+<script src="core/widgets.js" defer></script>
+<script src="core/chrome.js" defer></script>
+<script src="core/spaces.js" defer></script>
+<script src="core/attention.js" defer></script>
+<script src="core/commands.js" defer></script>
+<script src="core/projects.js" defer></script>
+<script src="widgets/monitoring.js" defer></script>
+<script src="widgets/file-widgets.js" defer></script>
+<script src="widgets/git/git-diff.js" defer></script>
+<script src="widgets/git/git-diff-view.js" defer></script>
+<script src="widgets/git/git-merge-view.js" defer></script>
+<script src="widgets/git/git-branches.js" defer></script>
+<script src="widgets/git/git-graph.js" defer></script>
+<script src="widgets/git/git-log.js" defer></script>
+<script src="widgets/git/git-stash.js" defer></script>
+<script src="widgets/git/git-rebase.js" defer></script>
+<script src="widgets/git/git-setup.js" defer></script>
+<script src="widgets/git/git-push.js" defer></script>
+<script src="widgets/git/git-widget.js" defer></script>
+<script src="widgets/docker-widget.js" defer></script>
+<script src="widgets/ssh-widget.js" defer></script>
+<script src="widgets/serial-widget.js" defer></script>
+<script src="widgets/browser-widget.js" defer></script>
+<script src="widgets/network-widget.js" defer></script>
+<script src="widgets/github/github-widget.js" defer></script>
+<script src="widgets/github/github-review.js" defer></script>
+<script src="widgets/jira/jira-rich.js" defer></script>
+<script src="widgets/jira/jira-picker.js" defer></script>
+<script src="widgets/jira/jira-board.js" defer></script>
+<script src="widgets/jira/jira-widget.js" defer></script>
+<script src="core/phone.js" defer></script>
+<script src="core/renderer.js" defer></script>
+</html>

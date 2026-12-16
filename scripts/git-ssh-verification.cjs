@@ -227,7 +227,7 @@ require.cache[gitPath].exports = Object.assign((...args) => (gitService = regist
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });
 
 // Best effort: a git or ssh child that is still exiting can hold the folder for a moment on Windows.

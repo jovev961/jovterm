@@ -117,7 +117,7 @@ test('only http and https addresses are web addresses', () => {
 });
 
 test('the app keeps its chords while a page has focus', () => {
-  const key = (code, extra) => forwardedKey({ type: 'keyDown', code, control: true, shift: true, ...extra });
+  const key = (code, extra) => forwardedKey({ type: 'keyDown', code, control: true, shift: true, ...extra }, 'win32');
   assert.deepEqual(key('KeyP'), { code: 'KeyP', shift: true });
   assert.deepEqual(key('Digit3'), { code: 'Digit3', shift: true });
   assert.deepEqual(key('Tab', { shift: false }), { code: 'Tab', shift: false });
@@ -129,11 +129,31 @@ test('the app keeps its chords while a page has focus', () => {
   assert.equal(key('KeyP', { shift: false }), null);
   assert.equal(key('KeyP', { type: 'keyUp' }), null);
   assert.equal(key('KeyP', { alt: true }), null);
-  assert.equal(pageKey({ type: 'keyDown', code: 'ArrowLeft', alt: true }), 'back');
-  assert.equal(pageKey({ type: 'keyDown', code: 'ArrowRight', alt: true }), 'forward');
-  assert.equal(pageKey({ type: 'keyDown', code: 'F5' }), 'reload');
-  assert.equal(pageKey({ type: 'keyDown', code: 'KeyR', control: true }), 'reload');
-  assert.equal(pageKey({ type: 'keyDown', code: 'KeyR', control: true, shift: true }), null);
+  assert.equal(key('KeyP', { meta: true }), null);
+  const win = (code, extra) => pageKey({ type: 'keyDown', code, ...extra }, 'win32');
+  assert.equal(win('ArrowLeft', { alt: true }), 'back');
+  assert.equal(win('ArrowRight', { alt: true }), 'forward');
+  assert.equal(win('F5'), 'reload');
+  assert.equal(win('KeyR', { control: true }), 'reload');
+  assert.equal(win('KeyR', { control: true, shift: true }), null);
+  assert.equal(win('KeyR', { meta: true }), null);
+});
+
+test('on macOS the app chords use Cmd, and Ctrl+Tab stays Ctrl', () => {
+  const key = (code, extra) => forwardedKey({ type: 'keyDown', code, meta: true, shift: true, ...extra }, 'darwin');
+  assert.deepEqual(key('KeyP'), { code: 'KeyP', shift: true });
+  assert.deepEqual(key('KeyL', { shift: false }), { code: 'KeyL', shift: false });
+  assert.deepEqual(key('KeyF', { shift: false }), { code: 'KeyF', shift: false });
+  assert.equal(key('KeyF', { meta: false, control: true, shift: false }), null, 'Ctrl+F belongs to the page on macOS');
+  assert.equal(key('KeyC'), null);
+  assert.equal(key('KeyP', { meta: false, control: true }), null, 'Ctrl+Shift+P belongs to the page on macOS');
+  assert.deepEqual(key('Tab', { meta: false, control: true, shift: false }), { code: 'Tab', shift: false });
+  assert.equal(key('Tab', { shift: false }), null, 'Cmd+Tab is the system app switcher');
+  const mac = (code, extra) => pageKey({ type: 'keyDown', code, ...extra }, 'darwin');
+  assert.equal(mac('KeyR', { meta: true }), 'reload');
+  assert.equal(mac('KeyR', { control: true }), null);
+  assert.equal(mac('ArrowLeft', { alt: true }), 'back');
+  assert.equal(mac('F5'), 'reload');
 });
 
 test('view bounds are whole pixels inside the window', () => {
@@ -235,7 +255,7 @@ test('page state and keys reach the block', async () => {
   contents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://ads.invalid/', false);
   assert.equal(sent.length, count, 'aborted and subframe failures are ignored');
   let prevented = false;
-  contents.emit('before-input-event', { preventDefault: () => { prevented = true; } }, { type: 'keyDown', code: 'KeyP', control: true, shift: true });
+  contents.emit('before-input-event', { preventDefault: () => { prevented = true; } }, { type: 'keyDown', code: 'KeyP', shift: true, ...(process.platform === 'darwin' ? { meta: true } : { control: true }) });
   assert.ok(prevented);
   assert.ok(win.focused);
   assert.deepEqual(sent.at(-1), ['browser:key', id(1), 'KeyP', true]);
@@ -437,7 +457,7 @@ test('clearing browsing data needs confirmation', async () => {
 
 // browser-widget.js is a classic renderer script; its pure helpers are evaluated on their own.
 const context = vm.createContext({ URL });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../browser-widget.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/widgets/browser-widget.js'), 'utf8'), context);
 
 test('saved browser config is validated', () => {
   const config = value => JSON.parse(JSON.stringify(context.browserConfig(value)));
