@@ -184,7 +184,7 @@ const browser = registerBrowser({
   openExternal: url => shell.openExternal(url),
   downloadsFolder: () => app.getPath('downloads'),
   showItem: file => shell.showItemInFolder(file),
-  windowIcon: path.join(__dirname, 'assets', 'jovterm.png'),
+  windowIcon: path.join(__dirname, '..', '..', 'assets', 'jovterm.png'),
 });
 // Jira block: the Atlassian CLI (acli), which keeps the sign-in. Attachment previews read images with the
 // Browser block partition's Atlassian sign-in; the session is opened on the first preview request.
