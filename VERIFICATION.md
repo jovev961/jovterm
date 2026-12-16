@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Block header overflow (2026-12-16)
+
+`npm run check`, `npm test`, `npm run verify:github`, `npm run verify:docker` and `npm run verify:jira` (four runs in a row) passed. Benchmarks were not run (on request only).
+
+- A scripted run put the GitHub block beside a terminal at window widths of 1300, 900, 760 and 640 px. At every width the header fits and Close stays visible. At 1300 nothing moves. At 900 only the view switcher folds and every tool stays. At 760 and 640 the switcher folds and tools move, from the left, into ⋯. The More menu lists the moved tools, the view dropdown lists all four views, and choosing Issues from it switches the view. At 640 px Docker moves Pull, Build and Connection; Jira folds its switcher and moves three tools; Git and Network fit without changes. Closing the block released its header observers.
+- `verify:jira` failed in two of three runs with this change (and passed in four on `main`): a card dragged right after another move was ignored. The Jira board emptied its rows when the same board reloaded after a move, so a drop during that reload found no card. The board now keeps its rows while the same board, sprint and filter reload, and clears them only when one of those changes; the suite then passed four runs in a row.
+
+Captures in `screenshots/header-overflow/`: GitHub at each width ([900](screenshots/header-overflow/github-900.png), [640, Porcelain](screenshots/header-overflow/github-640-light.png)), the [view dropdown](screenshots/header-overflow/github-view-menu.png), the [More menu](screenshots/header-overflow/github-more-menu.png), and Docker, Jira, Git and Network at 640 px.
+
 ## Browser block: find in page, downloads and sign-in pop-ups (2026-12-15)
 
 `npm run check`, `npm test` (243 tests, all pass) and `npm run verify:browser` passed. Benchmarks were not run (on request only).

@@ -346,13 +346,30 @@ function uiSwitch(label, checked, onChange, hint) {
 
 // A segmented control: one pressed button per choice. Arrow keys move between choices, Home and End
 // jump; choosing calls onChange with the value. `set(value)` changes it without calling onChange.
+// A narrow header shows only a switcher's chosen view; choosing it lists the others.
+function showSegmentedMenu(element, anchor) {
+  const rows = [...element.children].map(node => {
+    const on = node.getAttribute('aria-pressed') === 'true';
+    const row = actionRow('check', node.textContent.trim() || node.getAttribute('aria-label') || node.dataset.tooltip || '', () => node.click());
+    if (!on) row.querySelector('.icon').style.visibility = 'hidden';
+    if (on) row.setAttribute('aria-current', 'true');
+    return row;
+  });
+  const bounds = anchor.getBoundingClientRect();
+  showMenu($('header-menu'), rows, bounds.left, bounds.bottom + 4);
+}
+
 function uiSegmented(label, options, selected, onChange) {
   const element = uiElement('div', 'ui-segmented');
   element.setAttribute('role', 'group');
   element.setAttribute('aria-label', label);
   const buttons = options.map(([value, text, title]) => {
-    const node = button(text, () => { if (element.value !== value) { set(value); onChange(value); } }, title || text);
+    const node = button(text, () => {
+      if (element.value !== value) { set(value); onChange(value); }
+      else if (element.hasAttribute('data-compact')) showSegmentedMenu(element, node);
+    }, title || text);
     node.dataset.value = value;
+    node.append(icon('down'));
     return node;
   });
   function set(value) {
@@ -395,8 +412,90 @@ function paneTools(pane) {
   if (!tools) {
     tools = uiElement('div', 'pane-tools');
     pane.querySelector('.pane-actions').prepend(tools);
+    fitHeader(pane);
   }
   return tools;
+}
+
+// A header that runs out of room moves its block's tool buttons, from the left, into a More menu, then shows
+// only the chosen view of its view switcher, with the others in a dropdown. Split, magnify and close stay.
+// One resize observer serves every header; a mutation observer per header refits when a tool is shown or
+// hidden. Widths are read once per fit, so dragging a divider does not lay the header out repeatedly.
+const headerWatchers = new Map();
+const headerSizes = new ResizeObserver(entries => {
+  for (const entry of entries) layoutHeader(entry.target);
+});
+
+function fitHeader(pane) {
+  const bar = pane.querySelector('.pane-bar');
+  if (!bar || headerWatchers.has(bar)) return;
+  const more = toolButton('options', 'More actions', () => showHeaderMenu(bar, more));
+  more.classList.add('pane-more');
+  more.setAttribute('aria-haspopup', 'menu');
+  paneTools(pane).append(more);
+  const watcher = new MutationObserver(() => layoutHeader(bar));
+  watcher.observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
+  headerWatchers.set(bar, watcher);
+  headerSizes.observe(bar);
+}
+
+function releaseHeader(pane) {
+  const bar = pane.querySelector('.pane-bar');
+  headerWatchers.get(bar)?.disconnect();
+  headerWatchers.delete(bar);
+  if (bar) headerSizes.unobserve(bar);
+}
+
+function layoutHeader(bar) {
+  const tools = bar.querySelector('.pane-tools');
+  const more = tools?.querySelector('.pane-more');
+  if (!more) return;
+  if (tools.lastElementChild !== more) tools.append(more);
+  const buttons = [...tools.children].filter(node => node !== more && node.matches('button'));
+  const switcher = bar.querySelector(':scope > .ui-segmented');
+  for (const node of buttons) node.removeAttribute('data-overflow');
+  switcher?.removeAttribute('data-compact');
+  // Measured once with the More button showing. Only data attributes change here; the watcher looks at
+  // `hidden`, so a fit never triggers another.
+  more.setAttribute('data-needed', '');
+  const moreWidth = more.offsetWidth + 1;
+  let excess = bar.scrollWidth - bar.clientWidth;
+  if (!bar.clientWidth || excess - moreWidth <= 0) {
+    more.removeAttribute('data-needed');
+    return;
+  }
+  const shown = buttons.filter(node => !node.hidden && node.offsetWidth);
+  const widths = shown.map(node => node.offsetWidth + 1);
+  const others = switcher ? [...switcher.children].filter(node => node.getAttribute('aria-pressed') !== 'true') : [];
+  const spare = others.reduce((sum, node) => sum + node.offsetWidth + 2, 0) - 16;
+  // When moving every tool would not be enough, the switcher folds first, so the tools that still fit stay.
+  if (switcher && spare > 0 && excess > widths.reduce((sum, width) => sum + width, 0)) {
+    switcher.setAttribute('data-compact', '');
+    excess -= spare;
+    if (excess - moreWidth <= 0) {
+      more.removeAttribute('data-needed');
+      return;
+    }
+  }
+  shown.forEach((node, index) => {
+    if (excess <= 0) return;
+    if (node.contains(document.activeElement)) more.focus({ preventScroll: true });
+    node.setAttribute('data-overflow', '');
+    excess -= widths[index];
+  });
+}
+
+function showHeaderMenu(bar, more) {
+  const rows = [...bar.querySelectorAll('.pane-tools > button[data-overflow]')].filter(node => !node.hidden).map(node => {
+    const label = node.getAttribute('aria-label') || node.dataset.tooltip || node.textContent.trim();
+    const pressed = node.getAttribute('aria-pressed') === 'true' || node.getAttribute('aria-expanded') === 'true';
+    const row = actionRow(node.dataset.icon || 'options', label, () => node.click(), pressed ? 'On' : undefined);
+    row.disabled = node.disabled;
+    return row;
+  });
+  if (!rows.length) return;
+  const bounds = more.getBoundingClientRect();
+  showMenu($('header-menu'), rows, bounds.left, bounds.bottom + 4);
 }
 
 function toolButton(name, label, action, pressed) {
@@ -1444,7 +1543,7 @@ function initChrome() {
   });
   // Menus share keyboard movement: arrows wrap, Home and End jump, and a letter moves to the next row
   // that starts with it. Closing a menu returns focus to where it was opened from.
-  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu')]) {
+  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu'), $('header-menu')]) {
     menu.onkeydown = event => {
       const rows = [...menu.querySelectorAll('button:not(:disabled)')];
       const index = rows.indexOf(document.activeElement);
