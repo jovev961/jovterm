@@ -1,5 +1,4 @@
 const glyphs = {
-  brand: '<rect x="3.5" y="3.5" width="7" height="17" rx="1.6" fill="currentColor" stroke="none"/><rect x="12.5" y="3.5" width="8" height="7.5" rx="1.6" fill="currentColor" stroke="none" opacity=".4"/><rect x="12.5" y="13" width="8" height="7.5" rx="1.6" fill="currentColor" stroke="none" opacity=".62"/>',
   terminal: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="m6 8 2 2-2 2m4 0h4"/>',
   powershell: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
   pwsh: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
@@ -253,13 +252,11 @@ function renderTerminalColorsPreview() {
   );
 }
 
-// The icon the taskbar or Dock shows now. Pictures load from main the first time Settings opens.
+// The title bar and Settings show the icon the taskbar or Dock shows now. The pictures come from main once.
 let appIconPreviews;
 let appIconShown = ['dark', ''];
 function renderAppIconPreview(theme, accent) {
   appIconShown = [theme, accent];
-  const image = $('app-icon-preview');
-  if (!image || !$('preferences').open) return;
   if (!appIconPreviews) {
     appIconPreviews = window.jov.appIconPreviews().then(previews => {
       appIconPreviews = previews || {};
@@ -269,8 +266,10 @@ function renderAppIconPreview(theme, accent) {
   }
   if (appIconPreviews instanceof Promise) return;
   const source = appIconPreviews[`${theme}-${accent || 'default'}`];
-  if (source) image.src = source;
-  image.hidden = !source;
+  for (const image of [$('brand-icon'), $('app-icon-preview')]) {
+    if (source && image.getAttribute('src') !== source) image.src = source;
+    image.hidden = !source;
+  }
 }
 let commandIndex = 0;
 let paletteMode = 'all';
