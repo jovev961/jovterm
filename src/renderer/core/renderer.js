@@ -349,14 +349,14 @@ function paneFrame(tab, title, symbol) {
   magnify.classList.add('pane-magnify');
   const actions = document.createElement('div');
   actions.className = 'pane-actions';
-  actions.append(
-    iconButton('split', 'Split right', () => { focusPane(tab, pane, false); splitActive('horizontal'); }),
-    iconButton('below', 'Split below', () => { focusPane(tab, pane, false); splitActive('vertical'); }),
-    magnify,
-    iconButton('close', 'Close block', () => closePane(tab, pane)),
-  );
+  const splitRight = iconButton('split', 'Split right', () => { focusPane(tab, pane, false); splitActive('horizontal'); });
+  const splitBelow = iconButton('below', 'Split below', () => { focusPane(tab, pane, false); splitActive('vertical'); });
+  // A narrow header moves the splits into its More menu before the block's own tools.
+  splitRight.dataset.overflowOrder = splitBelow.dataset.overflowOrder = '1';
+  actions.append(splitRight, splitBelow, magnify, iconButton('close', 'Close block', () => closePane(tab, pane)));
   bar.append(heading, actions);
   pane.append(bar);
+  fitHeader(pane);
   pane.addEventListener('focusin', () => focusPane(tab, pane, false));
   pane.addEventListener('pointerdown', () => focusPane(tab, pane, false));
   return pane;

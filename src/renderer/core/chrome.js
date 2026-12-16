@@ -346,13 +346,30 @@ function uiSwitch(label, checked, onChange, hint) {
 
 // A segmented control: one pressed button per choice. Arrow keys move between choices, Home and End
 // jump; choosing calls onChange with the value. `set(value)` changes it without calling onChange.
+// A narrow header shows only a switcher's chosen view; choosing it lists the others.
+function showSegmentedMenu(element, anchor) {
+  const rows = [...element.children].map(node => {
+    const on = node.getAttribute('aria-pressed') === 'true';
+    const row = actionRow('check', node.textContent.trim() || node.getAttribute('aria-label') || node.dataset.tooltip || '', () => node.click());
+    if (!on) row.querySelector('.icon').style.visibility = 'hidden';
+    if (on) row.setAttribute('aria-current', 'true');
+    return row;
+  });
+  const bounds = anchor.getBoundingClientRect();
+  showMenu($('header-menu'), rows, bounds.left, bounds.bottom + 4);
+}
+
 function uiSegmented(label, options, selected, onChange) {
   const element = uiElement('div', 'ui-segmented');
   element.setAttribute('role', 'group');
   element.setAttribute('aria-label', label);
   const buttons = options.map(([value, text, title]) => {
-    const node = button(text, () => { if (element.value !== value) { set(value); onChange(value); } }, title || text);
+    const node = button(text, () => {
+      if (element.value !== value) { set(value); onChange(value); }
+      else if (element.hasAttribute('data-compact')) showSegmentedMenu(element, node);
+    }, title || text);
     node.dataset.value = value;
+    node.append(icon('down'));
     return node;
   });
   function set(value) {
@@ -397,6 +414,100 @@ function paneTools(pane) {
     pane.querySelector('.pane-actions').prepend(tools);
   }
   return tools;
+}
+
+// A header that runs out of room moves buttons into a More menu: split right and below first, then the
+// block's tools from the left. A tool can ask to go sooner or later with data-overflow-order (default 5;
+// splits are 1). When that is not enough, the view switcher shows only the chosen view, with the others
+// in a dropdown. Magnify and close always stay. One resize observer serves every header; a mutation
+// observer per header refits when a button is shown or hidden. Widths are read once per fit, so dragging a
+// divider does not lay the header out repeatedly.
+const headerWatchers = new Map();
+const headerSizes = new ResizeObserver(entries => {
+  for (const entry of entries) layoutHeader(entry.target);
+});
+
+function fitHeader(pane) {
+  const bar = pane.querySelector('.pane-bar');
+  const magnify = bar?.querySelector('.pane-magnify');
+  if (!magnify || headerWatchers.has(bar)) return;
+  const more = toolButton('options', 'More actions', () => showHeaderMenu(bar, more));
+  more.classList.add('pane-more');
+  more.setAttribute('aria-haspopup', 'menu');
+  magnify.before(more);
+  const watcher = new MutationObserver(() => layoutHeader(bar));
+  watcher.observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
+  headerWatchers.set(bar, watcher);
+  headerSizes.observe(bar);
+}
+
+function releaseHeader(pane) {
+  const bar = pane.querySelector('.pane-bar');
+  headerWatchers.get(bar)?.disconnect();
+  headerWatchers.delete(bar);
+  if (bar) headerSizes.unobserve(bar);
+}
+
+function headerButtons(bar) {
+  const tools = bar.querySelector('.pane-tools');
+  const splits = [...bar.querySelectorAll('.pane-actions > :is([data-icon="split"], [data-icon="below"])')];
+  const own = tools ? [...tools.children].filter(node => node.matches('button')) : [];
+  return [...splits, ...own];
+}
+
+function layoutHeader(bar) {
+  const more = bar.querySelector('.pane-more');
+  if (!more) return;
+  const tools = bar.querySelector('.pane-tools');
+  const buttons = headerButtons(bar);
+  const switcher = bar.querySelector(':scope > .ui-segmented');
+  for (const node of buttons) node.removeAttribute('data-overflow');
+  tools?.removeAttribute('data-collapsed');
+  switcher?.removeAttribute('data-compact');
+  // Measured once with the More button showing. Only data attributes change here; the watcher looks at
+  // `hidden`, so a fit never triggers another.
+  more.setAttribute('data-needed', '');
+  const moreWidth = more.offsetWidth + 1;
+  let excess = bar.scrollWidth - bar.clientWidth;
+  if (!bar.clientWidth || excess - moreWidth <= 0) {
+    more.removeAttribute('data-needed');
+    return;
+  }
+  const order = node => Number(node.dataset.overflowOrder) || 5;
+  const shown = buttons.filter(node => !node.hidden && node.offsetWidth)
+    .map((node, index) => ({ node, index, width: node.offsetWidth + 1 }))
+    .sort((a, b) => order(a.node) - order(b.node) || a.index - b.index);
+  const others = switcher ? [...switcher.children].filter(node => node.getAttribute('aria-pressed') !== 'true') : [];
+  const spare = others.reduce((sum, node) => sum + node.offsetWidth + 2, 0) - 16;
+  // When moving every button would not be enough, the switcher folds first, so the buttons that still fit stay.
+  if (switcher && spare > 0 && excess > shown.reduce((sum, item) => sum + item.width, 0)) {
+    switcher.setAttribute('data-compact', '');
+    excess -= spare;
+    if (excess - moreWidth <= 0) {
+      more.removeAttribute('data-needed');
+      return;
+    }
+  }
+  for (const { node, width } of shown) {
+    if (excess <= 0) break;
+    if (node.contains(document.activeElement)) more.focus({ preventScroll: true });
+    node.setAttribute('data-overflow', '');
+    excess -= width;
+  }
+  if (tools && ![...tools.children].some(node => !node.hidden && !node.hasAttribute('data-overflow') && node.offsetWidth)) tools.setAttribute('data-collapsed', '');
+}
+
+function showHeaderMenu(bar, more) {
+  const rows = headerButtons(bar).filter(node => node.hasAttribute('data-overflow') && !node.hidden).map(node => {
+    const label = node.getAttribute('aria-label') || node.dataset.tooltip || node.textContent.trim();
+    const pressed = node.getAttribute('aria-pressed') === 'true' || node.getAttribute('aria-expanded') === 'true';
+    const row = actionRow(node.dataset.icon || 'options', label, () => node.click(), pressed ? 'On' : undefined);
+    row.disabled = node.disabled;
+    return row;
+  });
+  if (!rows.length) return;
+  const bounds = more.getBoundingClientRect();
+  showMenu($('header-menu'), rows, bounds.left, bounds.bottom + 4);
 }
 
 function toolButton(name, label, action, pressed) {
@@ -1408,8 +1519,12 @@ function paneMetadata(pane, session) {
     if (!text) return;
     const node = document.createElement('span');
     node.className = className;
-    if (symbol) node.append(icon(symbol));
-    node.append(text);
+    // With an icon the text has its own span, so it can end in an ellipsis inside the flex row.
+    if (symbol) {
+      const label = document.createElement('span');
+      label.textContent = text;
+      node.append(icon(symbol), label);
+    } else node.append(text);
     meta.append(node);
   };
   if (session.state !== 'running') {
@@ -1553,7 +1668,7 @@ function initChrome() {
   });
   // Menus share keyboard movement: arrows wrap, Home and End jump, and a letter moves to the next row
   // that starts with it. Closing a menu returns focus to where it was opened from.
-  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu')]) {
+  for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu'), $('header-menu')]) {
     menu.onkeydown = event => {
       const rows = [...menu.querySelectorAll('button:not(:disabled)')];
       const index = rows.indexOf(document.activeElement);
