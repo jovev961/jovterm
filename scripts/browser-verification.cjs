@@ -246,5 +246,5 @@ require.cache[modulePath].exports = Object.assign(options => {
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });

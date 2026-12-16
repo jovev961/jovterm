@@ -35,5 +35,5 @@ Verified on 2026-12-14 against a scripted gh (see `VERIFICATION.md`); a run agai
 ## Resuming
 
 1. Read `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, then this file and the GitHub paragraph of `ARCHITECTURE.md`.
-2. Code lives in `src/main/github.js`, `github-widget.js`, `github-review.js` (Files changed) and the GitHub section of `style.css`.
+2. Code lives in `src/main/github.js`, `github-widget.js`, `github-review.js` (Files changed) and the GitHub section of `src/renderer/style.css`.
 3. Verify with `npm run check`, `node --test tests/github.test.cjs` and `npm run verify:github`; inspect `screenshots/github/`.

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { gitGraphStart, gitGraphAppend } = require('../git-graph');
+const { gitGraphStart, gitGraphAppend } = require('../src/renderer/widgets/git/git-graph');
 
 const c = (hash, ...parents) => ({ hash, parents });
 const segments = (row, half) => row.lines.filter(line => line.half === half).map(line => line.from + '>' + line.to).sort();

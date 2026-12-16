@@ -740,7 +740,7 @@ function git(cwd, ...args) {
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });
 
 // A git process on the scripted host can still hold the folder for a moment; a leftover temporary folder is harmless.

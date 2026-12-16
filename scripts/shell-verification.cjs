@@ -495,5 +495,5 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });

@@ -89,5 +89,5 @@ const shots = path.join(__dirname, '..', 'screenshots', 'ui');
       }
     });
   });
-  require('../main');
+  require('../src/main/app.js');
 })();

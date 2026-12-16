@@ -79,5 +79,5 @@ const run = promisify(execFile);
       }
     });
   });
-  require('../main');
+  require('../src/main/app.js');
 })();

@@ -9,7 +9,7 @@ const { parseSshConfig, readSshConfig, maxBytes } = require('../src/main/ssh-con
 
 // The profile check shared by the SSH dialog and the SSH Hosts block (renderer.js).
 const context = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'renderer.js'), 'utf8').match(/^function sshProfileProblem[\s\S]*?^}$/m)[0], context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/renderer.js'), 'utf8').match(/^function sshProfileProblem[\s\S]*?^}$/m)[0], context);
 const problem = entry => context.sshProfileProblem({ name: 'Box', host: 'box', user: '', port: null, ...entry })?.[0];
 
 test('profiles accept host names, IP addresses, aliases, users and ports', () => {

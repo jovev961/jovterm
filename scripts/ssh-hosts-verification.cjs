@@ -227,5 +227,5 @@ const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
       }
     });
   });
-  require('../main.js');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });

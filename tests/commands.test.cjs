@@ -19,10 +19,10 @@ const context = vm.createContext({
   executionContext: (kind, reference) => kind === 'local' ? { kind } : { kind, reference },
 });
 // The same profile copy check the renderer uses (renderer.js).
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'renderer.js'), 'utf8').match(/^function sshRemote[\s\S]*?^}$/m)[0], context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/renderer.js'), 'utf8').match(/^function sshRemote[\s\S]*?^}$/m)[0], context);
 context.registerWidget = (type, definition) => { context.registered[type] = definition; };
 context.initializeTerminal = environment => ({ waiting: environment.waiting });
-for (const file of ['commands.js', 'projects.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+for (const file of ['commands.js', 'projects.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'core', file), 'utf8'), context);
 context.registerCommandWidget();
 const plain = value => JSON.parse(JSON.stringify(value));
 

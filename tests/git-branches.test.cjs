@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { gitBranchRows, gitBranchNameValid } = require('../git-branches');
+const { gitBranchRows, gitBranchNameValid } = require('../src/renderer/widgets/git/git-branches');
 
 const refs = {
   current: 'main',

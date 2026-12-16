@@ -288,7 +288,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
       }
     });
   });
-  require('../main');
+  require('../src/main/app.js');
 })().catch(error => { console.error(error); app.exit(1); });
 
 
