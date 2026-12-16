@@ -84,8 +84,8 @@ or open it, and when macOS refuses, choose **Open Anyway** in System Settings â€
 
 Installed copies check [GitHub Releases](https://github.com/jovev961/jovterm/releases) at launch and every six hours (Settings â€º About can turn this off or check now). A newer version downloads in the background and installs when you restart or quit. On macOS this needs JovTerm in a folder you can write to, such as Applications; a copy running from the disk image does not update.
 
-1. Raise the version and tag it: `npm version patch` (or `minor`). Installed copies only update to a higher version.
-2. Push the commit and tag: `git push --follow-tags`.
+1. Raise the version in a pull request: `npm version minor --no-git-tag-version` (or `patch`) on a branch, then merge it. Installed copies only update to a higher version.
+2. Tag the merged `main` with the same version and push the tag: `git tag v0.4.0 && git push origin v0.4.0`.
 
 The [Release workflow](.github/workflows/release.yml) then checks that the tag matches `package.json`, runs `npm run check` and `npm test`, builds the installer on a Windows runner and the DMG and zip on a macOS runner, and publishes everything to one release with `latest.yml` and `latest-mac.yml` using the workflow's own token. Follow it under the repository's Actions tab. Releases are published only by the workflow, so every release carries the installer, `latest.yml` and the block map together.
 

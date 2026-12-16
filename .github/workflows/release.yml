@@ -1,5 +1,5 @@
 # Builds the Windows installer and the unsigned macOS app, then publishes both to one GitHub Release when a
-# version tag is pushed. Release with: npm version patch && git push --follow-tags
+# version tag is pushed. Raise the version in a pull request, then tag the merged main (see README, Release an update).
 name: Release
 
 on:
