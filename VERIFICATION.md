@@ -1,5 +1,13 @@
 # JovTerm verification
 
+## App icon that follows the theme, terminal color schemes (2026-12-16)
+
+- `npm run icon` rendered nine Panes icons (three themes, three accents) into `assets/icons/` as `.ico` with 16, 20, 24, 32, 40, 48, 64 and 256 px images and as 512 px `.png` with the Dock margin, plus `build/icon.ico`, `build/icon.png` (1024 px), `assets/jovterm.png` and a square `share/icon.png`. The 16 to 48 px images were inspected enlarged on dark and light taskbars.
+- `node --test tests/app-icon.test.cjs` (5 passed): file choice refuses unknown themes, accents and paths; every variant exists with all eight Windows sizes; the handler sets the window icon on Windows and Linux and the Dock on macOS, once per variant; every terminal scheme has sixteen ANSI colors and valid roles; the icon accents match `style.css`.
+- A scripted run with a temporary profile switched Graphite, Porcelain and Midnight with Match theme and with Dracula: the xterm theme, the terminal padding and the viewport took the scheme's background in every theme and the choice was saved; Solarized Light in Graphite and the Settings preview (four lines and sixteen swatches) were captured. Over a background image the terminal took the scheme at the block's opacity and the viewport stayed transparent. Settings → Appearance showed the teal icon after Accent → Teal, App icon → Porcelain stayed after switching to Midnight, and `app:icon` refused an unknown theme.
+- On the Windows taskbar a window with JovTerm's packaged app ID changed to the chosen icon. `npm start` registers the Electron executable as its app ID, so the development build keeps Electron's taskbar icon; this predates the change. Whether a pinned taskbar button follows the theme has not been checked yet.
+- Screenshots: `screenshots/theme-icons/` (terminal in each theme with Match theme and Dracula, Solarized Light in Graphite, Settings → Terminal → Colors, Settings → Appearance → App icon).
+
 ## Browser block: find in page, downloads and sign-in pop-ups (2026-12-15)
 
 `npm run check`, `npm test` (243 tests, all pass) and `npm run verify:browser` passed. Benchmarks were not run (on request only).

@@ -212,9 +212,9 @@ button .icon { pointer-events: none; }
   .pane-meta { display: none; }
   .pane-actions [data-icon="split"], .pane-actions [data-icon="below"] { display: none; }
 }
-.terminal { flex: 1; min-height: 0; padding: var(--s1) 6px 6px 10px; overflow: hidden; }
+.terminal { flex: 1; min-height: 0; padding: var(--s1) 6px 6px 10px; overflow: hidden; background: var(--terminal-bg, transparent); }
 .terminal > .xterm { height: 100%; }
-.terminal .xterm .xterm-viewport { background: var(--bg); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.terminal .xterm .xterm-viewport { background: var(--terminal-bg, var(--bg)); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .terminal .xterm .xterm-scrollable-element > .scrollbar { background: transparent; }
 .terminal .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider { border-inline: 4px solid transparent; border-radius: 8px; background-clip: padding-box; }
 .terminal .xterm .composition-view { background: var(--surface); color: var(--fg); }
@@ -725,6 +725,9 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 :root[data-backdrop] .pane { --bg: transparent; --panel: color-mix(in srgb, var(--fg) 4%, transparent); background: var(--pane-fill); }
 :root[data-backdrop][data-blur] .pane { backdrop-filter: blur(18px) saturate(1.15); }
 :root[data-backdrop] .page .pane.magnified { background: var(--pane-fill-raised); }
+/* A terminal color scheme tints the block like the theme does, so the image still shows through. */
+:root[data-backdrop] .terminal { background: color-mix(in srgb, var(--terminal-bg, transparent) var(--pane-alpha), transparent); }
+:root[data-backdrop] .terminal .xterm .xterm-viewport { background: transparent; }
 
 /* A quiet notice for a downloaded update. It never blocks input and stays until acted on or dismissed. */
 .notice { position: fixed; right: var(--s4); bottom: calc(var(--s4) + var(--gap)); z-index: 3; display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px var(--s3); border: 1px solid var(--line); border-radius: var(--block-radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow); font-size: var(--text-meta); }
@@ -2077,3 +2080,11 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .phone-list > .setting-row small { color: var(--muted); font-size: var(--text-meta); }
 .phone-empty { padding: var(--s2) 0; color: var(--muted); }
 .phone-log .phone-event { padding: 3px 0; font-family: var(--mono); font-size: var(--text-meta); color: var(--muted); white-space: pre-wrap; }
+
+/* Settings: app icon and terminal colors. */
+.app-icon-choice { display: flex; align-items: center; gap: var(--s2); }
+.app-icon-choice img { flex: none; width: 28px; height: 28px; }
+.terminal-colors-preview { display: grid; gap: 1px; margin: 0 0 var(--s2); padding: 10px 12px; border: 1px solid var(--edge); border-radius: var(--radius); font: 13px/1.45 var(--mono); white-space: pre; overflow: hidden; }
+.terminal-colors-cursor { display: inline-block; width: 1ch; }
+.terminal-colors-swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; margin-top: 8px; }
+.terminal-colors-swatches span { height: 10px; border-radius: 2px; }

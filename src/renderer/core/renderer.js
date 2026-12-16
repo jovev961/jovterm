@@ -7,7 +7,7 @@ const platformFonts = { win32: ['Cascadia Mono', 'Consolas', 'Cascadia Code', 'L
   || ['DejaVu Sans Mono', 'Liberation Mono', 'Ubuntu Mono', 'Noto Sans Mono'];
 const defaults = {
   profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block',
-  showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false,
+  showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false,
   notifyDesktop: true, notifyBell: true, longCommand: 10,
   restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
@@ -22,6 +22,9 @@ for (const key of ['widgetOrder', 'widgetHidden']) {
 }
 if (!Object.hasOwn(profileNames, settings.profile)) settings.profile = defaults.profile;
 if (!['dark', 'light', 'midnight'].includes(settings.theme)) settings.theme = defaults.theme;
+if (!['', 'teal', 'violet'].includes(settings.accent)) settings.accent = defaults.accent;
+if (!['theme', 'dark', 'light', 'midnight'].includes(settings.appIcon)) settings.appIcon = defaults.appIcon;
+if (!Object.hasOwn(terminalSchemes, settings.terminalColors)) settings.terminalColors = defaults.terminalColors;
 if (!Number.isInteger(settings.font) || settings.font < 10 || settings.font > 32) settings.font = defaults.font;
 settings.backgroundMedia = backgroundMediaId(settings.backgroundMedia, false) || '';
 settings.backgroundName = settings.backgroundMedia && typeof settings.backgroundName === 'string' ? settings.backgroundName.slice(0, 120) : '';
@@ -145,21 +148,33 @@ function applySettings() {
   root.dataset.accent = settings.accent;
   const styles = getComputedStyle(root);
   const token = name => styles.getPropertyValue('--' + name).trim();
+  const backdrop = root.hasAttribute('data-backdrop');
+  const scheme = terminalSchemes[settings.terminalColors];
   terminalTheme = {
     // Over a background image the block paints the canvas so it can be translucent. Inverse text still uses
     // the opaque color, because xterm drops the alpha for it. Without an image the canvas stays opaque,
     // because transparency measurably slows heavy output.
-    background: token('bg') + (root.hasAttribute('data-backdrop') ? '00' : ''), foreground: token('fg'), cursor: token('accent'),
-    selectionBackground: token('accent') + token('selection-opacity'),
+    background: (scheme?.background || token('bg')) + (backdrop ? '00' : ''), foreground: scheme?.foreground || token('fg'),
+    cursor: scheme?.cursor || token('accent'),
+    selectionBackground: scheme?.selection || token('accent') + token('selection-opacity'),
     scrollbarSliderBackground: token('terminal-scroll'),
     scrollbarSliderHoverBackground: token('terminal-scroll-hover'),
     scrollbarSliderActiveBackground: token('terminal-scroll-active'),
-    black: token('ansi-black'), brightBlack: token('ansi-bright-black'),
-    white: token('ansi-white'), brightWhite: token('ansi-bright-white'),
   };
-  for (const color of ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan']) {
-    terminalTheme[color] = terminalTheme['bright' + color[0].toUpperCase() + color.slice(1)] = token('ansi-' + color);
-  }
+  // A theme gives one color for each normal and bright pair; a scheme gives all sixteen.
+  ansiNames.forEach((color, index) => {
+    const bright = 'bright' + color[0].toUpperCase() + color.slice(1);
+    const pair = { black: ['ansi-black', 'ansi-bright-black'], white: ['ansi-white', 'ansi-bright-white'] }[color] || ['ansi-' + color, 'ansi-' + color];
+    terminalTheme[color] = scheme ? scheme.ansi[index] : token(pair[0]);
+    terminalTheme[bright] = scheme ? scheme.ansi[index + 8] : token(pair[1]);
+  });
+  // The terminal's padding and scroll area take the scheme's background too; the block header keeps the theme.
+  if (scheme) root.style.setProperty('--terminal-bg', scheme.background);
+  else root.style.removeProperty('--terminal-bg');
+  renderTerminalColorsPreview();
+  const [iconTheme, iconAccent] = settings.appIcon === 'theme' ? [settings.theme, settings.accent] : [settings.appIcon, ''];
+  window.jov.appIcon(iconTheme, iconAccent).catch(report);
+  renderAppIconPreview(iconTheme, iconAccent);
   queuePhoneLook();
   for (const { term, fit } of [...terminals.values(), ...widgetTerminals.values()]) {
     term.options = terminalOptions();
@@ -1329,12 +1344,13 @@ window.jov.onData((id, data) => terminals.get(id)?.term.write(data));
 window.jov.onExit((id, code) => terminals.get(id)?.onExit(code));
 fillProfileSelect($('profile'));
 $('font-family').replaceChildren(...platformFonts.map(name => new Option(name, name)));
+$('terminal-colors').replaceChildren(new Option('Match theme', ''), ...Object.entries(terminalSchemes).map(([id, { name }]) => new Option(name, id)));
 for (const [id, key] of Object.entries({
-  profile: 'profile', theme: 'theme', accent: 'accent', 'font-family': 'fontFamily', cursor: 'cursor',
+  profile: 'profile', theme: 'theme', accent: 'accent', 'font-family': 'fontFamily', cursor: 'cursor', 'app-icon': 'appIcon', 'terminal-colors': 'terminalColors',
 })) {
   const control = $(id);
   control.value = settings[key];
-  if (!control.value && key !== 'accent') control.value = settings[key] = defaults[key];
+  if (!control.value && key !== 'accent' && key !== 'terminalColors') control.value = settings[key] = defaults[key];
   control.onchange = () => { settings[key] = control.value; applySettings(); };
 }
 for (const [id, key] of Object.entries({
@@ -1377,6 +1393,12 @@ $('font').onchange = () => {
   applySettings();
 };
 $('settings').onclick = () => $('preferences').showModal();
+// The color preview and icon picture are drawn only while Settings is open.
+$('preferences').addEventListener('toggle', () => {
+  if (!$('preferences').open) return;
+  renderTerminalColorsPreview();
+  renderAppIconPreview(...appIconShown);
+});
 
 // Updates: the main process reports its state; the About page and a small notice show it.
 let updateDismissed = false;

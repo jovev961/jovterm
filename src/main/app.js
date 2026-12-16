@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session, nativeImage } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
@@ -25,6 +25,7 @@ const registerNetwork = require('./network');
 const registerGithub = require('./github');
 const registerJira = require('./jira');
 const registerShare = require('./share');
+const { registerAppIcon, iconFile } = require('./app-icon');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
 // Verification harnesses register it themselves, because they load this file after the app is ready.
@@ -124,6 +125,8 @@ handle('window:theme', (color, symbolColor) => {
     win.setBackgroundColor(color);
   }
 });
+// The taskbar or Dock icon follows the theme unless Settings fixes one.
+registerAppIcon({ handle, getWindow: () => win, dock: app.dock, nativeImage });
 handle('app:info', () => ({ platform: process.platform, hostname: os.hostname() }));
 handle('preview:open', async defaultPath => {
   const result = await dialog.showOpenDialog(win, { defaultPath, properties: ['openFile'] });
@@ -216,7 +219,7 @@ app.whenReady().then(async () => {
   registerBackgrounds({ handle, protocol, dialog, getWindow: () => win, directory: path.join(app.getPath('userData'), 'backgrounds') });
   win = new BrowserWindow({
     title: developer ? 'JovTerm Dev' : 'JovTerm', width: 1200, height: 800, minWidth: 650, minHeight: 420,
-    icon: path.join(__dirname, '..', '..', 'assets', 'jovterm.png'),
+    icon: iconFile('dark', ''),
     backgroundColor: '#0d0e12', autoHideMenuBar: true,
     // Windows draws its caption buttons over the title bar; macOS places the traffic lights in the 40 px bar.
     ...(mac
