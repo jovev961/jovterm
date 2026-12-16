@@ -50,7 +50,7 @@ function executable(file, access = fs.accessSync) {
 
 // The shell a profile runs, for shells named by their file: zsh, bash, fish, nu or pwsh.
 function family(exe) {
-  const name = path.basename(String(exe || '')).replace(/-\d[\d.]*$/, '');
+  const name = path.posix.basename(String(exe || '')).replace(/-\d[\d.]*$/, '');
   return posixShells.includes(name) ? name : 'sh';
 }
 
@@ -61,14 +61,14 @@ function detectPosix({ env = process.env, access = fs.accessSync, readFile = fs.
     listed = readFile('/etc/shells', 'utf8').split('\n').map(line => line.trim()).filter(line => line.startsWith('/'));
   } catch {}
   const login = [env.SHELL, user?.shell, '/bin/zsh', '/bin/bash', '/bin/sh']
-    .find(file => typeof file === 'string' && path.isAbsolute(file) && executable(file, access));
-  const found = { shell: { exe: login, label: catalogs.posix.shell + ' (' + path.basename(login) + ')' } };
+    .find(file => typeof file === 'string' && path.posix.isAbsolute(file) && executable(file, access));
+  const found = { shell: { exe: login, label: catalogs.posix.shell + ' (' + path.posix.basename(login) + ')' } };
   for (const name of posixShells) {
     // The login shell's own copy comes first, so "zsh" and the login shell are the same program.
     const candidates = [
       ...(family(login) === name ? [login] : []),
-      ...searchDirectories.map(directory => path.join(directory, name)),
-      ...listed.filter(file => path.basename(file) === name),
+      ...searchDirectories.map(directory => path.posix.join(directory, name)),
+      ...listed.filter(file => path.posix.basename(file) === name),
     ];
     const exe = candidates.find(file => executable(file, access));
     if (exe) found[name] = { exe, label: catalogs.posix[name] };
@@ -96,13 +96,13 @@ function posixLaunch(exe, env = process.env, directory = integration) {
   switch (family(exe)) {
     case 'zsh': {
       // zsh reads startup files from ZDOTDIR. The JovTerm copy restores the user's ZDOTDIR first.
-      const extra = { ZDOTDIR: path.join(directory, 'zsh') };
+      const extra = { ZDOTDIR: path.posix.join(directory, 'zsh') };
       if (env.ZDOTDIR !== undefined) extra.JOVTERM_ZDOTDIR = env.ZDOTDIR;
       return { args: ['-l'], env: extra };
     }
     case 'bash':
       // A login bash ignores --rcfile, so the JovTerm file reads the login files itself.
-      return { args: ['--rcfile', path.join(directory, 'bash', 'jovterm.bash'), '-i'], env: {} };
+      return { args: ['--rcfile', path.posix.join(directory, 'bash', 'jovterm.bash'), '-i'], env: {} };
     case 'fish':
       return {
         args: ['-l', '--init-command', 'function __jovterm_osc7 --on-event fish_prompt; ' +
