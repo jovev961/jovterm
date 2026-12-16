@@ -9,7 +9,9 @@ const {
   pullRequest, workflowRun, pullDetail, TailBuffer, cleanLog, installPaths, ghEnvironment, patchLines, commentableLines, pullFile, reviewThread, notification,
 } = registerGithub;
 
-const root = 'C:\\work\\shop';
+// A local repository path for the platform the tests run on; the service validates it with isLocalPath.
+const windows = process.platform === 'win32';
+const root = windows ? 'C:\\work\\shop' : '/work/shop';
 const remoteRoot = 'ssh://me@build.example:22/srv/shop';
 const requestId = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const oid = 'a'.repeat(40);
@@ -228,12 +230,17 @@ test('the status is cached for a minute and Retry looks for gh again', async () 
 });
 
 test('a gh installed while JovTerm runs is found in the usual folders', async () => {
-  const { call, runs } = service({ which: async () => null, env: { ProgramFiles: 'C:\\Program Files' }, exists: async file => file === 'C:\\Program Files\\GitHub CLI\\gh.exe' });
-  const paths = installPaths({ ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\L', USERPROFILE: 'C:\\U' });
+  const env = { ProgramFiles: 'C:\\Program Files', HOME: '/Users/me' };
+  const expected = windows ? 'C:\\Program Files\\GitHub CLI\\gh.exe' : '/opt/homebrew/bin/gh';
+  const { call, runs } = service({ which: async () => null, env, exists: async file => file === expected });
+  const paths = installPaths({ ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\L', USERPROFILE: 'C:\\U' }, 'win32');
   assert.equal(paths.includes('C:\\L\\Microsoft\\WinGet\\Links\\gh.exe'), true);
+  assert.deepEqual(installPaths({ HOME: '/Users/me', ProgramFiles: 'C:\\Program Files' }, 'darwin'),
+    ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/Users/me/.local/bin/gh', '/Users/me/bin/gh']);
+  assert.deepEqual(installPaths({ HOME: 'relative' }, 'darwin'), ['/opt/homebrew/bin/gh', '/usr/local/bin/gh']);
   assert.equal(ghEnvironment({ gh_host: 'x', PATH: 'p' }).gh_host, undefined);
   await call('github:status', root, null);
-  assert.equal(runs[0].file, 'C:\\Program Files\\GitHub CLI\\gh.exe');
+  assert.equal(runs[0].file, expected);
 });
 
 test('signed out and non-GitHub remotes are named', async () => {
@@ -247,7 +254,7 @@ test('signed out and non-GitHub remotes are named', async () => {
   const fork = service({ config: { 'remote.upstream.url': 'git@github.com:acme/shop.git', 'remote.upstream.gh-resolved': 'base' } });
   assert.equal((await fork.call('github:status', root, null)).owner, 'acme');
   assert.equal((await fork.call('github:status', root, { remote: 'origin' })).owner, 'octo');
-  await assert.rejects(service().call('github:status', 'D:\\elsewhere', null), /NOTREPO/);
+  await assert.rejects(service().call('github:status', windows ? 'D:\\elsewhere' : '/elsewhere', null), /NOTREPO/);
 });
 
 test('mutations need listed items and a confirmation, and bodies go on standard input', async () => {

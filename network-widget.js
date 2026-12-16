@@ -589,8 +589,8 @@ function initializeNetwork(environment) {
     if (!selected) choose(0, true);
   });
   pane.addEventListener('keydown', event => {
-    if (!event.altKey || event.ctrlKey || event.shiftKey) return;
-    const view = networkViews[Number(event.key) - 1]?.[0];
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const view = networkViews[Number(chordKey(event)) - 1]?.[0];
     if (!view) return;
     event.preventDefault();
     setView(view);

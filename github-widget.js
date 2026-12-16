@@ -26,7 +26,7 @@ const githubStateNames = {
   open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed',
   pass: 'Succeeded', fail: 'Failed', pending: 'In progress', cancelled: 'Cancelled', skip: 'Skipped', none: 'No checks', unread: 'Unread', read: 'Read',
 };
-const githubInstall = 'winget install --id GitHub.cli';
+const githubInstall = platform === 'win32' ? 'winget install --id GitHub.cli' : 'brew install gh';
 // Re-read interval for running Actions and pending checks while the block is visible.
 let githubPollMs = 30000;
 // The Inbox is read again every minute while shown (GitHub's suggested interval), and every five minutes
@@ -829,7 +829,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       post.disabled = !box.value.trim() || busy.has(config.view + ':' + item.number);
     });
     box.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && event.ctrlKey) {
+      if (event.key === 'Enter' && primaryKey(event)) {
         event.preventDefault();
         event.stopPropagation();
         if (!post.disabled) post.click();
@@ -1033,7 +1033,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     const host = info?.host || 'github.com';
     if (!/^[a-z0-9.-]+(?::\d{1,5})?$/.test(host)) return;
     if (remote) launchCommand({ name: 'GitHub sign-in on ' + remote.name, command: 'gh auth login --hostname ' + host, remote });
-    else launchCommand({ name: 'GitHub sign-in', command: 'gh auth login --hostname ' + host, profile: 'powershell', directory: root() });
+    else launchCommand({ name: 'GitHub sign-in', command: 'gh auth login --hostname ' + host, profile: defaultShellProfile, directory: root() });
   }
 
   // Git actions for this repository run in its Git block.
@@ -1200,7 +1200,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       event.stopPropagation();
       closeForm();
       list.focus({ preventScroll: true });
-    } else if (event.key === 'Enter' && event.ctrlKey) {
+    } else if (event.key === 'Enter' && primaryKey(event)) {
       event.preventDefault();
       form.requestSubmit();
     }
@@ -1248,15 +1248,15 @@ function initializeGithub({ tab, pane, record, signal }) {
     }
   });
   pane.addEventListener('keydown', event => {
-    if (event.altKey && !event.ctrlKey && !event.shiftKey) {
-      const view = { 1: 'pulls', 2: 'issues', 3: 'actions', 4: 'inbox' }[event.key];
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const view = { 1: 'pulls', 2: 'issues', 3: 'actions', 4: 'inbox' }[chordKey(event)];
       if (!view) return;
       event.preventDefault();
       setView(view);
-    } else if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
+    } else if (primaryKey(event) && event.altKey && !event.shiftKey && chordKey(event) === 'n') {
       event.preventDefault();
       openForm();
-    } else if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && !review.isOpen()) {
+    } else if (primaryKey(event) && event.altKey && !event.shiftKey && chordKey(event) === 'f' && !review.isOpen()) {
       event.preventDefault();
       openReview();
     }

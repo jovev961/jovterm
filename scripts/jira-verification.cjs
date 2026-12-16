@@ -15,7 +15,9 @@ const { app, dialog, nativeImage, protocol } = require('electron');
 protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,MacWebContentsOcclusion');
+// App shortcuts use Cmd on macOS and Ctrl elsewhere (primaryKey in chrome.js).
+const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
 
 const site = 'example.atlassian.net';
 const day = 24 * 3600 * 1000;
@@ -422,7 +424,7 @@ require.cache[modulePath].exports = options => {
         // A comment with Ctrl+Enter.
         await click('Export invoices');
         await idle();
-        await js(`{ const box = jiraPane.querySelector('.jira-composer-box'); box.value = 'CSV uses ; in EU locales\\n--yes stays text'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); }`);
+        await js(`{ const box = jiraPane.querySelector('.jira-composer-box'); box.value = 'CSV uses ; in EU locales\\n--yes stays text'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ${primary}: true, bubbles: true })); }`);
         await until(async () => (await statusText()).includes('Commented on ABC-12'));
         assert.deepEqual(last('workitem comment').args, ['jira', 'workitem', 'comment', 'create', '--key=ABC-12', '--body=CSV uses ; in EU locales\n--yes stays text']);
         await until(() => js('Boolean(jiraPane.querySelector(".jira-activity")?.textContent.includes("--yes stays text"))'));
@@ -441,7 +443,7 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js('workspaceWidgets.get(jiraPane).serialize().config.jql'), 'priority = Highest ORDER BY created');
 
         // New Work Item: a project chip and the project's work types (sub-tasks left out), then create.
-        await key('ctrlKey: true, altKey: true', 'n');
+        await key(primary + ': true, altKey: true', 'n');
         await until(() => js('jiraPane.querySelector(".github-form select")?.options.length === 3'));
         assert.deepEqual(await js('Array.from(jiraPane.querySelector(".github-form select").options).map(option => option.value)'), ['Task', 'Bug', 'Story']);
         assert.match(await js('jiraPane.querySelector(".github-form .jira-chip-button").textContent'), /Accounts · ABC/);

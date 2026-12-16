@@ -145,7 +145,7 @@ function initProjects() {
   };
   // The native picker also grants File Explorer access to the folder.
   $('project-browse').onclick = async () => {
-    const near = projects.at(-1)?.directory.replace(/[\\/]+[^\\/]+[\\/]*$/, '\\');
+    const near = projects.at(-1)?.directory.replace(/[\\/]+[^\\/]+[\\/]*$/, pathSeparator);
     try {
       const chosen = await window.jov.fsChooseFolder(unquotedPath(folder.value) || near);
       if (!chosen) return;

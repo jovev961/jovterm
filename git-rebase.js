@@ -434,7 +434,7 @@ function gitRebaseEditor(host) {
     event.preventDefault();
   });
   element.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && event.ctrlKey && !event.altKey && !event.shiftKey) start();
+    if (event.key === 'Enter' && primaryKey(event) && !event.altKey && !event.shiftKey) start();
     else if (event.key === 'Escape' && event.target !== message) cancel();
     else return;
     event.preventDefault();

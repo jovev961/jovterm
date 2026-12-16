@@ -611,7 +611,7 @@ function gitLogView(host) {
     const name = file.path.slice(file.path.lastIndexOf('/') + 1);
     // Over SSH the root is `ssh://<key><path>`; File Viewer opens the path on that host.
     if (host.sshHost) dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.slice(gitRemotePrefix(host.sshHost).length).replace(/\/+$/, '') + '/' + file.path, name, remote: host.sshHost });
-    else dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.replace(/[\\/]$/, '') + '\\' + file.path.replaceAll('/', '\\'), name });
+    else dispatchWidgetCommand('git', host.tab, 'preview.open', { path: root.replace(/[\\/]$/, '') + pathSeparator + file.path.replaceAll('/', pathSeparator), name });
   }
 
   function selectHash(hash) {
@@ -821,7 +821,7 @@ function gitLogView(host) {
     else if (key === 'Home') choose(0, true);
     else if (key === 'End') choose(commits.length - 1, true);
     else if (key === 'Enter') { if (!files.hidden) changed.focus(); }
-    else if (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyC' && commits[selected]) copy(commits[selected].hash, 'hash');
+    else if (primaryKey(event) && !event.shiftKey && !event.altKey && event.code === 'KeyC' && commits[selected]) copy(commits[selected].hash, 'hash');
     else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {
       const box = (canvas.querySelector('.selected') || viewport).getBoundingClientRect();
       actions(box.left + 24, Math.min(box.bottom, innerHeight), commits[selected]);

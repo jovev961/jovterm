@@ -20,23 +20,34 @@ function webUrl(value) {
 }
 
 // JovTerm's own chords keep working while a page has focus: they go to the window instead of the page.
-// Ctrl+Shift+C, V and F stay with the page (copy, paste, find in page tools).
+// The app modifier is Cmd on macOS and Ctrl elsewhere, as in the renderer (`primaryKey`); Ctrl+Tab is Ctrl on
+// every platform. Shift with C, V and F stays with the page (copy, paste, find in page tools).
 const forwardedCodes = /^(Key[PJBNOGSRMDETW]|Digit[1-9]|Arrow(Left|Right|Up|Down))$/;
-// Ctrl+L goes to the block's address field.
-function forwardedKey(input) {
-  if (input?.type !== 'keyDown' || input.alt || input.meta || !input.control) return null;
-  if (input.code === 'Tab') return { code: 'Tab', shift: Boolean(input.shift) };
+
+function primaryHeld(input, platform) {
+  return platform === 'darwin' ? Boolean(input.meta) && !input.control : Boolean(input.control) && !input.meta;
+}
+
+// The app modifier with L goes to the block's address field.
+function forwardedKey(input, platform = process.platform) {
+  if (input?.type !== 'keyDown' || input.alt) return null;
+  if (input.code === 'Tab' && input.control && !input.meta) return { code: 'Tab', shift: Boolean(input.shift) };
+  if (!primaryHeld(input, platform)) return null;
   if (input.code === 'KeyL' && !input.shift) return { code: 'KeyL', shift: false };
   if (input.shift && forwardedCodes.test(input.code)) return { code: input.code, shift: true };
   return null;
 }
 
-// The usual browser keys inside the page: Alt+Left and Alt+Right for history, F5 and Ctrl+R to reload.
-function pageKey(input) {
-  if (input?.type !== 'keyDown' || input.meta) return null;
-  if (input.alt && !input.control && !input.shift && input.code === 'ArrowLeft') return 'back';
-  if (input.alt && !input.control && !input.shift && input.code === 'ArrowRight') return 'forward';
-  if (!input.alt && !input.shift && (input.code === 'F5' && !input.control || input.control && input.code === 'KeyR')) return 'reload';
+// The usual browser keys inside the page: Alt+Left and Alt+Right for history, F5 and the app modifier with R to
+// reload (Ctrl+R, or Cmd+R on macOS).
+function pageKey(input, platform = process.platform) {
+  if (input?.type !== 'keyDown') return null;
+  const plain = !input.control && !input.meta && !input.shift;
+  if (input.alt && plain && input.code === 'ArrowLeft') return 'back';
+  if (input.alt && plain && input.code === 'ArrowRight') return 'forward';
+  if (input.alt || input.shift) return null;
+  if (input.code === 'F5' && !input.control && !input.meta) return 'reload';
+  if (input.code === 'KeyR' && primaryHeld(input, platform)) return 'reload';
   return null;
 }
 

@@ -2,8 +2,11 @@ const $ = id => document.getElementById(id);
 const tabs = [];
 const terminals = new Map();
 let active;
+// Monospace fonts each platform ships, offered in settings. The first is the default.
+const platformFonts = { win32: ['Cascadia Mono', 'Consolas', 'Cascadia Code', 'Lucida Console'], darwin: ['Menlo', 'SF Mono', 'Monaco', 'Courier New'] }[platform]
+  || ['DejaVu Sans Mono', 'Liberation Mono', 'Ubuntu Mono', 'Noto Sans Mono'];
 const defaults = {
-  profile: 'powershell', theme: 'dark', font: 15, fontFamily: 'Cascadia Mono', cursor: 'block',
+  profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block',
   showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false,
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false,
   notifyDesktop: true, notifyBell: true, longCommand: 10,
@@ -65,7 +68,7 @@ function activeSession(tab = active) {
 }
 
 function savedFilePath(value) {
-  return typeof value === 'string' && value.length <= 4096 && /^[a-z]:[\\/]/i.test(value) ? value : undefined;
+  return isLocalPathText(value) ? value : undefined;
 }
 
 // A server path saved by a remote Explorer or Viewer: absolute POSIX, no NUL, no "." or ".." segments.
@@ -103,11 +106,21 @@ function localTerminalDirectory(tab) {
 
 function currentDirectory(tab = active, profile) {
   const directory = activeSession(tab)?.directory || currentProject()?.directory;
-  return directory?.startsWith('/') && profile !== 'wsl' ? undefined : directory;
+  // On Windows a Linux path belongs to WSL and cannot start another shell.
+  return platform === 'win32' && directory?.startsWith('/') && profile !== 'wsl' ? undefined : directory;
+}
+
+// The machine's own host name, for directory reports (OSC 7) that name a host. Until it is known, any
+// report from a local shell is taken as local.
+let hostName = '';
+window.jov.appInfo().then(info => { hostName = String(info?.hostname || ''); }).catch(() => {});
+function localHost(value) {
+  const first = name => String(name).toLowerCase().split('.')[0];
+  return !value || value === 'localhost' || !hostName || first(value) === first(hostName);
 }
 
 function openLink(event, url) {
-  if (event.ctrlKey) window.jov.openLink(url).catch(report);
+  if (primaryKey(event)) window.jov.openLink(url).catch(report);
 }
 
 let terminalTheme;
@@ -119,7 +132,7 @@ function saveSettings() {
 function terminalOptions() {
   return {
     fontSize: settings.font,
-    fontFamily: '"' + settings.fontFamily + '", "Cascadia Mono", Consolas, "JovTerm Symbols", monospace',
+    fontFamily: '"' + settings.fontFamily + '", ' + platformFonts.map(name => '"' + name + '"').join(', ') + ', "JovTerm Symbols", monospace',
     cursorStyle: settings.cursor,
     allowTransparency: document.documentElement.hasAttribute('data-backdrop'),
     theme: terminalTheme,
@@ -147,6 +160,7 @@ function applySettings() {
   for (const color of ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan']) {
     terminalTheme[color] = terminalTheme['bright' + color[0].toUpperCase() + color.slice(1)] = token('ansi-' + color);
   }
+  queuePhoneLook();
   for (const { term, fit } of [...terminals.values(), ...widgetTerminals.values()]) {
     term.options = terminalOptions();
     if (term.element.offsetWidth) fit.fit();
@@ -161,7 +175,7 @@ function button(label, action, title = label) {
   const el = document.createElement('button');
   el.textContent = label;
   if (!label) el.setAttribute('aria-label', title);
-  else if (title !== label) el.setAttribute('aria-description', title);
+  else if (title !== label) el.setAttribute('aria-description', shortcutLabel(title));
   if (title && title !== label) el.dataset.tooltip = title;
   el.type = 'button';
   el.onclick = action;
@@ -546,7 +560,7 @@ function openWidgetMenu(tab, pane, x, y) {
 }
 
 function terminalConfig(value) {
-  const config = { profile: Object.hasOwn(profileNames, value?.profile) ? value.profile : 'powershell' };
+  const config = { profile: Object.hasOwn(profileNames, value?.profile) ? value.profile : defaultShellProfile };
   if (typeof value?.directory === 'string' && value.directory.length <= 32767 && !/[\x00-\x1f]/.test(value.directory)) {
     config.directory = value.directory;
   }
@@ -718,20 +732,21 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   let branchRequest = 0;
   let lastBranchRefresh = 0;
   const updateDirectory = value => {
-    const windows = /^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)[^\x00-\x1f]*$/i.test(value);
-    const linux = profile === 'wsl' && /^\/[^\x00-\x1f]*$/.test(value);
-    if (!away && (windows || linux)) {
+    // `native` is a folder of this system; `linux` a folder inside WSL, which only a WSL shell can open.
+    const native = isLocalPathText(value) && !(platform === 'win32' && profile === 'wsl' && value.startsWith('/'));
+    const linux = platform === 'win32' && profile === 'wsl' && /^\/[^\x00-\x1f]*$/.test(value);
+    if (!away && (native || linux)) {
       const changed = session.directory !== value;
       if (changed) {
         session.directory = value;
-        if (windows && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
+        if (native && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
         session.branch = undefined;
         layoutChanged();
         pane.querySelector('.pane-title').title = command ? command + '\n' + value : value;
         describe();
       }
       const now = performance.now();
-      if (windows && (changed || !branchRequest || now - lastBranchRefresh > 1000)) {
+      if (native && (changed || !branchRequest || now - lastBranchRefresh > 1000)) {
         lastBranchRefresh = now;
         const request = ++branchRequest;
         window.jov.gitBranch(value).then(branch => {
@@ -797,6 +812,9 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   let atPrompt = false;
   let commandStarted;
   let commandText = '';
+  // Where the prompt ends: the cursor at the first input after a prompt, which arrives before the shell
+  // echoes it. Text right of the cursor at Enter (a right-side prompt, as zsh themes draw) is not the command.
+  let promptEnd;
   function promptShown() {
     const elapsed = commandStarted === undefined ? 0 : performance.now() - commandStarted;
     if (commandStarted !== undefined && settings.longCommand && elapsed >= settings.longCommand * 1000) {
@@ -805,15 +823,25 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       raiseAttention(tab, pane, 'done', (commandText || 'Command') + ' finished after ' + duration + '.');
     }
     commandStarted = undefined;
+    promptEnd = undefined;
     atPrompt = true;
   }
   term.onData(value => {
-    if (!atPrompt || !value.includes('\r')) return;
+    if (!atPrompt) return;
     const buffer = term.buffer.active;
-    const line = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) || '';
+    const row = buffer.baseY + buffer.cursorY;
+    promptEnd ??= { row, column: buffer.cursorX };
+    if (!value.includes('\r')) return;
+    const bufferLine = buffer.getLine(row);
+    const line = bufferLine?.translateToString(true) || '';
     // A pasted command arrives with its Enter before the shell echoes it, so the text before Enter counts too.
     const typed = value.slice(0, value.indexOf('\r')).replace(/[\x00-\x1f\x7f]/g, '');
-    commandText = (line.replace(/^(?:PS )?[^>]*>\s?/, '') + typed).trim().slice(0, 80);
+    // A command that wrapped onto another row falls back to removing a PowerShell or cmd style prompt.
+    // Columns, not string offsets, so wide characters in the prompt do not shift the command.
+    const entered = promptEnd.row === row
+      ? bufferLine?.translateToString(true, promptEnd.column, Math.max(promptEnd.column, buffer.cursorX)) || ''
+      : line.replace(/^(?:PS )?[^>]*>\s?/, '');
+    commandText = (entered + typed).trim().slice(0, 80);
     atPrompt = false;
     commandStarted = commandText ? performance.now() : undefined;
   });
@@ -823,9 +851,10 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       if (url.protocol === 'file:') {
         const directory = decodeURIComponent(url.pathname);
         promptShown();
-        if (/^\/[a-z]:\//i.test(directory) && (!url.hostname || url.hostname === 'localhost')) {
+        if (platform === 'win32' && /^\/[a-z]:\//i.test(directory) && (!url.hostname || url.hostname === 'localhost')) {
           followDirectory(directory.slice(1).replaceAll('/', '\\'));
-        } else if (profile === 'wsl') {
+        } else if (platform === 'win32' ? profile === 'wsl' : localHost(url.hostname)) {
+          // A shell on another machine, such as ssh run inside this one, reports its own host name.
           followDirectory(directory);
         }
       }
@@ -870,6 +899,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       : toolButton('laptop', 'Connection: This PC', () => session.changeConnection());
     paneTools(pane).append(chip);
   }
+  // Share to Phone (phone.js): hidden until phone access is on in Settings.
+  paneTools(pane).append(phoneShareTool(tab, pane, session, id));
   function offerStart(text = command ? 'Run' : 'Restart') {
     restart.textContent = text;
     restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || container?.name || 'shell') + ' (Ctrl+Shift+R)';
@@ -921,7 +952,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       session.state = 'Ready';
       offerStart();
       term.writeln(command);
-      term.writeln('Reopened with the workspace. Choose Run or press Ctrl+Shift+R to start it.');
+      term.writeln('Reopened with the workspace. Choose Run or press ' + shortcutLabel('Ctrl+Shift+R') + ' to start it.');
       if (session.directory) pane.querySelector('.pane-title').title = command + '\n' + session.directory;
       return describe();
     }
@@ -944,6 +975,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       terminals.delete(id);
       observer.disconnect();
       term.dispose();
+      forgetPhoneTool(id);
       window.jov.close(id).catch(report);
     },
   };
@@ -1276,7 +1308,7 @@ $('ssh-connect').onclick = () => {
   const remote = readSsh();
   if (!remote) return;
   $('ssh-dialog').close();
-  addTab({ remote, profile: 'powershell' });
+  addTab({ remote, profile: defaultShellProfile });
 };
 $('ssh-delete').onclick = async () => {
   await deleteSshProfile($('ssh-list').value);
@@ -1287,6 +1319,8 @@ for (const control of document.querySelectorAll('[data-dismiss]')) {
 
 window.jov.onData((id, data) => terminals.get(id)?.term.write(data));
 window.jov.onExit((id, code) => terminals.get(id)?.onExit(code));
+fillProfileSelect($('profile'));
+$('font-family').replaceChildren(...platformFonts.map(name => new Option(name, name)));
 for (const [id, key] of Object.entries({
   profile: 'profile', theme: 'theme', accent: 'accent', 'font-family': 'fontFamily', cursor: 'cursor',
 })) {
@@ -1513,8 +1547,15 @@ window.addEventListener('keydown', event => {
     event.stopPropagation();
     return;
   }
-  if (!event.ctrlKey || !event.shiftKey || event.altKey) return;
   const terminal = (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term;
+  // Cmd+K clears the terminal on macOS, as in Terminal and iTerm2. Cmd+C and Cmd+V come from the Edit menu.
+  if (mac && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && event.code === 'KeyK' && terminal?.element.contains(event.target)) {
+    terminal.clear();
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if (!primaryKey(event) || !event.shiftKey || event.altKey) return;
   if (event.code === 'KeyP') openPalette();
   else if (event.code === 'KeyJ') updateChromeSetting('zen', !settings.zen);
   else if (event.code === 'KeyB') toggleWidgetBar();
@@ -1551,6 +1592,7 @@ initCommands();
 initProjects();
 initChrome();
 initAttention();
+initPhone();
 initBackgroundSettings();
 initUpdates();
 restoreSession();

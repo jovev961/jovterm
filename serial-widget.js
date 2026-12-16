@@ -33,9 +33,15 @@ function serialConfig(config) {
 function registerSerialWidget() {
   registerWidget('serial', {
     label: 'Serial', short: 'serial', icon: 'serial', contexts: ['local'], settings: true,
+    // The port bridge is PowerShell's SerialPort, so the block exists only on Windows for now.
+    available: () => platform === 'win32',
     heading: () => ['Serial', 'serial'],
     validate: serialConfig,
-    create: initializeSerial,
+    // A block restored from a Windows layout explains itself and stays in the layout for Windows.
+    create: options => {
+      if (platform !== 'win32') throw new Error('Serial ports are available on Windows only for now. This block stays in the layout and opens on Windows.');
+      return initializeSerial(options);
+    },
     launch: () => addWidget(active, widgetRecord('serial', serialConfig(), executionContext('local'))),
   });
 }

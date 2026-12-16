@@ -58,9 +58,9 @@ function remoteFileService(remote, signal) {
   return service;
 }
 
-// Windows paths compare without case and join with "\"; server paths are POSIX and case-sensitive.
+// Local paths compare and join as this system does; server paths are POSIX and case-sensitive.
 function filePathsFor(remote) {
-  if (!remote) return { fileJoin, fileParent, fileName, sameFilePath, fileSeparator: '\\' };
+  if (!remote) return { fileJoin, fileParent, fileName, sameFilePath, fileSeparator: pathSeparator };
   return {
     fileJoin: (directory, name) => (directory === '/' ? '' : directory.replace(/\/+$/, '')) + '/' + name,
     fileParent: filename => filename === '/' ? '/' : filename.replace(/\/[^/]*$/, '') || '/',
@@ -182,11 +182,12 @@ if (window.jov?.onSshPrompt) {
   });
 }
 
-const fileJoin = (directory, name) => directory.replace(/[\\/]$/, '') + '\\' + name;
+const fileJoin = (directory, name) => directory.replace(/[\\/]$/, '') + pathSeparator + name;
 const fileParent = filename => filename.replace(/[^\\/]+$/, '').replace(/(.)[\\/]$/, (all, last) => last === ':' ? all : last);
 const fileName = filename => filename.split(/[\\/]/).pop();
-// Windows paths compare without case; paths on an SSH host (`/…` or a Git block's `ssh://…`) keep it.
-const sameFilePath = (a, b) => (/^(\/|ssh:\/\/)/.test(a || '') ? a === b : a?.toLowerCase() === b?.toLowerCase());
+// Local paths compare as this system does (without case on Windows); paths on an SSH host (`/…` or a Git
+// block's `ssh://…`) keep their case.
+const sameFilePath = (a, b) => (/^(\/|ssh:\/\/)/.test(a || '') ? a === b : pathKeyText(a) === pathKeyText(b));
 const fileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const fileNumber = new Intl.NumberFormat();
 const fileDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
@@ -247,7 +248,7 @@ function fileDialog({ title, description, label, action, value = '' }) {
     form.onsubmit = event => {
       event.preventDefault();
       const name = field.value.trim();
-      const problem = !name ? 'Enter a name.' : /[<>:"/\\|?*\x00-\x1f]/.test(name) || /^\.\.?$/.test(name) ? 'Names cannot contain < > : " / \\ | ? * or be . or ..' : '';
+      const problem = !name ? 'Enter a name.' : invalidNameText[0].test(name) || /^\.\.?$/.test(name) ? invalidNameText[1] : '';
       if (problem) {
         status.textContent = problem;
         status.dataset.error = '';
@@ -269,7 +270,7 @@ function followFileDirectories(fileApi, callback, file = false) {
   const paths = new Map();
   return {
     set(directories) {
-      const next = new Map(directories.filter(Boolean).map(directory => [directory.toLowerCase(), directory]));
+      const next = new Map(directories.filter(Boolean).map(directory => [pathKeyText(directory), directory]));
       for (const [key, id] of paths) {
         if (!next.has(key)) {
           paths.delete(key);
@@ -663,7 +664,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       }
       name.append(fileIcon(entry), cell(entry.name, '', 'file-label'));
       row.append(name,
-        cell(filePermissions(entry), remote ? '' : 'Windows reports only the read-only attribute', 'file-perm'),
+        cell(filePermissions(entry), remote ? '' : platform === 'win32' ? 'Windows reports only the read-only attribute' : 'Owner, group and others', 'file-perm'),
         cell(entry.mtime == null ? '—' : compactFileDate(entry.mtime), entry.mtime == null ? '' : fileDate.format(entry.mtime), 'file-modified'),
         cell(entry.size == null ? '-' : compactFileSize(entry.size), entry.size == null ? '' : fileNumber.format(entry.size) + ' bytes', 'file-size'),
         cell(fileType(entry), fileType(entry), 'file-type'));
@@ -691,7 +692,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
           if (!draggedFilePath || draggedFilePath === entry.path) return;
           event.preventDefault();
           event.stopPropagation();
-          event.dataTransfer.dropEffect = draggedFileContext !== contextKey ? 'copy' : event.ctrlKey ? 'copy' : 'move';
+          event.dataTransfer.dropEffect = draggedFileContext !== contextKey ? 'copy' : copyModifier(event) ? 'copy' : 'move';
         };
         row.ondrop = event => {
           if (!draggedFilePath) return;
@@ -699,7 +700,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
           event.stopPropagation();
           const source = { path: draggedFilePath, context: draggedFileContext, remote: draggedFileRemote };
           if (source.context !== contextKey) operation(() => crossTransfer(source, entry.path, false));
-          else operation(() => fileApi.fsTransfer(source.path, entry.path, !event.ctrlKey));
+          else operation(() => fileApi.fsTransfer(source.path, entry.path, !copyModifier(event)));
         };
       }
       fragment.append(row);
@@ -890,7 +891,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history', ...(remote ? { remote } : {}) }));
     if (!remote) {
       if (entry && !entry.directory) add('open', 'Open With…', () => fileApi.fsOpenWith(entry.path).catch(error => setStatus(errorText(error))));
-      add('folder', 'Show in File Explorer', () => fileApi.fsReveal(entry ? entry.path : directory).catch(error => setStatus(errorText(error))));
+      add('folder', 'Show in ' + fileManagerName, () => fileApi.fsReveal(entry ? entry.path : directory).catch(error => setStatus(errorText(error))));
       add('terminal', 'Open in Terminal', () => dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', directory));
     }
     for (const [label, folder] of [['New File', false], ['New Folder', true]]) {
@@ -968,7 +969,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   viewport.onkeydown = event => {
     const key = event.key;
     if (key === 'ArrowLeft' && event.altKey) goBack();
-    else if (event.ctrlKey && !event.shiftKey && key.toLowerCase() === 'f') showFilter();
+    else if (primaryKey(event) && !event.shiftKey && key.toLowerCase() === 'f') showFilter();
     else if (key === 'ArrowDown') chooseRow(selected + 1, true);
     else if (key === 'ArrowUp') chooseRow(selected - 1, true);
     else if (key === 'Home') chooseRow(0, true);
@@ -1561,7 +1562,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const editButton = toolButton('edit', 'Edit', () => setMode('edit'), false);
   const saveButton = toolButton('save', 'Save (Ctrl+S)', save);
   const annotateButton = toolButton('annotate', 'Annotate with Git blame', toggleAnnotate, false);
-  const revealButton = button('Show in File Explorer', () => { if (config.path) fileApi.fsReveal(config.path).catch(report); });
+  const revealButton = button('Show in ' + fileManagerName, () => { if (config.path) fileApi.fsReveal(config.path).catch(report); });
   const openWithButton = button('Open With…', () => { if (config.path) fileApi.fsOpenWith(config.path).catch(report); });
   const historyButton = button('Show Git History', () => { if (config.path) dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history', ...(remote ? { remote } : {}) }); });
   const formatButton = button('Format', () => {
@@ -1636,7 +1637,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   editor.oninput = () => updateDraft(editor.value);
   editor.onscroll = reading.onscroll = drawGutter;
   content.onkeydown = event => {
-    if (!event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (!primaryKey(event) || event.altKey || event.shiftKey) return;
     if (event.key.toLowerCase() === 's') save();
     else if (event.key.toLowerCase() === 'f' && file?.text !== undefined) {
       if (findBar.hidden) toggleFind();

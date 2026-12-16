@@ -210,7 +210,9 @@ function initializeBrowser({ pane, record, tab }) {
       if (!tabs.includes(tab) || tab !== active) return;
       if (tab.current !== pane) focusPane(tab, pane, false);
       if (code === 'KeyL' && !shift) return address.focus();
-      window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true }));
+      // The same modifier the user held: Ctrl for Ctrl+Tab, otherwise the app modifier (Cmd on macOS).
+      const command = mac && code !== 'Tab';
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, ctrlKey: !command, metaKey: command, shiftKey: shift, bubbles: true, cancelable: true }));
     },
     gate() {
       if (!settings.browserBlock && viewId) closeView();
@@ -406,7 +408,7 @@ function initializeBrowser({ pane, record, tab }) {
   });
   // F5, Ctrl+R and Alt+arrows when the header has focus; the page handles its own in main.
   host.addEventListener('keydown', event => {
-    if (event.key === 'F5' || (event.ctrlKey && !event.shiftKey && event.code === 'KeyR')) { event.preventDefault(); reload(); }
+    if (event.key === 'F5' || (primaryKey(event) && !event.shiftKey && event.code === 'KeyR')) { event.preventDefault(); reload(); }
   });
   pane.querySelector('.pane-bar').addEventListener('keydown', event => {
     if (event.target === address) return;

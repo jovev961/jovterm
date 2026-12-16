@@ -1,9 +1,15 @@
 'use strict';
-// SSH_ASKPASS helper. OpenSSH starts the app executable as `<exe> "<prompt>"` with ELECTRON_RUN_AS_NODE=1 and
+// SSH_ASKPASS helper.
+//
+// Windows: OpenSSH starts the app executable as `<exe> "<prompt>"` with ELECTRON_RUN_AS_NODE=1 and
 // NODE_OPTIONS=--require <this file>, so this runs before Node loads a main module. Node turns that argument into
 // an absolute path, so the exact prompt is read back from the process command line. The prompt goes to JovTerm
 // over a per-launch named pipe with a token; the answer is printed for ssh and never written anywhere else.
+//
+// Elsewhere: OpenSSH runs askpass.sh (askpass.js), which runs the app executable as Node with this file as the
+// main module and the prompt in JOVTERM_ASKPASS_PROMPT. The prompt goes over JovTerm's Unix socket with the token.
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
@@ -96,8 +102,50 @@ function main() {
   process.exit(0);
 }
 
+// The socket askpass.js made: `<temporary>/jovterm-askpass-XXXXXX/socket`.
+function validSocket(value) {
+  return typeof value === 'string' && path.isAbsolute(value) && value.length < 1024 && path.basename(value) === 'socket' &&
+    /^jovterm-askpass-[A-Za-z0-9]{6}$/.test(path.basename(path.dirname(value)));
+}
+
+function askSocket(socketPath, token, prompt) {
+  return new Promise(resolve => {
+    let data = '';
+    const socket = net.connect(socketPath);
+    const finish = answer => { socket.destroy(); resolve(answer); };
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.write(JSON.stringify({ token, prompt }) + '\n'));
+    socket.on('data', chunk => {
+      data += chunk;
+      if (data.length > 65536) return finish(null);
+      if (!data.includes('\n')) return;
+      try {
+        const reply = JSON.parse(data.slice(0, data.indexOf('\n')));
+        finish(typeof reply.answer === 'string' ? reply.answer : null);
+      } catch {
+        finish(null);
+      }
+    });
+    socket.on('error', () => finish(null));
+    socket.on('close', () => finish(null));
+  });
+}
+
+async function mainPosix() {
+  const { JOVTERM_ASKPASS_SOCKET: socketPath, JOVTERM_ASKPASS_TOKEN: token, JOVTERM_ASKPASS_PROMPT: prompt } = process.env;
+  if (!validSocket(socketPath) || !token) process.exit(1);
+  const answer = await askSocket(socketPath, token, String(prompt).slice(0, 4096));
+  if (answer === null) process.exit(1);
+  fs.writeSync(1, answer + '\n');
+  process.exit(0);
+}
+
 // Acts only when started as the askpass program itself: the app executable with exactly one argument.
 // Anything else that inherits the environment (a ProxyCommand, a test double) is left alone.
-if (require.main === undefined && process.env.SSH_ASKPASS === process.execPath && process.argv.length === 2) main();
+if (process.platform === 'win32') {
+  if (require.main === undefined && process.env.SSH_ASKPASS === process.execPath && process.argv.length === 2) main();
+} else if (require.main === module && typeof process.env.JOVTERM_ASKPASS_PROMPT === 'string') {
+  mainPosix();
+}
 
-module.exports = { splitCommandLine };
+module.exports = { splitCommandLine, validSocket };

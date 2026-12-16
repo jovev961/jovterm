@@ -106,10 +106,10 @@ function gitRecord(config) {
   return widgetRecord('git', validated, fileContext(validated));
 }
 
-// Whether `directory` lies in `root` (or is it): without case on this PC, with case on an SSH host.
+// Whether `directory` lies in `root` (or is it): as this system compares paths locally, with case on an SSH host.
 function gitPathInside(directory, root, remote) {
   if (remote) return directory === root || directory.startsWith(root.replace(/\/+$/, '') + '/');
-  return sameFilePath(directory, root) || directory.toLowerCase().startsWith(root.toLowerCase().replace(/[\\/]$/, '') + '\\');
+  return sameFilePath(directory, root) || pathKeyText(directory).startsWith(pathKeyText(root).replace(/[\\/]$/, '') + pathSeparator);
 }
 
 // Opens the Git block for a folder in a tab, reusing one that already shows that repository.
@@ -219,7 +219,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   const serverPath = id => (host && id?.startsWith(remotePrefix) ? id.slice(remotePrefix.length) || '/' : id);
   const joinPath = (base, relative) => host
     ? base.replace(/\/+$/, '') + '/' + relative.replace(/\/$/, '')
-    : base.replace(/[\\/]+$/, '') + '\\' + relative.replace(/\/$/, '').replaceAll('/', '\\');
+    : base.replace(/[\\/]+$/, '') + pathSeparator + relative.replace(/\/$/, '').replaceAll('/', pathSeparator);
   // Says why an action is unavailable over SSH; returns true when it is.
   const localOnly = label => {
     if (!host) return false;
@@ -2062,7 +2062,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     } else if (/does not have access|Choose the folder with Browse/.test(text)) {
       state.show({ symbol: 'folderSolid', title: 'Choose the repository folder', detail: directory ? 'Allow JovTerm to open ' + directory + '.' : 'Choose a folder inside a Git repository.', actions: [browse] });
     } else if (/Git was not found/.test(text)) {
-      state.show({ symbol: 'warning', tone: 'error', title: 'Git not found', detail: host ? text : 'Install Git for Windows and make sure git.exe is on PATH.', actions: [retry] });
+      state.show({ symbol: 'warning', tone: 'error', title: 'Git not found', detail: host ? text : platform === 'win32' ? 'Install Git for Windows and make sure git.exe is on PATH.' : 'Install Git (xcode-select --install or Homebrew) and make sure git is on PATH.', actions: [retry] });
     } else if (host && !snapshot && !gitApi.info) {
       state.show({ symbol: 'remote', tone: 'error', title: 'Could not connect to ' + host.name, detail: text, actions: [Object.assign(retry, { className: 'primary' }), button('Connection…', () => connectionMenu(retry))] });
     } else {
@@ -2267,7 +2267,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     syncCommit();
   };
   message.onkeydown = event => {
-    if (event.key !== 'Enter' || !event.ctrlKey) return;
+    if (event.key !== 'Enter' || !primaryKey(event)) return;
     event.preventDefault();
     commit(event.altKey);
   };
@@ -2276,11 +2276,11 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   // Ctrl+T updates, Ctrl+K focuses the commit message, Ctrl+Shift+K pushes and Ctrl+Alt+N starts a new
   // branch, inside this block only.
   content.addEventListener('keydown', event => {
-    const plain = event.ctrlKey && !event.altKey && !event.metaKey;
+    const plain = primaryKey(event) && !event.altKey;
     if (plain && !event.shiftKey && event.code === 'KeyT') openUpdate();
     else if (plain && event.shiftKey && event.code === 'KeyK') pushCommits();
     else if (plain && !event.shiftKey && event.code === 'KeyK') focusMessage();
-    else if (event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyN') { if (root && snapshot) branches.newBranch(); }
+    else if (primaryKey(event) && event.altKey && !event.shiftKey && event.code === 'KeyN') { if (root && snapshot) branches.newBranch(); }
     else if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && ['Digit0', 'Digit9', 'Digit8'].includes(event.code)) setView({ Digit0: 'commit', Digit9: 'log', Digit8: 'stash' }[event.code]);
     else if (event.target === message || config.view !== 'commit') return;
     else if (event.key === 'F7' && !event.ctrlKey && !event.altKey) {
@@ -2399,7 +2399,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
         if (seen.has(key) || !key.startsWith(pathKey(top.root) + '/')) continue;
         seen.add(key);
         // The path from the block's repository, as written on disk, names the nested one.
-        const rel = status.root.replace(/[\\/]+$/, '').replaceAll('\\', '/').slice(pathKey(top.root).length + 1);
+        const rel = status.root.replace(/[\\/]+$/, '').replaceAll(pathSeparator, '/').slice(pathKey(top.root).length + 1);
         const repo = { root: status.root, rel, name: rel, snapshot: status };
         list.push(repo);
         level.push(repo);
@@ -2410,7 +2410,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
 
   function pathKey(value) {
     if (host) return String(value || '').replace(/\/+$/, '');
-    return String(value || '').replace(/[\\/]+$/, '').replaceAll('\\', '/').toLowerCase();
+    return pathKeyText(String(value || '').replace(/[\\/]+$/, '').replaceAll(pathSeparator, '/'));
   }
 
   // The innermost repository holding a file or folder.
@@ -2467,8 +2467,8 @@ function initializeGitWidget({ pane, tab, record, signal }) {
       return top && typeof filename === 'string' && filename.startsWith(top + '/') ? filename.slice(top.length + 1) : '';
     }
     const base = root?.replace(/[\\/]$/, '');
-    if (!base || typeof filename !== 'string' || !filename.toLowerCase().startsWith(base.toLowerCase() + '\\')) return '';
-    return filename.slice(base.length + 1).replaceAll('\\', '/');
+    if (!base || typeof filename !== 'string' || !pathKeyText(filename).startsWith(pathKeyText(base) + pathSeparator)) return '';
+    return filename.slice(base.length + 1).replaceAll(pathSeparator, '/');
   }
 
   // History and diff requests for one file (or the whole tree) open in the Log.

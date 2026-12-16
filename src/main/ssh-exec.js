@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { system, isId, posixQuote } = require('./util');
+const { sshProgram, isId, posixQuote } = require('./util');
 const { sshArgs } = require('./terminal');
 const { promptKind } = require('./ssh-prompt');
 
@@ -174,7 +174,7 @@ function parseRead(buffer, cap) {
 function createSshExec({ askpass, prompts, launch }) {
   const hosts = new Map();
   const leases = new Map();
-  const start = launch || ((args, env) => spawn(path.join(system, 'System32', 'OpenSSH', 'ssh.exe'), args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
+  const start = launch || ((args, env) => spawn(sshProgram(), args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
 
   function sshCommandArgs(profile, command) {
     return [

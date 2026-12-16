@@ -268,7 +268,7 @@ function gitBranchPopup(host) {
       node.append(icon(row.icon));
       highlight(text, row.label, words);
       node.append(text);
-      if (row.shortcut) node.append(uiElement('kbd', '', row.shortcut));
+      if (row.shortcut) node.append(uiElement('kbd', '', shortcutLabel(row.shortcut)));
       if (row.disabled) node.setAttribute('aria-disabled', 'true');
     } else if (row.type === 'folder') {
       node.setAttribute('aria-expanded', String(row.open));
@@ -461,7 +461,7 @@ function gitBranchPopup(host) {
 
   // The block's shortcuts also work while the popup has focus.
   function shortcut(event) {
-    if (!event.ctrlKey || event.metaKey) return false;
+    if (!primaryKey(event)) return false;
     const key = event.code;
     let action;
     if (key === 'KeyT' && !event.shiftKey && !event.altKey) action = host.canUpdate() ? () => host.update() : null;

@@ -67,6 +67,7 @@ These come from the project owner and apply on every machine:
 - **Commits and releases:** commit, push or tag only when asked. Releases go through `.github/workflows/release.yml` (`npm version <level>` then `git push --follow-tags`).
 - **Node.js:** use Node.js 22. On the Windows machine it is the nvm install under `%LOCALAPPDATA%\Author Software
 vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
+- **macOS:** the owner also works on an Apple silicon Mac. Run `npm install` there (its postinstall makes node-pty's `spawn-helper` executable). `npm test`, `verify:git`, `verify:attention` and `capture:macos` run on macOS; harness screenshots taken on macOS go to `screenshots/macos/` so the Windows references stay intact. Keep platform differences in the existing helpers (`src/main/shells.js`, `src/main/util.js`, the platform helpers at the top of `chrome.js`).
 - **Editing files on Windows:** never rewrite source files with PowerShell `Get-Content`/`Set-Content` (encoding and line endings change); use the editor tools or a script that writes UTF-8 without changing line endings.
 - **Plans:** multi-step work is tracked in plan files in the repository (`GIT-PLAN.md`, `GITHUB-PLAN.md`, `MACOS-PLAN.md`) so it can continue on another machine. Update their status tables as steps land.
 
