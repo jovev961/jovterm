@@ -321,3 +321,23 @@ test('blocks leave the shortcut modifier to primaryKey', () => {
     assert.doesNotMatch(source, /'Enter' && event\.ctrlKey|event\.ctrlKey && event\.altKey/, file);
   }
 });
+
+test('Windows PATH refresh helpers join, parse and replace the PATH', () => {
+  const util = require('../src/main/util');
+  assert.equal(util.joinWindowsPath('C:\\A;C:\\B\\', 'c:\\b;;C:\\Tools', ' C:\\a\\ ; C:\\New '), 'C:\\A;C:\\B\\;C:\\Tools;C:\\New');
+  const output = '\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\bin;%MISSING%\\x;C:\\Program Files\\GitHub CLI\\\r\n\r\n';
+  assert.equal(util.registryPath(output, { UserProfile: 'C:\\Users\\me' }), 'C:\\Users\\me\\bin;%MISSING%\\x;C:\\Program Files\\GitHub CLI\\');
+  assert.equal(util.registryPath('    Path    REG_SZ    C:\\One', {}), 'C:\\One');
+  assert.equal(util.registryPath('ERROR: The system was unable to find the specified registry key or value.', {}), '');
+  assert.deepEqual(util.withWindowsPath({ Path: 'old', Other: '1' }, 'new'), { Path: 'new', Other: '1' });
+  assert.deepEqual(util.withWindowsPath({ PATH: 'old' }, 'new'), { PATH: 'new' });
+});
+
+test('refreshWindowsPath picks up folders added to the registry PATH', { skip: process.platform !== 'win32' }, async () => {
+  const util = require('../src/main/util');
+  await util.refreshWindowsPath();
+  const env = util.searchEnv();
+  const value = env[Object.keys(env).find(key => key.toLowerCase() === 'path')];
+  for (const folder of String(process.env.PATH).split(';').filter(Boolean)) assert.ok(value.toLowerCase().includes(folder.trim().toLowerCase()), folder);
+  assert.equal(Object.keys(env).filter(key => key.toLowerCase() === 'path').length, 1);
+});

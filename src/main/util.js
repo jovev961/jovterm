@@ -139,8 +139,59 @@ function loginPath() {
 
 // The environment for helper programs: on POSIX, PATH includes the login shell's entries once known.
 let searchPath;
+// Windows: a tool installed while JovTerm runs adds its folder to the PATH in the registry, which a running
+// process never sees. refreshWindowsPath reads the machine and user PATH again and appends the folders the
+// PATH JovTerm started with lacks; new shells and tool lookups then use it. It runs when Windows announces
+// an environment change (installers and setx do) and when a lookup is retried.
+let windowsPath;
+let pathRefresh;
+
+// Joins semicolon lists in order, dropping empty and repeated folders (case and trailing slash ignored).
+function joinWindowsPath(...lists) {
+  const seen = new Set();
+  const result = [];
+  for (const entry of lists.flatMap(list => String(list || '').split(';'))) {
+    const folder = entry.trim();
+    const key = folder.toLowerCase().replace(/[\\/]+$/, '');
+    if (!folder || seen.has(key)) continue;
+    seen.add(key);
+    result.push(folder);
+  }
+  return result.join(';');
+}
+
+// The Path value from `reg query` output, with %NAME% expanded from `env` (an unknown name stays as written).
+function registryPath(output, env = process.env) {
+  const value = /^\s+Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im.exec(String(output || ''))?.[1]?.trim() || '';
+  return value.replace(/%([^%;]+)%/g, (text, name) => {
+    const key = Object.keys(env).find(item => item.toLowerCase() === name.toLowerCase());
+    return key ? env[key] : text;
+  });
+}
+
+function refreshWindowsPath() {
+  if (!windows) return Promise.resolve();
+  const reg = path.join(system, 'System32', 'reg.exe');
+  const read = key => run(reg, ['query', key, '/v', 'Path'], { timeout: 5000, env: process.env }).then(({ stdout }) => registryPath(stdout), () => '');
+  pathRefresh ??= Promise.all([read('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'), read('HKCU\\Environment')])
+    .then(([machine, user]) => {
+      const next = joinWindowsPath(process.env.PATH, machine, user);
+      if (next === (windowsPath ?? joinWindowsPath(process.env.PATH))) return;
+      windowsPath = next;
+      located.clear();
+    })
+    .finally(() => { pathRefresh = undefined; });
+  return pathRefresh;
+}
+
+// A copy of `env` with its PATH replaced, keeping the variable's own spelling (Windows writes it as Path).
+function withWindowsPath(env, value) {
+  const key = Object.keys(env).find(name => name.toLowerCase() === 'path') || 'Path';
+  return { ...env, [key]: value };
+}
+
 function searchEnv() {
-  if (windows) return process.env;
+  if (windows) return windowsPath ? withWindowsPath(process.env, windowsPath) : process.env;
   return { ...process.env, PATH: searchPath || mergePath(process.env.PATH, extraDirectories.join(':')) };
 }
 
@@ -148,7 +199,10 @@ const located = new Map();
 // Resolves an executable on PATH once. Returns null when it is not installed. `fresh` looks again, for a
 // Retry after the program was installed.
 function which(name, fresh = false) {
-  if (fresh) located.delete(name);
+  if (fresh) {
+    located.delete(name);
+    if (windows) return refreshWindowsPath().then(() => which(name));
+  }
   if (!located.has(name)) {
     located.set(name, windows
       ? run(path.join(system, 'System32', 'where.exe'), [name], { timeout: 5000 })
@@ -227,6 +281,6 @@ function homeDirectory() {
 }
 
 module.exports = {
-  system, isId, isLocalPath, pathKey, validName, localChildPath, run, stopTree, which, findExecutable, posixToolDirectories, loginPath, searchEnv, mergePath,
+  system, isId, isLocalPath, pathKey, validName, localChildPath, run, stopTree, which, findExecutable, posixToolDirectories, loginPath, searchEnv, mergePath, refreshWindowsPath, joinWindowsPath, registryPath, withWindowsPath,
   errorText, sshProgram, powershellPath, encodeScript, posixQuote, homeDirectory,
 };

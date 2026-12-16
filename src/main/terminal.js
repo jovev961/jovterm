@@ -221,7 +221,7 @@ module.exports = function registerTerminals({ handle, send }) {
   }
 
   function environment(local, profile, extra) {
-    const env = { ...(process.platform === 'win32' ? process.env : searchEnv()), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'JovTerm', ...extra };
+    const env = { ...searchEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'JovTerm', ...extra };
     if (profile === 'cmd' && local) env.PROMPT = '$e]9;9;$P$e\\' + (env.PROMPT || '$P$G');
     // Apps opened from the Finder get no locale, and shells then show UTF-8 text as escapes.
     if (process.platform === 'darwin' && !env.LANG && !env.LC_ALL && !env.LC_CTYPE) env.LANG = 'en_US.UTF-8';
