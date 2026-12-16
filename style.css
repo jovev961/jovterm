@@ -300,6 +300,8 @@ dialog.sheet.compact { width: min(380px, calc(100vw - 32px)); }
 .row small, .settings-content small { color: var(--muted); font-size: var(--text-section); }
 .field-row { display: flex; gap: var(--s2); }
 .field-row input { flex: 1; min-width: 0; }
+.field-row select { flex: none; width: auto; }
+.row > .row-hint { grid-column: 2; margin-top: calc(-1 * var(--s2)); }
 .library .form-note { margin-top: var(--s1); }
 /* Saved backgrounds: a thumbnail, the name with its size, and the actions on the right. */
 dialog.sheet.backgrounds { width: min(620px, calc(100vw - 32px)); max-height: min(600px, calc(100vh - 48px)); }
@@ -1220,6 +1222,10 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-block .pane-title { flex: none; }
 .docker-block .pane-title > span:first-of-type { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .docker-block .ui-segmented { margin-inline-start: var(--s1); }
+/* The host or context chip keeps a readable name before the search field gives way. */
+.docker-block .connection-chip { flex: none; }
+.docker-block .ui-segmented > button { display: inline-flex; align-items: center; }
+.docker-block .ui-segmented .icon { display: none; width: 14px; height: 14px; }
 .docker-widget { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-size: var(--text-meta); }
 .docker-widget [hidden] { display: none !important; }
 .docker-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -1227,8 +1233,14 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-table { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .docker-table:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .docker-columns { display: grid; align-items: center; gap: var(--s2); padding-inline: var(--s2) var(--s3); }
-.docker-columns:not([data-view="images"]) { grid-template-columns: 10px minmax(90px, 1.2fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, .9fr); }
+.docker-columns[data-view="containers"] { grid-template-columns: 10px minmax(90px, 1.2fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, .9fr); }
 .docker-columns[data-view="images"] { grid-template-columns: minmax(120px, 1.6fr) 96px 72px minmax(0, .8fr); }
+.docker-columns[data-view="volumes"] { grid-template-columns: minmax(120px, 1.4fr) 64px minmax(0, 1fr) minmax(0, 1.2fr); }
+.docker-columns[data-view="networks"] { grid-template-columns: minmax(120px, 1.4fr) 72px minmax(0, 1fr) 80px; }
+.docker-columns[data-view="networks"] > :nth-child(4) { text-align: end; font-variant-numeric: tabular-nums; }
+.docker-row .docker-muted { color: var(--muted); }
+.docker-columns[data-usage="true"][data-view="containers"]:not([data-kind="group"]) { grid-template-columns: 10px minmax(90px, 1.2fr) minmax(0, 1fr) minmax(0, .9fr) 48px 72px minmax(0, .8fr); }
+.docker-columns[data-usage="true"][data-view="containers"] > :is(:nth-child(5), :nth-child(6)) { text-align: end; font-variant-numeric: tabular-nums; }
 .docker-header { flex: none; height: 28px; background: var(--panel); border-bottom: 1px solid var(--edge); color: var(--muted); font-weight: 600; scrollbar-gutter: stable; overflow: hidden; }
 .docker-header > span, .docker-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docker-viewport { flex: 1; min-height: 0; position: relative; overflow: auto; scrollbar-gutter: stable; }
@@ -1249,12 +1261,12 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-dot[data-state="running"] { background: var(--ansi-green); opacity: 1; }
 .docker-dot:is([data-state="paused"], [data-state="restarting"]) { background: var(--ansi-yellow); opacity: 1; }
 .docker-dot[data-state="dead"] { background: var(--danger); opacity: 1; }
-.docker-dot[data-state="image"] { background: var(--accent); opacity: 1; border-radius: 2px; }
+.docker-dot:is([data-state="image"], [data-state="volume"], [data-state="network"]) { background: var(--accent); opacity: 1; border-radius: 2px; }
 .docker-details { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; min-height: 0; padding: var(--s2) var(--s3) var(--s3); border-inline-start: 1px solid var(--edge); background: var(--panel); overflow: auto; }
 .docker-detail-head { display: flex; align-items: center; gap: var(--s2); min-width: 0; min-height: 24px; }
 .docker-detail-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-ui); font-weight: 600; }
 .docker-detail-state { flex: none; margin-inline-start: auto; color: var(--muted); }
-.docker-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px var(--s3); margin: 0; }
+.docker-facts { display: grid; grid-template-columns: minmax(72px, max-content) minmax(0, 1fr); gap: 3px var(--s3); margin: 0; }
 .docker-facts dt { color: var(--muted); }
 .docker-facts dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docker-copy { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
@@ -1270,23 +1282,75 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-logs-head .icon { width: 14px; height: 14px; }
 .docker-log-text { flex: 1; min-height: 0; margin: 0; padding: var(--s1) var(--s2); overflow: auto; font: var(--text-section)/1.5 var(--mono); color: var(--fg); white-space: pre; tab-size: 4; }
 .docker-log-text:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.docker-meter { display: flex; align-items: center; gap: var(--s2); }
+.docker-meter-bar { flex: 0 0 64px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 22%, transparent); overflow: hidden; }
+.docker-meter-bar::before { content: ""; display: block; width: var(--fill, 0%); height: 100%; background: var(--accent); }
+.docker-meter .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.docker-note { color: var(--muted); }
+.docker-pull { flex: none; display: flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2) var(--s1) var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); }
+.docker-pull > .icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.docker-pull input { flex: 0 1 280px; min-width: 120px; min-height: var(--control-height); padding: 2px var(--s2); border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); color: var(--fg); font: var(--text-section) var(--mono); }
+.docker-pull input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.docker-pull > button:not([data-icon]) { min-height: var(--control-height); padding: 2px var(--s3); font-size: var(--text-meta); }
+.docker-pull > button:not(.primary, [data-icon]) { border-color: var(--field-edge); background: var(--field); }
+.docker-pull-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--text-section) var(--mono); }
+.docker-pull > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
+.docker-build { flex-direction: column; align-items: stretch; gap: var(--s1); }
+.docker-build-row { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.docker-build-row > .icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.docker-build input[name="docker-build-dir"] { flex: 1 1 220px; max-width: 420px; }
+.docker-build input[name="docker-build-tag"] { flex: 0 1 180px; }
+.docker-build input[name="docker-build-file"] { flex: 0 1 120px; min-width: 80px; }
+.docker-build input:read-only { color: var(--muted); }
+.docker-build-row > button:not([data-icon]) { min-height: var(--control-height); padding: 2px var(--s3); font-size: var(--text-meta); }
+.docker-build-row > button:not(.primary, [data-icon]) { border-color: var(--field-edge); background: var(--field); }
+.docker-build-row > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
+.docker-build-row > button[aria-pressed="true"] { color: var(--fg); background: var(--selected); }
+.docker-build-args { resize: vertical; min-height: 48px; max-height: 160px; padding: var(--s1) var(--s2); border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); color: var(--fg); font: var(--text-section)/1.5 var(--mono); }
+.docker-build-args:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.docker-build-note:empty { display: none; }
+.docker-build-log { flex: none; max-height: 200px; margin: 0; padding: var(--s1) var(--s2); overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); color: var(--fg); font: var(--text-section)/1.5 var(--mono); white-space: pre; tab-size: 4; }
+.docker-build-log:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.docker-create select { min-height: var(--control-height); padding: 2px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.docker-create input[name="docker-subnet"] { flex-basis: 160px; }
+@container (max-width: 760px) {
+  .docker-columns[data-usage="true"][data-view="containers"]:not([data-kind="group"]) { grid-template-columns: 10px minmax(90px, 1.2fr) minmax(0, 1fr) minmax(0, .9fr) 48px 72px; }
+  .docker-columns[data-usage="true"][data-view="containers"] > :nth-child(7) { display: none; }
+}
+@container (max-width: 720px) {
+  .docker-block .ui-segmented > button { padding-inline: 5px; }
+  .docker-block .ui-segmented .icon { display: block; }
+  .docker-view-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .docker-block .pane-meta { display: none; }
+}
 @container (max-width: 640px) {
   .docker-body.with-details { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(84px, 1fr) minmax(0, 1.2fr); }
   .docker-details { border-inline-start: 0; border-top: 1px solid var(--edge); }
 }
 @container (max-width: 480px) {
-  .docker-columns:not([data-view="images"]) { grid-template-columns: 10px minmax(0, 1fr) minmax(0, .8fr); }
-  .docker-columns:not([data-view="images"]) > :nth-child(n + 4) { display: none; }
+  .docker-columns[data-view="containers"] { grid-template-columns: 10px minmax(0, 1fr) minmax(0, .8fr); }
+  .docker-columns[data-view="containers"] > :nth-child(n + 4) { display: none; }
+  .docker-columns[data-usage="true"][data-view="containers"]:not([data-kind="group"]) { grid-template-columns: 10px minmax(0, 1fr) 44px 64px; }
+  .docker-columns[data-usage="true"][data-view="containers"] > :nth-child(3) { display: none; }
+  .docker-columns[data-usage="true"][data-view="containers"] > :is(:nth-child(5), :nth-child(6)) { display: block; }
+  .docker-pull-note { display: none; }
   .docker-columns[data-view="images"] { grid-template-columns: minmax(0, 1fr) 72px; }
   .docker-columns[data-view="images"] > :is(:nth-child(2), :nth-child(4)) { display: none; }
+  .docker-columns:is([data-view="volumes"], [data-view="networks"]) { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
+  .docker-columns:is([data-view="volumes"], [data-view="networks"]) > :is(:nth-child(2), :nth-child(4)) { display: none; }
+  .docker-create input[name="docker-subnet"], .docker-create .docker-pull-note { display: none; }
+  .docker-build-row { flex-wrap: wrap; }
+  .docker-build .docker-build-note:not(:empty) { display: block; white-space: normal; }
   .docker-block .pane-meta { display: none; }
 }
 @container (max-width: 360px) {
   .docker-block .pane-search { display: none; }
 }
 @container (max-width: 340px) {
-  .docker-columns:not([data-view="images"]) { grid-template-columns: 10px minmax(0, 1fr); }
-  .docker-columns:not([data-view="images"]) > :nth-child(3) { display: none; }
+  .docker-columns[data-view="containers"] { grid-template-columns: 10px minmax(0, 1fr); }
+  .docker-columns[data-view="containers"] > :nth-child(3) { display: none; }
+  .docker-columns[data-usage="true"][data-view="containers"]:not([data-kind="group"]) { grid-template-columns: 10px minmax(0, 1fr) 44px; }
+  .docker-columns[data-usage="true"][data-view="containers"] > :nth-child(6) { display: none; }
   .docker-block .ui-segmented > button { padding-inline: 4px; }
 }
 

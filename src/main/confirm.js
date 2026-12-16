@@ -96,6 +96,30 @@ const kinds = {
     title: 'Remove image', message: 'Remove the image ' + name + '?',
     detail: 'An image with several tags loses only this tag. Docker refuses images that containers still use.', action: 'Remove',
   }),
+  'docker-remove-volume': name => ({
+    title: 'Remove volume', message: 'Remove the volume ' + name + '?',
+    detail: 'Its data is deleted and cannot be recovered. Docker refuses volumes that containers still use.', action: 'Remove',
+  }),
+  'docker-remove-network': name => ({
+    title: 'Remove network', message: 'Remove the network ' + name + '?',
+    detail: 'Docker refuses networks that running containers are attached to.', action: 'Remove',
+  }),
+  'docker-prune-volumes': name => ({
+    title: 'Prune volumes', message: 'Remove every unused volume on ' + name + '?',
+    detail: 'Volumes no container uses are deleted with their data. This cannot be undone.', action: 'Prune',
+  }),
+  'docker-prune-networks': name => ({
+    title: 'Prune networks', message: 'Remove every unused network on ' + name + '?',
+    detail: 'Networks no container is attached to are removed. Docker’s own networks stay.', action: 'Prune',
+  }),
+  'docker-prune-images': name => ({
+    title: 'Prune images', message: 'Remove every dangling image on ' + name + '?',
+    detail: 'Untagged images no container uses are deleted. Tagged images stay.', action: 'Prune',
+  }),
+  'docker-compose-down': name => ({
+    title: 'Compose down', message: 'Stop and remove the Compose project ' + name + '?',
+    detail: 'Its containers and networks are removed; volumes and images stay. Up starts it again from its compose files.', action: 'Down',
+  }),
   'github-merge': name => ({
     title: 'Merge pull request', message: 'Merge ' + name + '?',
     detail: 'The change lands on the base branch on GitHub for everyone. It is refused if the branch moved since the list was read.', action: 'Merge',

@@ -157,7 +157,7 @@ const git = registerGit({
   },
 });
 
-const docker = registerDocker({ handle, send, confirm, sshExec });
+const docker = registerDocker({ handle, send, confirm, sshExec, grants: filesystemGrants });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
 const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
 // Phone access: off until turned on in Settings; terminals are shared one by one from their header.

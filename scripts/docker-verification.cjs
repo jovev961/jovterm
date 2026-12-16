@@ -1,6 +1,7 @@
 // Verifies the Docker block against a scripted Docker CLI: listing, Compose groups, search, actions with
-// native confirmation, logs, Open Shell, engine-off and missing-CLI states, lease and events-reader
-// lifecycle, and captures in all three themes into screenshots/docker.
+// native confirmation, logs, Open Shell, Compose project actions, resource usage, Pull Image, engine-off
+// and missing-CLI states, lease, events-reader and stats-reader lifecycle, and captures in all three
+// themes into screenshots/docker.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -29,17 +30,33 @@ const images = [
   ['node', '22-slim', '220MB', '6 days ago'], ['shop-worker', 'latest', '231MB', '2 hours ago'], ['busybox', '1.36', '4.3MB', '8 months ago'],
   ['<none>', '<none>', '231MB', '3 days ago'],
 ].map(([repository, tag, size, created]) => ({ id: 'sha256:' + hex(repository + tag), repository, tag, size, created }));
+const volumes = [
+  ['shop_pgdata', 'local', ['db']], ['shop_uploads', 'local', ['web']], ['redis-data', 'local', ['redis']], ['scratch', 'local', []],
+].map(([name, driver, users]) => ({ name, driver, users, compose: name.startsWith('shop_') ? 'shop' : '' }));
+const networks = [
+  ['bridge', 'bridge', '172.17.0.0/16', ['redis']], ['host', 'host', '', []], ['none', 'null', '', []],
+  ['shop_default', 'bridge', '172.18.0.0/16', ['web', 'db']], ['lab', 'bridge', '10.42.0.0/24', []],
+].map(([name, driver, subnet, attached]) => ({ id: hex('net' + name), name, driver, subnet, attached }));
 const logs = Array.from({ length: 40 }, (_, i) =>
   '2026-12-09T09:' + String(10 + Math.floor(i / 4)).padStart(2, '0') + ':' + String((i * 13) % 60).padStart(2, '0') + '.' + String(100 + i * 7).padStart(9, '0') +
   'Z 172.18.0.1 - - "GET /' + ['', 'api/cart', 'static/app.js', 'health'][i % 4] + ' HTTP/1.1" ' + [200, 200, 304, 200][i % 4] + ' ' + (612 + i * 31)).join('\n');
 
 let mode = 'ok';
-const reader = { children: [], spawned: 0 };
+const reader = { children: [], spawned: 0, stats: [], pulls: [], builds: [] };
 const ran = [];
 const fake = {
   which: async () => mode === 'nodocker' ? null : 'C:\\fake\\docker.exe',
   run: async (file, args) => {
     ran.push(args.join(' '));
+    // Docker contexts: `lab-tls` reaches the same scripted engine; `gone` does not exist.
+    if (args[0] === '--context') {
+      if (args[1] === 'gone') throw Object.assign(new Error('exit 1'), { stderr: 'context "gone" does not exist' });
+      args = args.slice(2);
+    }
+    if (args[0] === 'context') {
+      return { stdout: [{ Name: 'default', Current: true, DockerEndpoint: 'npipe:////./pipe/docker_engine' },
+        { Name: 'lab-tls', Current: false, Description: 'Lab engine', DockerEndpoint: 'tcp://10.0.0.5:2376' }].map(row => JSON.stringify(row)).join('\n'), stderr: '' };
+    }
     if (mode === 'nodaemon') throw Object.assign(new Error('exit 1'), { stderr: 'error during connect: this error may indicate that the docker daemon is not running' });
     const [verb] = args;
     const target = args.at(-1);
@@ -47,8 +64,46 @@ const fake = {
     if (verb === 'ps') {
       return { stdout: containers.map(item => JSON.stringify({ ID: item.id, Names: item.name, Image: item.image, State: item.state, Status: item.status,
         Ports: item.ports, RunningFor: item.created, Command: '"' + item.command + '"',
-        Labels: item.compose ? 'com.docker.compose.project=' + item.compose + ',com.docker.compose.service=' + item.name : '' })).join('\n') + '\n', stderr: '' };
+        Mounts: volumes.filter(volume => volume.users.includes(item.name)).map(volume => volume.name).join(','),
+        Labels: item.compose ? 'com.docker.compose.project=' + item.compose + ',com.docker.compose.service=' + item.name +
+          ',com.docker.compose.project.working_dir=/srv/shop,com.docker.compose.project.config_files=/srv/shop/compose.yml' : '' })).join('\n') + '\n', stderr: '' };
     }
+    if (verb === 'compose') {
+      const [, , project, ...rest] = args;
+      const members = containers.filter(item => item.compose === project);
+      const action = rest.at(-1) === '-d' ? 'up' : rest.at(-1);
+      if (action === 'down') for (const item of members) containers.splice(containers.indexOf(item), 1);
+      else for (const item of members) [item.state, item.status] = action === 'stop' ? ['exited', 'Exited (0) 1 second ago'] : ['running', 'Up 1 second'];
+      return { stdout: '', stderr: '' };
+    }
+    if (verb === 'volume') {
+      const [, sub] = args;
+      if (sub === 'ls') return { stdout: volumes.map(item => JSON.stringify({ Name: item.name, Driver: item.driver, Scope: 'local',
+        Mountpoint: '/var/lib/docker/volumes/' + item.name + '/_data', Labels: item.compose ? 'com.docker.compose.project=' + item.compose : '' })).join('\n'), stderr: '' };
+      if (sub === 'create') volumes.push({ name: target, driver: 'local', users: [], compose: '' });
+      else if (sub === 'rm') volumes.splice(volumes.findIndex(item => item.name === target), 1);
+      else if (sub === 'prune') {
+        for (const item of volumes.filter(item => !item.users.length)) volumes.splice(volumes.indexOf(item), 1);
+        return { stdout: 'Deleted Volumes:\nscratch\n\nTotal reclaimed space: 12.5MB\n', stderr: '' };
+      } else throw new Error('Unexpected docker ' + args.join(' '));
+      return { stdout: target + '\n', stderr: '' };
+    }
+    if (verb === 'network') {
+      const [, sub] = args;
+      if (sub === 'ls') return { stdout: networks.map(item => JSON.stringify({ ID: item.id, Name: item.name, Driver: item.driver, Scope: 'local', Internal: 'false' })).join('\n'), stderr: '' };
+      if (sub === 'inspect') {
+        return { stdout: networks.filter(item => args.includes(item.id)).map(item => JSON.stringify({ Id: item.id, Name: item.name,
+          IPAM: { Config: item.subnet ? [{ Subnet: item.subnet, Gateway: item.subnet.replace(/0\/\d+$/, '1') }] : [] },
+          Containers: Object.fromEntries(item.attached.map((name, i) => [hex(name), { Name: name, IPv4Address: item.subnet.replace(/0\/(\d+)$/, (i + 2) + '/$1') }])) })).join('\n'), stderr: '' };
+      }
+      if (sub === 'create') {
+        const subnet = args.includes('--subnet') ? args[args.indexOf('--subnet') + 1] : '172.19.0.0/16';
+        networks.push({ id: hex('net' + target), name: target, driver: args[args.indexOf('--driver') + 1], subnet, attached: [] });
+      } else if (sub === 'rm') networks.splice(networks.findIndex(item => item.name === target), 1);
+      else throw new Error('Unexpected docker ' + args.join(' '));
+      return { stdout: target + '\n', stderr: '' };
+    }
+    if (verb === 'system') return { stdout: JSON.stringify({ Volumes: volumes.map((item, i) => ({ Name: item.name, Size: [182, 41, 7, 12][i % 4] + '.5MB' })) }), stderr: '' };
     if (verb === 'images') return { stdout: images.map(item => JSON.stringify({ ID: item.id, Repository: item.repository, Tag: item.tag, Size: item.size, CreatedSince: item.created })).join('\n'), stderr: '' };
     if (verb === 'logs') return { stdout: row?.name === 'worker' ? '' : logs, stderr: '' };
     const states = { start: ['running', 'Up 1 second'], restart: ['running', 'Up 1 second'], unpause: ['running', 'Up 5 minutes'],
@@ -59,10 +114,27 @@ const fake = {
     else throw new Error('Unexpected docker ' + args.join(' '));
     return { stdout: target + '\n', stderr: '' };
   },
-  spawn: () => {
+  spawn: (file, args) => {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
-    child.kill = () => setImmediate(() => child.emit('exit', null));
+    child.stderr = new EventEmitter();
+    child.args = args;
+    child.killed = false;
+    child.kill = () => { child.killed = true; setImmediate(() => child.emit('exit', null)); };
+    if (args[0] === '--context') args = args.slice(2);
+    if (args[0] === 'pull') {
+      reader.pulls.push(child);
+      return child;
+    }
+    if (args[0] === 'build') {
+      reader.builds.push(child);
+      return child;
+    }
+    if (args[0] === 'stats') {
+      reader.stats.push(child);
+      if (mode !== 'ok') setTimeout(() => child.emit('exit', 1), 30);
+      return child;
+    }
     reader.children.push(child);
     reader.spawned++;
     if (mode !== 'ok') setTimeout(() => child.emit('exit', 1), 30);
@@ -85,6 +157,10 @@ require.cache[modulePath].exports = options => {
   await fs.mkdir(shots, { recursive: true });
   let answer = 0;
   const prompts = [];
+  // Build Image picks this folder through the native picker, which grants it.
+  const buildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-docker-build-'));
+  await fs.writeFile(path.join(buildDir, 'Dockerfile'), 'FROM alpine:3.20\nRUN make\n');
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [buildDir] });
   dialog.showMessageBox = async (_, options) => {
     prompts.push(options.message);
     assert.equal(options.defaultId, 0);
@@ -134,9 +210,9 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '3 running · 6 total');
 
         // Compose groups fold; search filters; hidden stopped containers say so.
-        await js(`dockerPane.querySelector('.docker-row[data-kind="group"]').click()`);
+        await js(`dockerPane.querySelector('.docker-row[data-kind="group"] .docker-chevron').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
         await until(async () => (await rows()).length === 4);
-        await js(`dockerPane.querySelector('.docker-row[data-kind="group"]').click()`);
+        await js(`dockerPane.querySelector('.docker-row[data-kind="group"] .docker-chevron').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
         await js(`const box = dockerPane.querySelector('.pane-search input'); box.value = '6379'; box.dispatchEvent(new Event('input'));`);
         await until(async () => (await rows()).length === 1);
         await js(`box.value = 'nothing-like-this'; box.dispatchEvent(new Event('input'));`);
@@ -148,7 +224,7 @@ require.cache[modulePath].exports = options => {
         await click('web');
         await until(() => js('dockerPane.querySelector(".docker-log-text").textContent.includes("GET /api/cart")'));
         assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /nginx:1\.27.*0\.0\.0\.0:8080->80\/tcp/s);
-        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions button")).map(node => node.textContent)'), ['Stop', 'Restart', 'Pause', 'Remove…', 'Open Shell']);
+        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions button")).map(node => node.textContent)'), ['Stop', 'Restart', 'Pause', 'Remove…', 'Open Shell', 'New Command…']);
         assert.ok(ran.includes('logs --tail 300 --timestamps ' + hex('web')));
         await shot('docker-dark-wide');
         await action('Pause');
@@ -181,19 +257,180 @@ require.cache[modulePath].exports = options => {
         reader.children.at(-1).stdout.emit('data', 'container\n');
         await until(() => js('dockerPane.querySelector(".pane-meta").textContent === "3 running · 5 total"'));
 
+        // Resource usage: one stats reader for the visible block; rows fill the CPU and Memory columns.
+        assert.deepEqual([docker.stats().usageLeases, docker.stats().usageReaders], [1, 1]);
+        assert.deepEqual(reader.stats.at(-1).args, ['stats', '--format', '{{json .}}']);
+        const usageRow = (name, cpu, mem) => JSON.stringify({ ID: hex(name).slice(0, 12), Name: name, CPUPerc: cpu, MemUsage: mem + ' / 7.6GiB', MemPerc: '0.31%', NetIO: '1.2kB / 648B', BlockIO: '4.1MB / 0B', PIDs: '5' });
+        reader.stats.at(-1).stdout.emit('data', '\x1b[2J\x1b[H' + [usageRow('web', '1.50%', '24.1MiB'), usageRow('db', '12.25%', '310MiB'), usageRow('worker', '0.00%', '41MiB')].join('\n') + '\n');
+        await until(async () => (await rows()).some(row => row.includes('web') && row.includes('1.5%') && row.includes('24.1MiB')));
+        assert.match(await js('dockerPane.querySelector(".docker-header").textContent'), /CPU.*Memory/);
+        assert.match((await rows())[0], /shop.*3 of 3 running · 14% · 375MiB/);
+        await click('web');
+        await until(() => js('!dockerPane.querySelector(".docker-usage").hidden'));
+        assert.match(await js('dockerPane.querySelector(".docker-usage").textContent'), /CPU.*1\.5%.*Memory.*24\.1MiB \/ 7\.6GiB.*Network.*1\.2kB/s);
+
+        // Compose: the project row opens the project with its folder and files; actions run on the whole project.
+        await js(`dockerPane.querySelector('.docker-row[data-kind="group"]').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-detail-head strong").textContent === "shop"'));
+        assert.equal(await rows().then(list => list.length), 6);
+        assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /Folder\/srv\/shop.*Filecompose\.yml.*Containers/s);
+        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions:not([hidden]) button")).filter(node => !node.closest("[hidden]")).map(node => node.textContent)'), ['Stop', 'Restart', 'Up', 'Down…']);
+        await shot('docker-compose');
+        await action('Stop');
+        await until(() => js('dockerPane.querySelector(".pane-meta").textContent === "0 running · 5 total"'));
+        assert.ok(ran.includes('compose -p shop stop'));
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Stopped project shop\./);
+        await action('Down…');
+        await until(() => prompts.at(-1) === 'Stop and remove the Compose project shop?');
+        await wait(200);
+        assert.equal(containers.length, 5);
+        await action('Up');
+        await until(() => js('dockerPane.querySelector(".pane-meta").textContent === "3 running · 5 total"'));
+        assert.ok(ran.includes('compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yml up -d'));
+
         // Images view (Alt+2), removal by tag.
         await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true }))`);
         await until(async () => (await rows()).length === 7);
         assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '7 images');
         await click('busybox:1.36');
         await shot('docker-images');
+        // The images view holds no usage lease.
+        await until(() => docker.stats().usageLeases === 0 && docker.stats().usageReaders === 0);
         answer = 1;
         await action('Remove…');
         await until(async () => (await rows()).length === 6);
         assert.equal(prompts.at(-1), 'Remove the image busybox:1.36?');
         answer = 0;
+
+        // Pull Image: progress in the bar, Cancel stops the CLI, success lists the image.
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'Pull Image…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-pull").hidden && document.activeElement === dockerPane.querySelector(".docker-pull input")'));
+        await js(`dockerPane.querySelector('.docker-pull input').value = 'redis:8'; dockerPane.querySelector('.docker-pull').requestSubmit()`);
+        await until(() => reader.pulls.length === 1);
+        assert.deepEqual(reader.pulls[0].args, ['pull', 'redis:8']);
+        await js(`[...dockerPane.querySelectorAll('.docker-pull button')].find(node => node.textContent === 'Cancel').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-pull-note").textContent === "Cancelled."'));
+        assert.equal(reader.pulls[0].killed, true);
+        await js(`dockerPane.querySelector('.docker-pull input').value = 'alpine:3.20'; dockerPane.querySelector('.docker-pull').requestSubmit()`);
+        await until(() => reader.pulls.length === 2);
+        reader.pulls[1].stdout.emit('data', '3.20: Pulling from library/alpine\n9a1b2c3d4e5f: Downloading [=====>    ]  1.2MB/3.6MB\n');
+        await until(() => js('dockerPane.querySelector(".docker-pull-note").textContent.includes("Downloading")'));
+        await shot('docker-pull');
+        images.push({ id: 'sha256:' + hex('alpine3.20'), repository: 'alpine', tag: '3.20', size: '7.8MB', created: 'Less than a second ago' });
+        reader.pulls[1].emit('exit', 0);
+        await until(async () => (await rows()).length === 7);
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Pulled alpine:3\.20\./);
+        assert.equal(await js('dockerPane.querySelector(".docker-detail-head strong").textContent'), 'alpine:3.20');
+        await js(`dockerPane.querySelector('.docker-pull input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        await until(() => js('dockerPane.querySelector(".docker-pull").hidden'));
+        assert.equal(docker.stats().jobs, 0);
+
+        // Build Image: Browse grants the folder, progress streams, a failure shows the end of the log, success lists the image.
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'Build Image…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-build").hidden'));
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-build button')).find(node => node.textContent === 'Browse…').click()`);
+        const realBuild = await fs.realpath(buildDir);
+        await until(() => js(`dockerPane.querySelector('.docker-build input[name="docker-build-dir"]').value === ${JSON.stringify(realBuild)}`));
+        await js(`dockerPane.querySelector('.docker-build input[name="docker-build-tag"]').value = 'shop-web:dev';
+          dockerPane.querySelector('.docker-build [data-icon="options"]').click();
+          dockerPane.querySelector('.docker-build textarea').value = 'NODE_ENV=production';
+          dockerPane.querySelector('.docker-build').requestSubmit()`);
+        await until(() => reader.builds.length === 1);
+        assert.deepEqual(reader.builds[0].args, ['build', '--progress=plain', '-t', 'shop-web:dev', '--build-arg', 'NODE_ENV=production', realBuild]);
+        reader.builds[0].stderr.emit('data', '#4 [2/2] RUN make\n#4 0.412 make: *** No rule to make target.  Stop.\n#4 ERROR: process "/bin/sh -c make" did not complete successfully: exit code: 2\n');
+        await until(() => js('dockerPane.querySelector(".docker-build-note").textContent.includes("ERROR")'));
+        reader.builds[0].emit('exit', 1);
+        await until(() => js('dockerPane.querySelector(".docker-build-note").textContent.startsWith("The build failed: #4 ERROR")'));
+        assert.match(await js('dockerPane.querySelector(".docker-build-log").textContent'), /No rule to make target/);
+        assert.equal(await js('dockerPane.querySelector(".docker-build-log").hidden'), false);
+        await shot('docker-build-failed');
+        await js(`dockerPane.querySelector('.docker-build').requestSubmit()`);
+        await until(() => reader.builds.length === 2);
+        reader.builds[1].stderr.emit('data', '#7 exporting to image\n#7 naming to docker.io/library/shop-web:dev done\n');
+        images.push({ id: 'sha256:' + hex('shop-webdev'), repository: 'shop-web', tag: 'dev', size: '232MB', created: 'Less than a second ago' });
+        reader.builds[1].emit('exit', 0);
+        await until(() => js('dockerPane.querySelector(".docker-detail-head strong").textContent === "shop-web:dev"'));
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Built shop-web:dev\./);
+        assert.deepEqual(await js('[workspaceWidgets.get(dockerPane).serialize().config.buildDir, workspaceWidgets.get(dockerPane).serialize().config.buildTag]'), [realBuild, 'shop-web:dev']);
+        assert.equal(await js('JSON.stringify(workspaceWidgets.get(dockerPane).serialize()).includes("NODE_ENV")'), false);
+        await shot('docker-build');
+        // Cancel stops the CLI.
+        await js(`dockerPane.querySelector('.docker-build').requestSubmit()`);
+        await until(() => reader.builds.length === 3);
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-build button')).find(node => node.textContent === 'Cancel').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-build-note").textContent === "Cancelled."'));
+        assert.equal(reader.builds[2].killed, true);
+        assert.equal(docker.stats().jobs, 0);
+        await js(`dockerPane.querySelector('.docker-build input[name="docker-build-tag"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        await until(() => js('dockerPane.querySelector(".docker-build").hidden'));
+
+        // Volumes view (Alt+3): users from docker ps mounts, sizes on request, create, removal asks first.
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', altKey: true }))`);
+        await until(async () => (await rows()).length === 4);
+        assert.match((await rows()).at(-1), /scratch.*Unused/);
+        await click('shop_pgdata');
+        assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /Used bydb.*Composeshop/s);
+        assert.ok(!ran.some(line => line.startsWith('system df')));
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-facts button')).find(node => node.textContent === 'Measure').click()`);
+        await until(() => js('dockerPane.querySelector(".docker-facts").textContent.includes("182.5MB")'));
+        await shot('docker-volumes');
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'New Volume…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-create").hidden && document.activeElement === dockerPane.querySelector(".docker-create input")'));
+        assert.equal(await js('dockerPane.querySelector(".docker-create select").hidden'), true);
+        await js(`dockerPane.querySelector('.docker-create input').value = 'cache'; dockerPane.querySelector('.docker-create').requestSubmit()`);
+        await until(async () => (await rows()).length === 5);
+        assert.ok(ran.includes('volume create cache'));
+        assert.equal(await js('dockerPane.querySelector(".docker-create").hidden'), true);
+        assert.equal(await js('dockerPane.querySelector(".docker-detail-head strong").textContent'), 'cache');
+        await action('Remove…');
+        await until(() => prompts.at(-1) === 'Remove the volume cache?');
+        await wait(200);
+        assert.equal(volumes.length, 5);
+        // Prune from the settings panel asks, then reports the reclaimed space.
+        answer = 1;
+        await js(`dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();
+          Array.from(dockerPane.querySelectorAll('.widget-panel button')).find(node => node.textContent === 'Prune Volumes…').click()`);
+        await until(() => prompts.at(-1) === 'Remove every unused volume on this PC?');
+        await until(async () => (await rows()).length === 3);
+        assert.match(await js('dockerPane.querySelector(".widget-status").textContent'), /Total reclaimed space: 12\.5MB/);
+        answer = 0;
+
+        // Networks view (Alt+4): subnets and attached containers; Docker's own networks cannot be removed.
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '4', altKey: true }))`);
+        await until(async () => (await rows()).length === 5);
+        assert.match((await rows())[0], /lab.*10\.42\.0\.0\/24/);
+        await click('shop_default');
+        assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /Gateway172\.18\.0\.1.*web \(172\.18\.0\.2\/16\)/s);
+        await shot('docker-networks');
+        await click('host');
+        assert.match(await js('dockerPane.querySelector(".docker-actions").textContent'), /cannot be removed/);
+        const before = prompts.length;
+        await js(`dockerPane.querySelector('.docker-table').focus(); dockerPane.querySelector('.docker-table').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+        await wait(200);
+        assert.equal(prompts.length, before);
+        await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'New Network…').click()`);
+        await until(() => js('!dockerPane.querySelector(".docker-create select").hidden'));
+        await js(`dockerPane.querySelector('.docker-create input').value = 'backend'; dockerPane.querySelector('.docker-create input[name="docker-subnet"]').value = 'not-a-subnet';
+          dockerPane.querySelector('.docker-create').requestSubmit()`);
+        await until(() => js('dockerPane.querySelector(".docker-create .docker-pull-note").textContent.includes("Enter a subnet")'));
+        await js(`dockerPane.querySelector('.docker-create input[name="docker-subnet"]').value = '10.50.0.0/24'; dockerPane.querySelector('.docker-create').requestSubmit()`);
+        await until(async () => (await rows()).length === 6);
+        assert.ok(ran.includes('network create --driver bridge --subnet 10.50.0.0/24 backend'));
+        answer = 1;
+        await action('Remove…');
+        await until(async () => (await rows()).length === 5);
+        assert.equal(prompts.at(-1), 'Remove the network backend?');
+        answer = 0;
+        for (const name of ['light', 'midnight', 'dark']) {
+          await theme(name);
+          await shot('docker-networks-' + name);
+        }
+        win.setSize(700, 560);
+        await shot('docker-networks-compact');
+        win.setSize(1280, 800);
         await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '1', altKey: true }))`);
         await until(async () => (await rows()).length === 6);
+        await until(() => docker.stats().usageLeases === 1 && docker.stats().usageReaders === 1);
 
         // Settings persist through serialize; stopped containers can be hidden.
         await js(`dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();
@@ -201,7 +438,7 @@ require.cache[modulePath].exports = options => {
         await until(async () => (await rows()).length === 5);
         await shot('docker-settings');
         assert.deepEqual(await js('workspaceWidgets.get(dockerPane).serialize().config'),
-          { view: 'containers', showStopped: false, groupCompose: true, shell: 'sh', tail: 300 });
+          { view: 'containers', showStopped: false, groupCompose: true, stats: true, shell: 'sh', tail: 300, buildDir: realBuild, buildTag: 'shop-web:dev' });
         await js(`dockerPane.querySelector('.widget-panel input[role="switch"]').click(); dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();`);
 
         // Open Shell splits a container terminal beside the block; it is a container context, not local.
@@ -214,12 +451,66 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js(`terminalConfig({ container: { id: '-x', shell: 'sh' } }).container`), undefined);
         assert.equal(await js(`terminalConfig({ container: { id: 'abc', shell: 'cmd' } }).container`), undefined);
         await js('window.shellPane = active.current; 0');
+
+        // New Command… opens the saved-command dialog with this container; saving keeps it, and the block runs docker exec.
+        await js('focusPane(active, dockerPane)');
+        await click('web');
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'New Command…').click()`);
+        await until(() => js('$("saved-command-dialog").open'));
+        assert.deepEqual(await js('[$("saved-command-container").value, $("saved-command-container-shell").value, $("saved-command-host").value, $("saved-command-shell-row").hidden, $("saved-command-delete").disabled]'),
+          ['web', 'bash', '', true, true]);
+        await js(`$("saved-command-text").value = 'npm run migrate'; $("saved-command-form").requestSubmit()`);
+        await until(() => js('savedCommands.some(entry => entry.container?.id === "web")'));
+        await shot('docker-new-command');
+        assert.deepEqual(await js('JSON.parse(JSON.stringify(savedCommands.find(entry => entry.container).container))'), { id: 'web', name: 'web', shell: 'bash' });
+        assert.deepEqual(await js('JSON.parse(JSON.stringify(commandContext(commandConfig(savedCommands.find(entry => entry.container)))))'), { kind: 'container', reference: 'web' });
+        await js('$("saved-command-dialog").close()');
         await shot('docker-shell');
         await js('closePane(active, shellPane)');
+
+        // Docker contexts: the connection menu lists them; a context block reads through `--context` and its own readers.
+        await js(`dockerPane.querySelector('.pane-tools [data-icon="laptop"]').click()`);
+        await until(() => js('Array.from(document.querySelectorAll("#widget-menu button")).some(node => node.textContent.includes("lab-tls"))'));
+        assert.match(await js('$("widget-menu").textContent'), /lab-tls.*tcp:\/\/10\.0\.0\.5:2376/s);
+        assert.doesNotMatch(await js('$("widget-menu").textContent'), /default/);
+        await shot('docker-context-menu');
+        await js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.includes("lab-tls")).click()`);
+        await until(() => js('active.page.querySelector(".pane.docker-block .connection-chip")?.textContent === "lab-tls"'));
+        await js('window.contextPane = active.page.querySelector(".pane.docker-block"); 0');
+        await until(() => js('contextPane.querySelectorAll(".docker-row:not([hidden])").length > 0'));
+        assert.ok(ran.includes('--context lab-tls ps -a --no-trunc --format {{json .}}'));
+        await until(() => reader.children.some(child => child.args[0] === '--context' && child.args[2] === 'events' && !child.killed));
+        assert.equal(await js('contextPane.querySelector(".pane-title > span").textContent'), 'Docker · lab-tls');
+        assert.deepEqual(await js('workspaceWidgets.get(contextPane).serialize().config.context'), 'lab-tls');
+        await js(`Array.from(contextPane.querySelectorAll('.docker-row:not([hidden])')).find(row => row.textContent.includes('web')).click()`);
+        assert.equal(await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'New Command…').hidden`), true);
+        await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'Open Shell').click()`);
+        await until(() => js('workspaceWidgets.get(active.current)?.record.context?.kind === "container"'));
+        assert.equal(await js('workspaceWidgets.get(active.current).serialize().config.container.context'), 'lab-tls');
+        assert.equal(await js('workspaceWidgets.get(active.current).record.context.reference'), 'lab-tls/' + hex('web'));
+        await js('closePane(active, active.current)');
+        await shot('docker-context');
+        // A context that no longer exists says so and offers This PC.
+        await js('window.gonePane = openDockerWidget(active, null, null, "gone"); 0');
+        await until(() => js('gonePane.querySelector(".widget-state:not([hidden])")?.textContent.includes("Docker context gone not found")'));
+        await shot('docker-context-missing');
+        await js(`Array.from(gonePane.querySelectorAll('.widget-state button')).find(node => node.textContent === 'Use This PC').click()`);
+        await until(() => js('!gonePane.isConnected'));
+        await js('closePane(active, active.current)');
+        // Back to This PC for the rest.
+        await js(`focusPane(active, contextPane); contextPane.querySelector('.connection-chip').click()`);
+        await until(() => js('Array.from(document.querySelectorAll("#widget-menu button")).some(node => node.textContent.includes("This PC"))'));
+        await js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.includes("This PC")).click()`);
+        await until(() => js('!contextPane.isConnected && active.page.querySelector(".pane.docker-block") && !active.page.querySelector(".pane.docker-block .connection-chip")'));
+        await js('window.dockerPane = active.page.querySelector(".pane.docker-block"); 0');
+        await until(async () => (await rows()).length > 0);
+        await until(() => !reader.children.some(child => child.args[0] === '--context' && !child.killed));
 
         // Themes, wide and compact.
         await js('closePane(active, active.page.querySelector("[data-terminal]")); focusPane(active, dockerPane)');
         await click('db');
+        reader.stats.at(-1).stdout.emit('data', [usageRow('web', '1.50%', '24.1MiB'), usageRow('db', '12.25%', '310MiB'), usageRow('worker', '0.00%', '41MiB')].join('\n') + '\n');
+        await until(() => js('!dockerPane.querySelector(".docker-usage").hidden'));
         for (const name of ['dark', 'light', 'midnight']) {
           await theme(name);
           win.setSize(1280, 800);
@@ -232,7 +523,7 @@ require.cache[modulePath].exports = options => {
 
         // Hidden tabs release the lease and stop the reader; showing the block takes it back.
         await js('window.dockerTab = active; addTab(); 0');
-        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess);
+        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess && docker.stats().usageReaders === 0);
         await js('activate(dockerTab)');
         await until(() => docker.stats().leases === 1 && docker.stats().eventsProcess);
         win.minimize();
@@ -256,13 +547,13 @@ require.cache[modulePath].exports = options => {
 
         // Close, and repeated open/close (some before the first reply) leave nothing behind.
         await js('closePane(active, dockerPane)');
-        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess);
+        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess && docker.stats().usageLeases === 0 && docker.stats().usageReaders === 0);
         for (let round = 0; round < 6; round++) {
           await js(`window.roundPane = openDockerWidget(active); 0`);
           if (round % 2) await until(() => js('roundPane.querySelectorAll(".docker-row:not([hidden])").length > 0'));
           await js('closePane(active, roundPane)');
         }
-        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess);
+        await until(() => docker.stats().leases === 0 && !docker.stats().eventsProcess && docker.stats().usageLeases === 0 && docker.stats().usageReaders === 0);
 
         // A missing CLI shows its own state and starts no reader.
         mode = 'nodocker';
@@ -272,7 +563,7 @@ require.cache[modulePath].exports = options => {
         assert.equal(docker.stats().eventsProcess, false);
         await js('closePane(active, missingPane)');
         await until(() => docker.stats().leases === 0);
-        console.log('PASS docker listing, compose groups, actions, confirmations, logs, shell, states, themes, leases');
+        console.log('PASS docker listing, compose groups and project actions, usage, pull, build, volumes, contexts, networks, prune, actions, confirmations, logs, shell, states, themes, leases');
         win.close();
       } catch (error) {
         console.error(error);

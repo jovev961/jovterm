@@ -159,16 +159,29 @@ contextBridge.exposeInMainWorld('jov', {
     return () => ipcRenderer.removeListener('git:console', listener);
   },
   sshConfigHosts: () => ipcRenderer.invoke('ssh:config-hosts'),
-  // `target` is null for this PC, or a block's lease from dockerSshConnect for an SSH host.
+  // `target` is null for this PC, { context } for one of its CLI's Docker contexts, or a block's lease from
+  // dockerSshConnect for an SSH host.
   dockerInfo: target => ipcRenderer.invoke('docker:info', target ?? null),
+  dockerContexts: () => ipcRenderer.invoke('docker:contexts'),
   dockerContainers: target => ipcRenderer.invoke('docker:containers', target ?? null),
   dockerImages: target => ipcRenderer.invoke('docker:images', target ?? null),
+  dockerVolumes: target => ipcRenderer.invoke('docker:volumes', target ?? null),
+  dockerNetworks: target => ipcRenderer.invoke('docker:networks', target ?? null),
+  dockerVolumeSizes: target => ipcRenderer.invoke('docker:volume-sizes', target ?? null),
+  dockerCreate: (target, kind, name, options) => ipcRenderer.invoke('docker:create', target ?? null, kind, name, options ?? null),
+  dockerPrune: (target, kind) => ipcRenderer.invoke('docker:prune', target ?? null, kind),
   dockerAction: (target, action, id) => ipcRenderer.invoke('docker:action', target ?? null, action, id),
   dockerLogs: (target, id, tail) => ipcRenderer.invoke('docker:logs', target ?? null, id, tail),
   dockerSubscribe: (lease, target) => ipcRenderer.invoke('docker:subscribe', lease, target ?? null),
   dockerUnsubscribe: lease => ipcRenderer.invoke('docker:unsubscribe', lease),
   dockerSshConnect: (lease, profile) => ipcRenderer.invoke('docker:ssh-connect', lease, profile),
   dockerSshRelease: lease => ipcRenderer.invoke('docker:ssh-release', lease),
+  dockerCompose: (target, action, project) => ipcRenderer.invoke('docker:compose', target ?? null, action, project),
+  dockerPull: (target, lease, ref) => ipcRenderer.invoke('docker:pull', target ?? null, lease, ref),
+  dockerBuild: (target, lease, request) => ipcRenderer.invoke('docker:build', target ?? null, lease, request),
+  dockerJobCancel: lease => ipcRenderer.invoke('docker:job-cancel', lease),
+  dockerStatsSubscribe: (lease, target) => ipcRenderer.invoke('docker:stats-subscribe', lease, target ?? null),
+  dockerStatsUnsubscribe: lease => ipcRenderer.invoke('docker:stats-unsubscribe', lease),
   githubStatus: (directory, options) => ipcRenderer.invoke('github:status', directory, options ?? null),
   githubPullRequests: (directory, filter) => ipcRenderer.invoke('github:pulls', directory, filter),
   githubIssues: (directory, filter) => ipcRenderer.invoke('github:issues', directory, filter),
@@ -214,6 +227,17 @@ contextBridge.exposeInMainWorld('jov', {
     const listener = (_event, key) => callback(typeof key === 'string' ? key : 'local');
     ipcRenderer.on('docker:changed', listener);
     return () => ipcRenderer.removeListener('docker:changed', listener);
+  },
+  // Usage rows for one engine: { key, rows, ended }.
+  onDockerStats: callback => {
+    const listener = (_event, value) => { if (value && typeof value.key === 'string' && Array.isArray(value.rows)) callback(value); };
+    ipcRenderer.on('docker:stats', listener);
+    return () => ipcRenderer.removeListener('docker:stats', listener);
+  },
+  onDockerJobProgress: callback => {
+    const listener = (_event, value) => { if (value && typeof value.lease === 'string') callback(value.lease, String(value.line || '')); };
+    ipcRenderer.on('docker:job-progress', listener);
+    return () => ipcRenderer.removeListener('docker:job-progress', listener);
   },
   serialList: () => ipcRenderer.invoke('serial:list'),
   serialOpen: (id, options) => ipcRenderer.invoke('serial:open', id, options),

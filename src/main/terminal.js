@@ -67,6 +67,30 @@ function remoteContainerLaunch(profile, id, shell) {
   return [sshProgram, ['-t', ...sshArgs(profile), 'exec ' + ['docker', 'exec', '-it', id, shell].map(posixQuote).join(' ')]];
 }
 
+// A saved command in a container: `docker exec -it <container> <shell> -c <command>`. On this PC the words go
+// to docker as an argument array; on an SSH host every word is quoted for the remote shell.
+function oneLine(command) {
+  if (typeof command !== 'string' || !command.trim() || command.length > 2000 || /[\x00-\x1f\x7f]/.test(command)) {
+    throw new Error('Enter a valid one-line command.');
+  }
+  return command;
+}
+
+function containerCommandLaunch(docker, id, shell, command) {
+  if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
+  return [docker, ['exec', '-it', id, shell, '-c', oneLine(command)]];
+}
+
+function remoteContainerCommandLaunch(profile, id, shell, command) {
+  if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
+  const words = ['docker', 'exec', '-it', id, shell, '-c', oneLine(command)];
+  return [sshProgram, ['-t', ...sshArgs(profile), 'exec ' + words.map(posixQuote).join(' ')]];
+}
+
+function validContext(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
+}
+
 function validContainer(value) {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(value);
 }
@@ -161,18 +185,26 @@ module.exports = function registerTerminals({ handle, send }) {
 
   async function definition(options) {
     if (options.command !== undefined) {
-      if (options.container) throw new Error('Saved commands run in a local shell or over SSH.');
+      if (options.container) {
+        const { id, shell } = options.container;
+        if (options.ssh) return remoteContainerCommandLaunch(options.ssh, id, shell, options.command);
+        const docker = await which('docker');
+        if (!docker) throw new Error('Docker CLI was not found on PATH.');
+        return containerCommandLaunch(docker, id, shell, options.command);
+      }
       if (options.ssh) return remoteCommandLaunch(options.ssh, options.command);
       const [exe] = process.platform === 'win32' || !Object.hasOwn(shells.catalogs.posix, options.profile) ? [] : shells.resolve(options.profile);
       return commandLaunch(options.profile, options.command, exe);
     }
     if (options.container) {
-      const { id, shell } = options.container;
+      const { id, shell, context } = options.container;
       if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
+      // A container on another engine of this PC's CLI: its Docker context goes first.
+      if (context !== undefined && (options.ssh || !validContext(context))) throw new Error('Choose a valid Docker context.');
       if (options.ssh) return remoteContainerLaunch(options.ssh, id, shell);
       const docker = await which('docker');
       if (!docker) throw new Error('Docker CLI was not found on PATH.');
-      return [docker, ['exec', '-it', id, shell]];
+      return [docker, [...(context ? ['--context', context] : []), 'exec', '-it', id, shell]];
     }
     if (options.ssh) return [sshProgram, sshArgs(options.ssh)];
     return shells.resolve(options.profile);
@@ -295,3 +327,5 @@ module.exports.sshArgs = sshArgs;
 module.exports.commandLaunch = commandLaunch;
 module.exports.remoteCommandLaunch = remoteCommandLaunch;
 module.exports.remoteContainerLaunch = remoteContainerLaunch;
+module.exports.containerCommandLaunch = containerCommandLaunch;
+module.exports.remoteContainerCommandLaunch = remoteContainerCommandLaunch;
