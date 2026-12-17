@@ -60,14 +60,14 @@ function closePasteSheet(choice) {
   resolve?.(choice);
 }
 
-// Resolves to 'paste', 'line' or undefined (cancelled).
-function askPaste(text, shellName) {
+// Resolves to 'paste', 'line' or undefined (cancelled). `blocks` counts the blocks of a group typing together.
+function askPaste(text, shellName, blocks = 1) {
   const preview = pastePreview(text);
   const dialog = $('paste-dialog');
-  $('paste-heading').textContent = preview.count === 1 ? 'Paste and run this line?' : 'Paste ' + preview.count + ' lines?';
-  $('paste-description').textContent = preview.trailing || preview.count > 1
-    ? shellName + ' runs each line as a command when it is pasted.'
-    : shellName + ' runs the line as a command when it is pasted.';
+  const into = blocks > 1 ? ' into ' + blocks + ' blocks' : '';
+  $('paste-heading').textContent = preview.count === 1 ? 'Paste and run this line' + into + '?' : 'Paste ' + preview.count + ' lines' + into + '?';
+  const runs = blocks > 1 ? 'The shells in these blocks run ' : shellName + ' runs ';
+  $('paste-description').textContent = runs + (preview.trailing || preview.count > 1 ? 'each line' : 'the line') + ' as a command when it is pasted.';
   const rows = preview.lines.map((line, index) => {
     const row = document.createElement('span');
     row.className = 'paste-line';
@@ -94,19 +94,26 @@ function askPaste(text, shellName) {
   });
 }
 
-// Pastes into a shell session, asking first when the shell would run the lines.
+// Pastes into a shell session, asking first when the shell would run the lines. In a group of blocks typing
+// together the paste goes to all of them, so it asks when any of their programs lacks bracketed paste.
 async function pasteIntoSession(session, text, signal) {
   const term = session?.term;
   if (!term || !text) return;
-  if (!settings.pasteCheck || !pasteNeedsCheck(text, term.modes.bracketedPasteMode)) {
-    term.paste(text);
+  const sessions = broadcastSessions(session);
+  const paste = value => {
+    // A paste counts as typed input, so a group copies it to its other blocks.
+    session.typedAt = performance.now();
+    term.paste(value);
+  };
+  if (!settings.pasteCheck || !pasteNeedsCheck(text, sessions.every(item => item.term.modes.bracketedPasteMode))) {
+    paste(text);
     return;
   }
   if (pasteResolve) return;
   const shellName = session.container?.name || session.remote?.name || profileNames[session.profile] || 'This shell';
-  const choice = await askPaste(text, shellName);
+  const choice = await askPaste(text, shellName, sessions.length);
   if (!choice || signal?.aborted || !term.element?.isConnected) return;
-  term.paste(choice === 'line' ? joinPastedLines(text, continuationFor(session)) : text);
+  paste(choice === 'line' ? joinPastedLines(text, continuationFor(session)) : text);
   term.focus();
 }
 

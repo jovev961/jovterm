@@ -22,6 +22,13 @@
 - `npm run check` and `npm test` (344 tests, 339 passed, 5 skipped, platform-specific) passed.
 - Not run: macOS, Linux, keyboard use of the find widget with a screen reader, typing latency in the editor, and benchmarks (not requested).
 
+## Typing in several blocks (2026-12-17)
+
+- `node --test tests/terminal-broadcast.test.cjs` (3 passed): mouse (SGR, urxvt, X10), focus, device attribute, mode, status and window reports and OSC and DCS replies are recognised; keys (arrows, F-keys, Shift+F3, Alt+], Alt+P, Shift+Tab), text, composed text and bracketed pastes are not; bracketed pastes unwrap.
+- `npm run verify:terminal` (extended with step 10; passed on Windows 11 with Windows PowerShell 5.1): a real Ctrl+Shift+I opens the sheet with both terminals checked; Start marks both headers and shows the status item, and the group is not in the captured layout; a mouse report, a focus report and a device attribute reply with a fresh typed stamp, and plain input without one, reach no other block; real keys for `echo jov-broadcast` and Enter in one block run the command in both; a two-line paste asks once with "Paste 2 lines into 2 blocks?" and runs in both; the block menu offers Stop; closing one block ends the group and clears the marks. Captures: `screenshots/ui/terminal-broadcast-sheet-dark.png`, `screenshots/ui/terminal-broadcast-{dark,light,midnight}.png` (with the status bar on).
+- `npm run check` and `npm test` (344 passed, 9 skipped) passed.
+- Not run: a manual pass with IME composition, SSH members and full-screen programs (vim, less) in the group. Benchmarks were not run (not requested).
+
 ## Terminal settings: scrollback, zoom, wide characters (2026-12-17)
 
 - `npm run verify:terminal` (extended with step 9; passed on Windows 11 with Windows PowerShell 5.1): Scrollback 1000 reaches both open terminals and is saved, 250 is refused; a real Ctrl+= twice zooms only the focused block (+2 px, fewer columns, `113%` chip), Ctrl+- steps back, Ctrl+0 restores the size and column count and removes the chip, and the chip's click resets; an emoji takes two cells with Wide characters on and one with it off, and the choice is saved. Captures with a zoomed block: `screenshots/ui/terminal-marks-{dark,light,midnight}.png`.
