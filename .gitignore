@@ -3,3 +3,4 @@ node_modules/
 awesome-design-md/
 dist/
 *.log
+actions-runner/
