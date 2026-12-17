@@ -64,3 +64,46 @@ test('a PowerShell command prints its objects and keeps its exit code', { skip: 
     terminals.stopAll();
   }
 });
+
+// Command marks (OSC 133): PowerShell reports each command's exit code, cmd marks its prompt without one.
+test('PowerShell and cmd shells mark their prompts and commands', { skip: process.platform !== 'win32', timeout: 90000 }, async () => {
+  const handlers = {};
+  const output = new Map();
+  const terminals = registerTerminals({
+    handle: (name, action) => { handlers[name] = action; },
+    send: (channel, id, value) => { if (channel === 'term:data') output.set(id, (output.get(id) || '') + value); },
+  });
+  const until = async (id, text) => {
+    for (let i = 0; i < 300 && !(output.get(id) || '').includes(text); i++) await wait(100);
+    return output.get(id) || '';
+  };
+  try {
+    const shell = randomUUID();
+    await handlers['term:start'](shell, { profile: 'powershell', cols: 120, rows: 30, directory: process.cwd() });
+    const first = await until(shell, '\x1b]133;B\x07');
+    assert.match(first, /\x1b\]133;A\x07[\s\S]*\x1b\]9;9;[^\x07]+\x07[\s\S]*\x1b\]133;B\x07/);
+    // Runs one command and returns what the shell printed up to the end of its next prompt.
+    const run = async line => {
+      output.set(shell, '');
+      handlers['term:input'](shell, line + '\r');
+      await until(shell, '133;D;');
+      return until(shell, '\x1b]133;B\x07');
+    };
+    assert.match(await run('cmd /c exit 7'), /\x1b\]133;D;7\x07\x1b\]133;A\x07/);
+    // $LASTEXITCODE is still 7 from the program before; a failed cmdlet reports 1.
+    assert.ok((await run('Get-Item jov-missing-item')).includes('\x1b]133;D;1\x07'), 'a failed cmdlet ends with exit 1');
+    const kept = await run('$LASTEXITCODE');
+    assert.ok(kept.includes('\x1b]133;D;0\x07'));
+    // ConPTY may put colour resets before the value.
+    assert.match(kept.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''), /\n7\r?\n/, 'the prompt keeps $LASTEXITCODE');
+    handlers['term:close'](shell);
+
+    const cmd = randomUUID();
+    await handlers['term:start'](cmd, { profile: 'cmd', cols: 120, rows: 30, directory: process.cwd() });
+    const prompt = await until(cmd, '\x1b]133;B');
+    assert.match(prompt, /\x1b\]133;D\x1b\\\x1b\]133;A\x1b\\\x1b\]9;9;[^\x1b]+\x1b\\[^\x1b]*>\x1b\]133;B\x1b\\/);
+    handlers['term:close'](cmd);
+  } finally {
+    terminals.stopAll();
+  }
+});

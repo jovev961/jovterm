@@ -27,6 +27,19 @@ if [[ -o interactive ]]; then
     done
     printf '\e]7;file://%s%s\a' "${HOST}" "$encoded"
   }
+  # Command marks (OSC 133): the end of the last command with its exit code (D), the start of the prompt
+  # (A), where input begins (B, added to the end of PS1) and where output begins (C). This precmd hook is
+  # added before the user's own, so $? is still the command's status.
+  _jovterm_precmd() {
+    local code=$?
+    printf '\e]133;D;%s\a' "$code"
+    _jovterm_osc7
+    printf '\e]133;A\a'
+    [[ "$PS1" == *'133;B'* ]] || PS1="$PS1"$'%{\e]133;B\a%}'
+    return $code
+  }
+  _jovterm_preexec() { printf '\e]133;C\a'; }
   autoload -Uz add-zsh-hook
-  add-zsh-hook precmd _jovterm_osc7
+  add-zsh-hook precmd _jovterm_precmd
+  add-zsh-hook preexec _jovterm_preexec
 fi

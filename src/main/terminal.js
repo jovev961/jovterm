@@ -222,7 +222,9 @@ module.exports = function registerTerminals({ handle, send }) {
 
   function environment(local, profile, extra) {
     const env = { ...searchEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'JovTerm', ...extra };
-    if (profile === 'cmd' && local) env.PROMPT = '$e]9;9;$P$e\\' + (env.PROMPT || '$P$G');
+    // cmd reports its folder (OSC 9;9) and marks its prompt (OSC 133 D, A, then B where input begins).
+    // It cannot put %ERRORLEVEL% in a prompt, so its marks carry no exit code.
+    if (profile === 'cmd' && local) env.PROMPT = shells.cmdPrompt(env.PROMPT);
     // Apps opened from the Finder get no locale, and shells then show UTF-8 text as escapes.
     if (process.platform === 'darwin' && !env.LANG && !env.LC_ALL && !env.LC_CTYPE) env.LANG = 'en_US.UTF-8';
     return env;
@@ -264,6 +266,8 @@ module.exports = function registerTerminals({ handle, send }) {
         tap?.output(id, data);
       }),
       cols, rows,
+      // Where its files are: this PC, inside WSL, or on another machine (SSH or a container).
+      kind: !local ? 'remote' : options.profile === 'wsl' ? 'wsl' : 'local',
     };
     sessions.set(id, entry);
     session.onData(data => {
@@ -306,6 +310,7 @@ module.exports = function registerTerminals({ handle, send }) {
       while (closing.size && performance.now() < end) await new Promise(resolve => setTimeout(resolve, 50));
     },
     pids: () => [...sessions.values()].map(entry => entry.session.pid),
+    kind: id => sessions.get(id)?.kind,
     setTap(value) { tap = value; },
     // For phone sharing: the size of a running session, and input typed on a phone into a shared one.
     size: id => (sessions.has(id) ? [sessions.get(id).cols, sessions.get(id).rows] : null),

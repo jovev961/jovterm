@@ -21,4 +21,14 @@ _jovterm_osc7() {
   done
   printf '\033]7;file://%s%s\007' "$HOSTNAME" "$encoded"
 }
-PROMPT_COMMAND="_jovterm_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+# Command marks (OSC 133): the end of the last command with its exit code (D), the start of the prompt (A),
+# and where input begins (B, added to the end of PS1 once). This runs first so $? is the command's status.
+_jovterm_prompt() {
+  local code=$?
+  printf '\033]133;D;%s\007' "$code"
+  _jovterm_osc7
+  printf '\033]133;A\007'
+  case "$PS1" in *'133;B'*) ;; *) PS1="$PS1"'\[\033]133;B\007\]' ;; esac
+  return $code
+}
+PROMPT_COMMAND="_jovterm_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
