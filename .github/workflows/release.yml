@@ -87,7 +87,7 @@ jobs:
         with:
           node-version: 22
           architecture: arm64
-          cache: npm
+          # No cache: on the self-hosted Mac it would upload the owner's whole ~/.npm, which persists anyway.
 
       - name: Check the tag matches package.json
         run: |
