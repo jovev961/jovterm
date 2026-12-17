@@ -1,0 +1,210 @@
+// Checks terminal command marks (OSC 133) and file path links in the running app: real shells mark their
+// prompts, each command keeps its text, output and exit code, marks show beside prompts (failed ones in the
+// error colour), the mark menu copies output, Ctrl+Up / Ctrl+Down move between prompts, and Ctrl+click on a
+// printed path opens File Viewer at the line (asking first outside granted folders) or File Explorer.
+// Uses an isolated profile and writes captures to screenshots/ui/ (screenshots/macos/ on macOS).
+// Run with `npm run verify:terminal`.
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { setTimeout: wait } = require('node:timers/promises');
+const { app, clipboard, dialog, protocol } = require('electron');
+const repo = path.join(__dirname, '..');
+protocol.registerSchemesAsPrivileged([require(repo + '/src/main/backgrounds').privilegedScheme]);
+const windows = process.platform === 'win32';
+
+(async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-terminal-'));
+  app.setPath('userData', path.join(root, 'profile'));
+  // A project outside every granted folder, for the path links.
+  const project = path.join(root, 'project');
+  await fs.mkdir(path.join(project, 'src'), { recursive: true });
+  await fs.writeFile(path.join(project, 'src', 'app.js'), Array.from({ length: 40 }, (_, index) => 'line ' + (index + 1) + ' of app.js').join('\n') + '\n');
+  // Confirmations are answered with the action and recorded.
+  const asked = [];
+  dialog.showMessageBox = async (_, options) => { asked.push(options); return { response: 1 }; };
+  const shots = path.join(repo, 'screenshots', process.platform === 'darwin' ? 'macos' : 'ui');
+  await fs.mkdir(shots, { recursive: true });
+  app.on('browser-window-created', (_, win) => {
+    win.webContents.setBackgroundThrottling(false);
+    const js = source => win.webContents.executeJavaScript(source);
+    const until = async (expression, tries = 300) => {
+      for (let i = 0; i < tries; i++) { if (await js(expression)) return; await wait(50); }
+      throw new Error('Timed out: ' + expression);
+    };
+    const shot = async name => {
+      await wait(300);
+      await fs.writeFile(path.join(shots, name + '.png'), (await win.capturePage()).toPNG());
+    };
+    // Types a command into a terminal and waits for the shell's next prompt mark.
+    const run = async (pane, line) => {
+      const count = await js(`terminals.get(${pane}.dataset.id).marks.commands().length`);
+      await js(`terminals.get(${pane}.dataset.id).term.input(${JSON.stringify(line + '\r')})`);
+      try {
+        await until(`terminals.get(${pane}.dataset.id).marks.commands().length > ${count} && !terminals.get(${pane}.dataset.id).marks.running`, 600);
+      } catch (error) {
+        // What the shell printed and what the marks saw, to tell a slow shell from a missed mark.
+        console.error(await js(`(() => { const s = terminals.get(${pane}.dataset.id), b = s.term.buffer.active; const rows = [];
+          for (let y = Math.max(0, b.length - 12); y < b.length; y++) rows.push(y + ': ' + b.getLine(y).translateToString(true));
+          return JSON.stringify({ commands: s.marks.commands().map(c => [c.text, c.prompt.line]), running: s.marks.running, rows }, null, 1); })()`));
+        throw error;
+      }
+    };
+    // Ctrl+click (Cmd+click) on the last output row of a terminal that holds `needle`, as a user would:
+    // hover first so xterm finds the link, then click.
+    const ctrlClick = async (pane, needle) => {
+      const point = JSON.parse(await js(`JSON.stringify((() => {
+        const term = terminals.get(${pane}.dataset.id).term;
+        term.scrollToBottom();
+        const buffer = term.buffer.active;
+        for (let y = buffer.length - 1; y >= 0; y--) {
+          const text = buffer.getLine(y)?.translateToString(true) || '';
+          const x = text.indexOf(${JSON.stringify(needle)});
+          if (x < 0 || /Write-Output|echo /.test(text)) continue;
+          const screen = ${pane}.querySelector('.xterm-screen').getBoundingClientRect();
+          return { x: Math.round(screen.left + (x + 2.5) * screen.width / term.cols), y: Math.round(screen.top + (y - buffer.viewportY + 0.5) * screen.height / term.rows) };
+        }
+      })())`));
+      assert.ok(point, 'printed: ' + needle);
+      const modifiers = [process.platform === 'darwin' ? 'meta' : 'control'];
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x - 3, y: point.y });
+      await wait(100);
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y, modifiers });
+      await wait(300);
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
+    };
+    const blocks = type => `[...active.page.querySelectorAll('.pane')].filter(pane => workspaceWidgets.get(pane)?.record.type === '${type}')`;
+    win.webContents.once('did-finish-load', async () => {
+      try {
+        win.setSize(1280, 800);
+        win.focus();
+        await until('activeSession()?.state === "running"');
+        await js('window.shellPane = active.current; void 0');
+        await until('activeSession().marks.active');
+        // A shell with slow startup files reads input only once its first prompt is drawn.
+        await wait(1500);
+        // 1. Real commands: success with output, a program's exit code, and a failure.
+        const fail = windows ? 'cmd /c exit 3' : 'sh -c "exit 3"';
+        const missing = windows ? 'Get-Item jov-missing-item' : 'ls jov-missing-item';
+        await run('shellPane', 'echo alpha; echo beta');
+        await run('shellPane', fail);
+        await run('shellPane', missing);
+        const commands = JSON.parse(await js(`JSON.stringify(activeSession().marks.commands().map(command => ({ text: command.text, exit: command.exit, output: activeSession().marks.output(command) })))`));
+        console.log(JSON.stringify(commands, null, 1));
+        assert.deepEqual(commands.map(command => command.text), ['echo alpha; echo beta', fail, missing]);
+        assert.equal(commands[0].exit, 0);
+        assert.equal(commands[0].output, 'alpha\nbeta');
+        assert.equal(commands[1].exit, 3);
+        assert.ok(commands[2].exit !== 0 && commands[2].exit !== undefined, 'a failed command has a non-zero exit');
+        assert.match(commands[2].output, /jov-missing-item/);
+        // 2. Marks beside the prompts; failed ones carry data-failed.
+        await until('shellPane.querySelectorAll(".command-mark").length === 3');
+        assert.equal(await js('shellPane.querySelectorAll(".command-mark[data-failed]").length'), 2);
+        const box = JSON.parse(await js('JSON.stringify((() => { const mark = shellPane.querySelector(".command-mark"), screen = shellPane.querySelector(".xterm-screen"); const a = mark.getBoundingClientRect(), b = screen.getBoundingClientRect(); return { right: a.right, left: b.left, width: a.width, height: a.height }; })())'));
+        assert.ok(box.right <= box.left + 1 && box.width > 0 && box.height > 0, 'the mark sits in the padding left of the text: ' + JSON.stringify(box));
+        await shot('terminal-marks-dark');
+        // 3. The mark menu copies a command's output.
+        await js('shellPane.querySelector(".command-mark button").click()');
+        await until('$("widget-menu").matches(":popover-open")');
+        assert.deepEqual(JSON.parse(await js('JSON.stringify([...$("widget-menu").querySelectorAll("button")].map(row => row.textContent))')),
+          ['Copy Command', 'Copy Output', 'Copy Command and Output', 'Select Output']);
+        await shot('terminal-mark-menu-dark');
+        // Electron 45 reads and writes the clipboard asynchronously in the main process.
+        const readClipboard = async () => String(await clipboard.readText());
+        await clipboard.writeText('');
+        await js('[...$("widget-menu").querySelectorAll("button")].find(row => row.textContent === "Copy Output").click()');
+        for (let i = 0; i < 40 && await readClipboard() !== 'alpha\nbeta'; i++) await wait(50);
+        assert.equal(await readClipboard(), 'alpha\nbeta');
+        // Copy Last Command Output from the palette's action.
+        await js('copyLastOutput()');
+        for (let i = 0; i < 40 && !(await readClipboard()).includes('jov-missing-item'); i++) await wait(50);
+        assert.match(await readClipboard(), /jov-missing-item/);
+        // 4. Ctrl+Up / Ctrl+Down (Cmd on macOS) scroll between prompts in a long scrollback.
+        await run('shellPane', windows ? '1..80 | ForEach-Object { "line $_" }' : 'seq 1 80');
+        await js('activeSession().term.focus()');
+        const lines = JSON.parse(await js('JSON.stringify(activeSession().marks.commands().map(command => command.prompt.line))'));
+        const key = direction => win.webContents.sendInputEvent({ type: 'keyDown', keyCode: direction, modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
+        key('Up');
+        await until(`activeSession().term.buffer.active.viewportY === ${lines.at(-1)}`, 40);
+        key('Up');
+        await until(`activeSession().term.buffer.active.viewportY === ${lines.at(-2)}`, 40);
+        key('Down');
+        await until(`activeSession().term.buffer.active.viewportY === ${lines.at(-1)}`, 40);
+        await shot('terminal-marks-jump-dark');
+        await js('activeSession().term.scrollToBottom()');
+        // 5. Command Prompt marks its prompts without exit codes.
+        if (windows) {
+          await js(`addTerminal(active, 'horizontal', { profile: 'cmd' }); window.cmdPane = active.current; void 0`);
+          await until('activeSession()?.state === "running" && activeSession().marks.active');
+          await run('cmdPane', 'echo gamma');
+          const cmd = JSON.parse(await js('JSON.stringify(activeSession().marks.commands().map(command => ({ text: command.text, exit: command.exit, output: activeSession().marks.output(command) })))'));
+          assert.deepEqual(cmd, [{ text: 'echo gamma', output: 'gamma' }]);
+        }
+        // 6. File paths: Ctrl+click opens File Viewer at the line, after a confirmation outside granted folders.
+        await js('if (window.cmdPane) closePane(active, cmdPane); focusPane(active, shellPane); void 0');
+        await wait(300);
+        asked.splice(0);
+        await run('shellPane', (windows ? 'Set-Location ' : 'cd ') + "'" + project + "'");
+        await run('shellPane', 'echo "src/app.js:12:3"');
+        await ctrlClick('shellPane', 'src/app.js:12:3');
+        await until(blocks('preview') + '.length === 1');
+        await js(`window.viewerPane = ${blocks('preview')}[0]; void 0`);
+        assert.equal(asked.length, 1);
+        assert.match(asked[0].message, /Open this file in File Viewer/);
+        assert.ok(asked[0].detail.startsWith(await fs.realpath(path.join(project, 'src', 'app.js'))), asked[0].detail);
+        await until('viewerPane.textContent.includes("Line 12, column 3")');
+        assert.equal(await js('window.getSelection().toString()'), 'line 12 of app.js');
+        await shot('terminal-path-viewer-dark');
+        // The viewer narrowed the terminal and its long prompts rewrapped: every mark is still on the first
+        // row of its prompt.
+        const misplaced = await js(`(() => {
+          const session = terminals.get(shellPane.dataset.id), buffer = session.term.buffer.active;
+          return session.marks.commands().filter(command => {
+            const line = buffer.getLine(command.prompt.line);
+            return !line || line.isWrapped || (${windows} && !line.translateToString(true).startsWith('PS '));
+          }).length;
+        })()`);
+        if (misplaced) console.error(await js(`(() => { const s = terminals.get(shellPane.dataset.id), b = s.term.buffer.active; const rows = [];
+          for (let y = Math.max(0, b.length - 30); y < b.length; y++) { const l = b.getLine(y); rows.push(y + (l.isWrapped ? ' w' : '  ') + ': ' + l.translateToString(true)); }
+          return JSON.stringify({ base: b.baseY, prompts: s.marks.commands().map(c => [c.text, c.prompt.line, c.output.line, c.end.line]), rows }, null, 1); })()`));
+        assert.equal(misplaced, 0, 'marks on their prompt rows after a resize');
+        // The same file again: the open viewer moves to the new line, and nothing is asked twice.
+        await js('focusPane(active, shellPane); void 0');
+        await run('shellPane', 'echo "src/app.js:30"');
+        await ctrlClick('shellPane', 'src/app.js:30');
+        await until('viewerPane.textContent.includes("Line 30")');
+        assert.equal(await js(blocks('preview') + '.length'), 1);
+        assert.equal(await js('window.getSelection().toString()'), 'line 30 of app.js');
+        assert.equal(asked.length, 1);
+        // A folder opens in File Explorer, after its own confirmation.
+        await js('focusPane(active, shellPane); void 0');
+        await run('shellPane', 'echo "./src/"');
+        await ctrlClick('shellPane', './src/');
+        await until(blocks('explorer') + '.length === 1');
+        assert.match(asked[1].message, /Open this folder in File Explorer/);
+        await until(blocks('explorer') + '[0].textContent.includes("app.js")');
+        // A path that does not exist says so.
+        await js('focusPane(active, shellPane); void 0');
+        await run('shellPane', 'echo "src/missing.js:3"');
+        await ctrlClick('shellPane', 'src/missing.js:3');
+        await until('$("status").textContent.includes("No file or folder named src/missing.js")');
+        assert.ok(!(await js('$("status").textContent')).startsWith('Error invoking'), 'the message is the reason alone');
+        assert.equal(asked.length, 2);
+        // 7. The marks and an opened file in each theme.
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          await shot('terminal-marks-' + theme);
+        }
+        console.log('PASS terminal');
+      } catch (error) { console.error(error); process.exitCode = 1; }
+      finally {
+        await js('for (const pane of document.querySelectorAll(".pane")) workspaceWidgets.get(pane)?.dispose()').catch(() => {});
+        await wait(1000);
+        app.exit(process.exitCode || 0);
+      }
+    });
+  });
+  require(repo + '/src/main/app.js');
+})();

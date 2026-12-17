@@ -151,6 +151,15 @@ const kinds = {
     title: 'Clear browsing data', message: 'Clear cookies, site data and cache for Browser blocks?',
     detail: 'You are signed out of sites opened in Browser blocks. JovTerm\'s own settings and workspaces are not touched.', action: 'Clear Data',
   }),
+  // A path named in terminal output, opened with Ctrl+click. `full` is the whole real path.
+  'open-file': (name, count, full) => ({
+    title: 'Open file', message: 'Open this file in File Viewer?',
+    detail: full + '\n\nThe path came from terminal output. JovTerm may read this file from now on, and nothing else in its folder.', action: 'Open',
+  }),
+  'open-folder': (name, count, full) => ({
+    title: 'Open folder', message: 'Open this folder in File Explorer?',
+    detail: full + '\n\nThe path came from terminal output. JovTerm may read and change files in this folder from now on, as with a folder chosen with Browse.', action: 'Open Folder',
+  }),
   'git-merge-discard': name => ({
     title: 'Discard merge', message: 'Discard the merge result for ' + name + '?', detail: 'The file stays in conflict and unchanged on disk.', action: 'Discard',
   }),
@@ -161,7 +170,8 @@ function confirmation(kind, name, count) {
   if (!Object.hasOwn(kinds, kind) || typeof name !== 'string') return null;
   const label = name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 120) || 'this item';
   if (counted.has(kind) && (!Number.isSafeInteger(count) || count < 1 || count > 10000)) return null;
-  const { title, message, detail, action } = kinds[kind](label, count);
+  const full = name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1024);
+  const { title, message, detail, action } = kinds[kind](label, count, full);
   return { type: 'warning', title, message, detail, buttons: ['Cancel', action], defaultId: 0, cancelId: 0, noLink: true };
 }
 

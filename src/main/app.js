@@ -8,6 +8,7 @@ const Grants = require('./grants');
 const registerFiles = require('./files');
 const registerMetrics = require('./metrics');
 const registerTerminals = require('./terminal');
+const registerTerminalPaths = require('./terminal-paths');
 const registerBackgrounds = require('./backgrounds');
 const registerUpdates = require('./updates');
 const registerConfirm = require('./confirm');
@@ -141,6 +142,8 @@ async function readPreview(filename) {
 
 const updates = registerUpdates({ app, handle, send });
 const confirm = registerConfirm({ handle, dialog, getWindow: () => win });
+// File paths in local terminal output: Ctrl+click opens them, after a confirmation outside granted folders.
+registerTerminalPaths({ handle, grants: filesystemGrants, confirm, terminals, readFile: registerFiles.readFile });
 const notifications = registerNotifications({ handle, send, getWindow: () => win, Notification });
 handle('app:version', () => app.getVersion());
 // SSH file connections. OpenSSH asks for passwords, passphrases and new host keys through SSH_ASKPASS;

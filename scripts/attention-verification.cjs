@@ -87,5 +87,5 @@ Notification.prototype.show = function show() { toasts.push(this); };
       }
     });
   });
-  require(repo + '/main');
+  require(repo + '/src/main/app.js');
 })();

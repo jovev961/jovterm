@@ -220,6 +220,12 @@ button .icon { pointer-events: none; }
 .terminal .xterm .xterm-scrollable-element > .scrollbar { background: transparent; }
 .terminal .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider { border-inline: 4px solid transparent; border-radius: 8px; background-clip: padding-box; }
 .terminal .xterm .composition-view { background: var(--surface); color: var(--fg); }
+/* Command marks: a short bar in the left padding beside each finished prompt (xterm decoration, one cell wide). */
+.terminal .xterm-decoration.command-mark { left: -8px !important; width: 6px !important; display: flex; justify-content: center; }
+.terminal .command-mark > button { width: 6px; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.terminal .command-mark > button::before { content: ''; display: block; width: 2px; height: 70%; margin: 15% auto 0; border-radius: 1px; background: var(--muted); opacity: .55; }
+.terminal .command-mark[data-failed] > button::before { background: var(--danger); opacity: 1; }
+.terminal .command-mark > button:hover::before { width: 4px; opacity: 1; }
 #find-bar { display: flex; align-items: center; gap: var(--s1); margin: 0 0 var(--gap) var(--gap); padding: var(--s1) var(--s2); background: var(--panel); border: 1px solid var(--edge); border-radius: var(--block-radius); color: var(--muted); }
 #query { width: min(48%, 260px); min-width: 80px; }
 #find-result { flex: 1; padding-inline: var(--s1); font-size: var(--text-meta); }

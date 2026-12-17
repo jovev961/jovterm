@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('jov', {
   input: (...args) => ipcRenderer.invoke('term:input', ...args),
   resize: (...args) => ipcRenderer.invoke('term:resize', ...args),
   close: id => ipcRenderer.invoke('term:close', id),
+  // A file path printed in a local terminal: { path, base } in, { kind: 'file', file } or { kind: 'folder', path } out.
+  openTerminalPath: (id, request) => ipcRenderer.invoke('term:open-path', id, request),
   preview: directory => ipcRenderer.invoke('preview:open', directory),
   pickFolder: directory => ipcRenderer.invoke('folder:open', directory),
   gitBranch: directory => ipcRenderer.invoke('folder:branch', directory),

@@ -16,10 +16,26 @@ const searchDirectories = ['/opt/homebrew/bin', '/usr/local/bin', '/bin', '/usr/
 const integration = path.join(__dirname, '..', '..', 'shell-integration');
 
 // PowerShell reports its folder with OSC 9;9 on Windows and OSC 7 elsewhere, after its own prompt is drawn.
+// It also marks its commands (OSC 133): the end of the last one with its exit code (D), the start of the
+// prompt (A) and, at the end of the prompt text, where input begins (B). `$?` is read first, before
+// anything else runs, and $LASTEXITCODE is put back so the user's prompt does not change it. A failed
+// command reports $LASTEXITCODE only when it changed (a program ran); a failed cmdlet reports 1.
 function powershellPrompt(report) {
-  return '$global:JovTermOriginalPrompt = $function:prompt; function global:prompt { ' +
+  return '$global:JovTermOriginalPrompt = $function:prompt; $global:JovTermLastCode = $global:LASTEXITCODE; ' +
+    'function global:prompt { ' +
+    '$jovOk = $?; $jovCode = $global:LASTEXITCODE; ' +
+    '$jovExit = if ($jovOk) { 0 } elseif ($jovCode -is [int] -and $jovCode -ne 0 -and $jovCode -ne $global:JovTermLastCode) { $jovCode } else { 1 }; ' +
+    '$global:JovTermLastCode = $jovCode; ' +
+    '[Console]::Write([string][char]27 + "]133;D;" + $jovExit + [char]7 + [char]27 + "]133;A" + [char]7); ' +
     '$text = & $global:JovTermOriginalPrompt; ' +
-    'if ($PWD.Provider.Name -eq "FileSystem") { ' + report + ' }; $text }';
+    'if ($PWD.Provider.Name -eq "FileSystem") { ' + report + ' }; ' +
+    '$global:LASTEXITCODE = $jovCode; ' +
+    '(-join $text) + [char]27 + "]133;B" + [char]7 }';
+}
+// cmd's PROMPT: the end of the last command (OSC 133;D, without an exit code, which a prompt cannot show),
+// the start of the prompt (A), the folder (OSC 9;9), the user's prompt, then where input begins (B).
+function cmdPrompt(prompt) {
+  return '$e]133;D$e\\$e]133;A$e\\$e]9;9;$P$e\\' + (prompt || '$P$G') + '$e]133;B$e\\';
 }
 const windowsReport = '[Console]::Write(([string][char]27 + "]9;9;" + $PWD.ProviderPath + [char]7))';
 const posixReport = '[Console]::Write(([string][char]27 + "]7;file://" + [System.Net.Dns]::GetHostName() + ' +
@@ -105,8 +121,13 @@ function posixLaunch(exe, env = process.env, directory = integration) {
       return { args: ['--rcfile', path.posix.join(directory, 'bash', 'jovterm.bash'), '-i'], env: {} };
     case 'fish':
       return {
+        // The folder (OSC 7) and command marks (OSC 133): A at each prompt, C before a command runs,
+        // D with its exit status after it ends.
         args: ['-l', '--init-command', 'function __jovterm_osc7 --on-event fish_prompt; ' +
-          'printf "\\e]7;file://%s%s\\a" (prompt_hostname) (string escape --style=url -- $PWD | string replace -a %2F /); end'],
+          'printf "\\e]7;file://%s%s\\a" (prompt_hostname) (string escape --style=url -- $PWD | string replace -a %2F /); ' +
+          'printf "\\e]133;A\\a"; end; ' +
+          'function __jovterm_preexec --on-event fish_preexec; printf "\\e]133;C\\a"; end; ' +
+          'function __jovterm_postexec --on-event fish_postexec; printf "\\e]133;D;%s\\a" $status; end'],
         env: {},
       };
     case 'pwsh':
@@ -130,4 +151,4 @@ function resolve(profile, platform = process.platform) {
   return [entry.exe, args, env];
 }
 
-module.exports = { catalog, catalogs, defaultProfile, detect, detectPosix, family, posixLaunch, resolve, windowsProfiles, integration };
+module.exports = { catalog, catalogs, cmdPrompt, defaultProfile, detect, detectPosix, family, posixLaunch, resolve, windowsProfiles, integration };

@@ -732,6 +732,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const term = new Terminal({
     cursorBlink: false, scrollback: 4000, ...terminalOptions(),
     linkHandler: { activate: openLink },
+    // Decorations (the command marks) are a proposed xterm API.
+    allowProposedApi: true,
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -741,6 +743,21 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     if (host.clientWidth && host.clientHeight) fit.fit();
   });
   const session = { term, observer, fit, profile, remote, container, directory: options.directory, state: 'Starting' };
+  // Command marks (OSC 133): the prompt, output and exit code of each command, for jumping and copying.
+  session.marks = createCommandMarks(term, {
+    directory: () => session.directory,
+    finished: command => promptShown(command.exit),
+    decorate: command => decorateCommand(term, session, command, signal),
+  });
+  term.parser.registerOscHandler(133, value => session.marks.handle(value));
+  // File paths in the output open in File Viewer or File Explorer on Ctrl+click. Container shells have no
+  // file provider yet.
+  if (!container) {
+    term.registerLinkProvider(pathLinkProvider(term, {
+      primary: primaryKey,
+      open: (link, row) => openTerminalPath(tab, session, id, link, row),
+    }));
+  }
   if (command) Object.assign(session, { name: options.name, icon: options.icon });
   terminals.set(id, session);
   const describe = () => {
@@ -833,34 +850,48 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   // Where the prompt ends: the cursor at the first input after a prompt, which arrives before the shell
   // echoes it. Text right of the cursor at Enter (a right-side prompt, as zsh themes draw) is not the command.
   let promptEnd;
-  function promptShown() {
+  // `exit` comes from the shell's command mark (OSC 133;D) when it reports one.
+  function promptShown(exit) {
     const elapsed = commandStarted === undefined ? 0 : performance.now() - commandStarted;
     if (commandStarted !== undefined && settings.longCommand && elapsed >= settings.longCommand * 1000) {
       const seconds = Math.round(elapsed / 1000);
       const duration = seconds < 120 ? seconds + ' s' : Math.round(seconds / 60) + ' min';
-      raiseAttention(tab, pane, 'done', (commandText || 'Command') + ' finished after ' + duration + '.');
+      const ending = exit ? ' failed (exit ' + exit + ') after ' : ' finished after ';
+      raiseAttention(tab, pane, 'done', (commandText || 'Command') + ending + duration + '.');
     }
     commandStarted = undefined;
     promptEnd = undefined;
     atPrompt = true;
   }
   term.onData(value => {
-    if (!atPrompt) return;
-    const buffer = term.buffer.active;
-    const row = buffer.baseY + buffer.cursorY;
-    promptEnd ??= { row, column: buffer.cursorX };
-    if (!value.includes('\r')) return;
-    const bufferLine = buffer.getLine(row);
-    const line = bufferLine?.translateToString(true) || '';
+    const enter = value.includes('\r');
     // A pasted command arrives with its Enter before the shell echoes it, so the text before Enter counts too.
-    const typed = value.slice(0, value.indexOf('\r')).replace(/[\x00-\x1f\x7f]/g, '');
-    // A command that wrapped onto another row falls back to removing a PowerShell or cmd style prompt.
-    // Columns, not string offsets, so wide characters in the prompt do not shift the command.
-    const entered = promptEnd.row === row
-      ? bufferLine?.translateToString(true, promptEnd.column, Math.max(promptEnd.column, buffer.cursorX)) || ''
-      : line.replace(/^(?:PS )?[^>]*>\s?/, '');
-    commandText = (entered + typed).trim().slice(0, 80);
+    const typed = enter ? value.slice(0, value.indexOf('\r')).replace(/[\x00-\x1f\x7f]/g, '') : '';
+    // The command as read from the prompt row, when a folder report marked the prompt.
+    let guess;
+    if (atPrompt) {
+      const buffer = term.buffer.active;
+      const row = buffer.baseY + buffer.cursorY;
+      promptEnd ??= { row, column: buffer.cursorX };
+      if (!enter) return;
+      const bufferLine = buffer.getLine(row);
+      const line = bufferLine?.translateToString(true) || '';
+      // A command that wrapped onto another row falls back to removing a PowerShell or cmd style prompt.
+      // Columns, not string offsets, so wide characters in the prompt do not shift the command.
+      const entered = promptEnd.row === row
+        ? bufferLine?.translateToString(true, promptEnd.column, Math.max(promptEnd.column, buffer.cursorX)) || ''
+        : line.replace(/^(?:PS )?[^>]*>\s?/, '');
+      guess = (entered + typed).trim();
+    }
+    if (!enter) return;
+    // With command marks, the shell's own prompt mark (B) says where the command starts; the guess is
+    // used when the prompt has no B, as some prompt themes drop it.
+    const marked = session.marks.active ? session.marks.enter(typed, guess) : undefined;
+    const full = marked ?? guess;
+    if (full === undefined) return;
+    commandText = full.slice(0, 80);
     atPrompt = false;
+    promptEnd = undefined;
     commandStarted = commandText ? performance.now() : undefined;
   });
   term.parser.registerOscHandler(7, value => {
@@ -951,7 +982,13 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   let interrupted = -Infinity;
   if (command) term.onData(value => { if (value === '\x03') interrupted = performance.now(); });
   term.onData(value => started?.then(() => { if (!signal.aborted) return window.jov.input(id, value); }).catch(report));
+  // Rewrapping moves command marks; ConPTY then repaints the screen after a resize and can move them
+  // again, so marks are put back right away and once more when the repaint is done.
+  let realignTimer;
   term.onResize(({ cols, rows }) => {
+    session.marks.realign();
+    clearTimeout(realignTimer);
+    realignTimer = setTimeout(() => { if (!signal.aborted) session.marks.realign(); }, 300);
     started?.then(() => { if (!signal.aborted) return window.jov.resize(id, cols, rows); }).catch(report);
     if (activeSession() === session) $('grid-status').textContent = cols + ' × ' + rows;
   });
@@ -992,11 +1029,104 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       if (tab.primarySession === session) tab.primarySession = undefined;
       terminals.delete(id);
       observer.disconnect();
+      session.marks.dispose();
       term.dispose();
       forgetPhoneTool(id);
       window.jov.close(id).catch(report);
     },
   };
+}
+
+// A finished command's mark: a short bar in the terminal's left padding beside its prompt, in the
+// error colour when it failed. Its tooltip gives the exit code and duration; clicking opens its actions.
+function decorateCommand(term, session, command, signal) {
+  const decoration = term.registerDecoration({ marker: command.prompt, width: 1, layer: 'top' });
+  decoration?.onRender(element => {
+    if (element.firstChild) return;
+    element.classList.add('command-mark');
+    const failed = command.exit !== undefined && command.exit !== 0;
+    element.toggleAttribute('data-failed', failed);
+    const mark = document.createElement('button');
+    mark.type = 'button';
+    mark.tabIndex = -1;
+    const facts = [command.exit === undefined ? 'Finished' : failed ? 'Failed · exit ' + command.exit : 'Succeeded', formatDuration(command.duration)];
+    mark.dataset.tooltip = (command.text ? command.text.slice(0, 80) + '\n' : '') + facts.filter(Boolean).join(' · ');
+    mark.setAttribute('aria-label', mark.dataset.tooltip);
+    mark.onmousedown = event => event.preventDefault();
+    mark.onclick = event => {
+      if (signal.aborted) return;
+      event.stopPropagation();
+      const box = mark.getBoundingClientRect();
+      commandMenu(session, command, box.right + 4, box.top);
+    };
+    element.append(mark);
+  });
+  return decoration;
+}
+
+function commandMenu(session, command, x, y) {
+  const copy = text => window.jov.writeClipboard(text).catch(report);
+  const output = () => session.marks.output(command);
+  const rows = [
+    actionRow('copy', 'Copy Command', () => copy(command.text || '')),
+    actionRow('copy', 'Copy Output', () => copy(output())),
+    actionRow('copy', 'Copy Command and Output', () => copy([command.text || '', output()].filter(Boolean).join('\n'))),
+    actionRow('select', 'Select Output', () => { session.marks.select(command); session.term.focus(); }),
+  ];
+  rows[0].disabled = !command.text;
+  showMenu($('widget-menu'), rows, x, y);
+}
+
+// Ctrl+Up and Ctrl+Down (Cmd on macOS) scroll to the previous or next prompt of the focused terminal.
+function jumpCommand(direction) {
+  const session = activeSession();
+  if (!session?.marks.active) return report(new Error('This shell does not mark its commands. Command marks work in PowerShell, Command Prompt, bash, zsh and fish.'), true);
+  session.marks.jump(direction);
+}
+
+// A file path Ctrl+clicked in a terminal. Local paths go through the main process, which asks before
+// opening anything outside the granted folders; over SSH an absolute path opens on the same host.
+async function openTerminalPath(tab, session, id, link, row) {
+  try {
+    if (session.remote) {
+      if (!link.path.startsWith('/')) return report(new Error('Only absolute paths open from an SSH terminal.'), true);
+      const name = link.path.split('/').filter(Boolean).at(-1) || link.path;
+      return openViewerAt(tab, { name, path: link.path }, link, session.remote);
+    }
+    const base = session.marks.directoryAt(row) || session.directory;
+    const result = await window.jov.openTerminalPath(id, { path: link.path, base });
+    if (!result || !tabs.includes(tab)) return;
+    if (result.kind === 'folder') addWidget(tab, explorerRecord({ directory: result.path }));
+    else openViewerAt(tab, result.file, link);
+  } catch (error) { report(new Error(errorText(error))); }
+}
+
+// Shows a file at a line: in a File Viewer of this tab that already has it, or in a new one.
+function openViewerAt(tab, file, { line, column }, remote) {
+  const key = value => (remote ? value : pathKeyText(value));
+  const open = [...tab.page.querySelectorAll('.pane')].find(pane => {
+    const record = workspaceWidgets.get(pane)?.record;
+    return record?.type === 'preview' && record.config.path && key(record.config.path) === key(file.path)
+      && (record.config.remote ? sshFileKey(record.config.remote) : '') === (remote ? sshFileKey(remote) : '');
+  });
+  if (open) {
+    focusPane(tab, open);
+    if (line) workspaceWidgets.get(open).reveal(line, column);
+    return;
+  }
+  if (remote) {
+    const config = widgetRegistry.get('preview').validate({ name: file.name, path: file.path, wrap: false, remote });
+    if (config.remote) addWidget(tab, widgetRecord('preview', config, fileContext(config)), undefined, undefined, { connect: true, line, column });
+    return;
+  }
+  showPreview(tab, { ...file, line, column });
+}
+
+function copyLastOutput() {
+  const session = activeSession();
+  const command = session?.marks.last();
+  if (!command) return report(new Error(session?.marks.active ? 'No finished command yet.' : 'This shell does not mark its commands.'), true);
+  window.jov.writeClipboard(session.marks.output(command)).then(() => report(new Error('Copied the output of ' + (command.text || 'the last command').slice(0, 60) + '.'), true)).catch(report);
 }
 
 function addTab(options = {}, layout, title, restored, activateNow = true) {
@@ -1581,6 +1711,15 @@ window.addEventListener('keydown', event => {
   // Cmd+K clears the terminal on macOS, as in Terminal and iTerm2. Cmd+C and Cmd+V come from the Edit menu.
   if (mac && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && event.code === 'KeyK' && terminal?.element.contains(event.target)) {
     terminal.clear();
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  // Ctrl+Up / Ctrl+Down (Cmd on macOS) move between command prompts. Full-screen programs (the alternate
+  // buffer) and shells without command marks keep the keys.
+  if (primaryKey(event) && !event.shiftKey && !event.altKey && (event.code === 'ArrowUp' || event.code === 'ArrowDown')
+    && terminal?.element.contains(event.target) && terminal.buffer.active === terminal.buffer.normal && activeSession()?.marks.active) {
+    activeSession().marks.jump(event.code === 'ArrowUp' ? -1 : 1);
     event.preventDefault();
     event.stopPropagation();
     return;

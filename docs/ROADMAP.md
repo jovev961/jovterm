@@ -26,6 +26,10 @@ JovTerm expands in measured increments. [PERFORMANCE.md](PERFORMANCE.md) defines
 | 7 | Phone access to shared terminals through Tailscale Serve | Implemented (`plans/IOS-PLAN.md`): Settings → Phone, pairing by QR code, Share to Phone per terminal (Read only or Can type), a phone page with live output and a key row. Not yet tried on a real tailnet; a native iOS app is planned. |
 | 8 | Serial block, installer, remote desktop launcher | Unsigned per-user NSIS installer implemented (`npm run dist`); code signing and auto-update are planned. The Serial block is implemented (`serial-widget.js` over `src/main/serial.js`); remote desktop is planned. |
 
+## Terminal, shortcuts and File Viewer
+
+[plans/TERMINAL-PLAN.md](plans/TERMINAL-PLAN.md) tracks terminal features (T1–T7), custom keyboard shortcuts with conflict checks (K1–K4) and making File Viewer a code editor (F0–F6). Command marks from shell integration (T1: exit codes, jump between prompts, copy a command's output) and clickable file paths with line numbers (T2) were implemented on 2026-12-17. The paste check, broadcast input, terminal settings, keyboard hints, the optional WebGL renderer and images, custom shortcuts and the editor are planned; the editor will use Monaco, the VS Code editor (F0, decided 2026-12-17).
+
 ## UI tasks
 
 | Task | State |

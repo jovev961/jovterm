@@ -1220,8 +1220,62 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   let blameTicket = 0;
   let blameLoading = false;
   if (file?.text !== undefined) draft = file.text.replace(/\r\n/g, '\n');
+  // A line to show once the text is on screen, as { line, column } (from a file path in a terminal).
+  let pendingLine = Number.isSafeInteger(initialData?.line) && initialData.line > 0
+    ? { line: initialData.line, column: Number.isSafeInteger(initialData.column) && initialData.column > 0 ? initialData.column : 1 } : undefined;
 
   function dirty() { return dirtyFilePanes.has(pane); }
+
+  // Selects a line and scrolls it to a third of the way down. A preview that starts part-way through a
+  // large file (its `offset`) has no line numbers to go to.
+  function goToLine({ line, column = 1 }) {
+    if (typeof file?.text !== 'string' || file.offset) {
+      message = file?.offset ? 'Line ' + fileNumber.format(line) + ' is outside this preview.' : message;
+      showStatus();
+      return;
+    }
+    let start = 0;
+    for (let current = 1; current < line; current++) {
+      const next = draft.indexOf('\n', start);
+      if (next < 0) {
+        message = 'The file has ' + fileNumber.format(current) + (current === 1 ? ' line.' : ' lines.');
+        showStatus();
+        return;
+      }
+      start = next + 1;
+    }
+    const lineEnd = draft.indexOf('\n', start) < 0 ? draft.length : draft.indexOf('\n', start);
+    const caret = Math.min(start + column - 1, lineEnd);
+    if (viewing === 'markdown') setMode('read');
+    if (viewing === 'edit') {
+      editor.focus();
+      editor.setSelectionRange(caret, caret);
+      editor.scrollTop = Math.max(0, (line - 1) * 20 - editor.clientHeight / 3);
+    } else {
+      const walker = document.createTreeWalker(reading, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let offset = 0;
+      let startSet = false;
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const end = offset + node.length;
+        if (!startSet && start <= end) { range.setStart(node, start - offset); startSet = true; }
+        if (startSet && lineEnd <= end) { range.setEnd(node, lineEnd - offset); break; }
+        offset = end;
+      }
+      if (startSet) {
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const top = (range.getClientRects()[0] || range.getBoundingClientRect()).top;
+        reading.scrollTop += top - reading.getBoundingClientRect().top - reading.clientHeight / 3;
+      }
+      reading.focus({ preventScroll: true });
+    }
+    findOffset = caret;
+    message = 'Line ' + fileNumber.format(line) + (column > 1 ? ', column ' + fileNumber.format(column) : '');
+    showStatus();
+  }
 
   function documentInfo() {
     return [fileNumber.format(file.size) + ' B', file.encoding,
@@ -1432,6 +1486,11 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     syncAnnotation();
     drawGutter();
     showStatus();
+    if (pendingLine && typeof file.text === 'string') {
+      const target = pendingLine;
+      pendingLine = undefined;
+      requestAnimationFrame(() => { if (visible) goToLine(target); });
+    }
   }
 
   function apply(next) {
@@ -1675,6 +1734,14 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     suspend,
     dispose() { suspend(); dirtyFilePanes.delete(pane); },
     focus: focusDocument,
+    // Shows a line of the file, now if it is on screen or once it is.
+    reveal(line, column) {
+      if (!Number.isSafeInteger(line) || line < 1) return;
+      const target = { line, column: Number.isSafeInteger(column) && column > 0 ? column : 1 };
+      if (visible && typeof file?.text === 'string') goToLine(target);
+      else pendingLine = target;
+    },
+    path: () => config.path,
     hasSettings: () => Boolean(file),
     settings: () => panel.show(),
   };
