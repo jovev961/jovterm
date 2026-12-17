@@ -26,7 +26,7 @@
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
   --sheet-foot: color-mix(in srgb, var(--chrome) 30%, var(--surface));
   --side: color-mix(in srgb, var(--chrome) 22%, var(--surface));
-  --pane-alpha: 100%; --backdrop-dim: 0%;
+  --pane-alpha: 100%; --terminal-alpha: 100%; --backdrop-dim: 0%;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px;
   --radius: 5px; --block-radius: 8px; --dialog-radius: 10px; --gap: 5px;
   --title-height: 40px; --bar-width: 58px; --pane-height: 30px; --status-height: 27px;
@@ -749,11 +749,17 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 :root[data-backdrop] body { background: transparent; }
 :root[data-backdrop] .page, :root[data-backdrop] .page:not([data-background]) { background: color-mix(in srgb, var(--tint, transparent) 20%, transparent); }
 :root[data-backdrop] :is(.widget-bar, #status-bar, .tab-strip) { background: color-mix(in srgb, var(--chrome) 62%, transparent); }
-:root[data-backdrop] { --pane-fill: color-mix(in srgb, var(--bg) var(--pane-alpha), transparent); --pane-fill-raised: color-mix(in srgb, var(--bg) max(var(--pane-alpha), 92%), transparent); }
+:root[data-backdrop] { --theme-bg: var(--bg); --pane-fill: color-mix(in srgb, var(--bg) var(--pane-alpha), transparent); --pane-fill-raised: color-mix(in srgb, var(--bg) max(var(--pane-alpha), 92%), transparent); }
 :root[data-backdrop] .pane { --bg: transparent; --panel: color-mix(in srgb, var(--fg) 4%, transparent); background: var(--pane-fill); }
 :root[data-backdrop][data-blur] .pane { backdrop-filter: blur(18px) saturate(1.15); }
 :root[data-backdrop] .page .pane.magnified { background: var(--pane-fill-raised); }
-:root[data-backdrop] .terminal { background: color-mix(in srgb, var(--terminal-bg, transparent) var(--pane-alpha), transparent); }
+/* A terminal block has one fill under its text: the scheme's background (or the theme's) at the terminal's
+   own alpha, which is raised separately when the scheme's text needs it. Its header keeps the theme fill. */
+:root[data-backdrop] .page .pane:has(> .terminal) { background: transparent; }
+:root[data-backdrop] .pane:has(> .terminal) > .pane-bar { background: linear-gradient(color-mix(in srgb, var(--tint, transparent) 9%, transparent), color-mix(in srgb, var(--tint, transparent) 9%, transparent)), var(--pane-fill); }
+:root[data-backdrop] .page .pane.magnified:has(> .terminal) > .pane-bar { background: var(--pane-fill-raised); }
+:root[data-backdrop] .pane > .terminal { background: color-mix(in srgb, var(--terminal-bg, var(--theme-bg)) var(--terminal-alpha), transparent); }
+:root[data-backdrop] .pane.magnified > .terminal { background: color-mix(in srgb, var(--terminal-bg, var(--theme-bg)) max(var(--terminal-alpha), 92%), transparent); }
 :root[data-backdrop] .terminal .xterm .xterm-viewport { background: transparent; }
 
 /* A quiet notice for a downloaded update. It never blocks input and stays until acted on or dismissed. */

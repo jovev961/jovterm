@@ -176,6 +176,7 @@ function applySettings() {
   // The terminal's padding and scroll area take the scheme's background too; the block header keeps the theme.
   if (scheme) root.style.setProperty('--terminal-bg', scheme.background);
   else root.style.removeProperty('--terminal-bg');
+  applyBackdropFill();
   renderTerminalColorsPreview();
   const [iconTheme, iconAccent] = settings.appIcon === 'theme' ? [settings.theme, settings.accent] : [settings.appIcon, ''];
   window.jov.appIcon(iconTheme, iconAccent).catch(report);

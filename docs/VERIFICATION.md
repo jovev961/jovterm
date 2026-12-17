@@ -1,5 +1,13 @@
 # JovTerm verification
 
+## Text over background images (2026-12-17)
+
+- Reported: in Porcelain with a dark background image and a low Block background, block headers, File Explorer metadata and terminal headers were unreadable (dark text over the dark image). Reproduced with a one-off harness (a dark image with bright dots, File Explorer and a terminal, Block background 0/25/55% in all three themes); dark themes were readable, Porcelain was not.
+- Fix: the image (or the video's first frame) is sampled to a 12 × 12 grid; the block fill is raised to the smallest value where theme text and muted text reach 4.5:1 over 90% of the cells, and terminals are measured against their scheme. The same harness after the fix: Porcelain raises the fill to 79% at a 55% setting and to 80% at 0% for that image, headers and metadata are readable; Graphite and Midnight stay at the chosen fill; Porcelain with the Tokyo Night scheme keeps the terminal at the chosen 15% (light text on a dark image) while the Explorer is raised. Before the fix the canvas read failed with "The canvas has been tainted by cross-origin data"; the scheme is now CORS-enabled.
+- `node --test tests/backdrop-contrast.test.cjs` (6 passed): WCAG contrast, dark image raises Porcelain only, light image raises the dark themes only, a small bright patch does not raise the fill, no image leaves the chosen value, a scheme is measured with its own colors. The test reads each theme's tokens from `style.css`.
+- `npm run verify:shell` (passed, with a new check): the dusk image is sampled (144 cells), Porcelain at 0% raises `--pane-alpha` and shows the note, 100% shows no note. Captures: `screenshots/wave/backdrop-{dark,light,midnight,blur,video,settings}.png`, `shell-background.png`.
+- `npm run check` and `npm test` passed. Not run: macOS, benchmarks (not requested).
+
 ## File Viewer editor (Monaco) and Code intelligence (2026-12-17)
 
 - Spike first: in the running app under its CSP, a worker built from a `blob:` URL that `importScripts` Monaco's worker file starts; a worker started straight from its `file://` URL fails. The CSP therefore gained `worker-src blob:`, and `font-src data:` for Monaco's icon font (without it the find widget showed empty boxes).

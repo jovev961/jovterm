@@ -1493,6 +1493,135 @@ function initBackgroundLibrary() {
   });
 }
 
+// Text over a background image. Block text keeps its theme colors, so a light theme over a dark image
+// (or a dark one over a light image) needs more of the block's fill behind it than the chosen Block
+// background gives. The fill is raised only as far as the text needs.
+// contrast:start
+function hexColor(value) {
+  const match = /^#([0-9a-f]{6})$/i.exec(String(value || '').trim());
+  return match ? [0, 2, 4].map(index => parseInt(match[1].slice(index, index + 2), 16)) : null;
+}
+
+function relativeLuminance(rgb) {
+  const [r, g, b] = rgb.map(value => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(a, b) {
+  const [light, dark] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+// `amount` of `a` over `b`, as the window composites in sRGB.
+function mixColor(a, b, amount) {
+  return a.map((value, index) => value * amount + b[index] * (1 - amount));
+}
+
+// The smallest fill (0–100) that keeps every [color, ratio] text pair readable. `samples` are average
+// colors of cells over the image, under the Dim layer (`chrome` at `dim` percent). A ratio the solid
+// fill cannot reach itself asks only for what the solid fill gives. `share` of the cells must pass,
+// so a small bright spot does not make every block opaque.
+function backdropFloor({ samples, dim = 0, chrome, fill, texts, share = 0.9 }) {
+  if (!samples?.length || !chrome || !fill) return 0;
+  // Each goal is the text's luminance and the ratio it needs.
+  const goals = texts.filter(([color]) => color).map(([color, ratio]) => [relativeLuminance(color), Math.min(ratio, contrastRatio(color, fill))]);
+  const passes = shown => {
+    const luminance = relativeLuminance(shown);
+    return goals.every(([text, ratio]) => (Math.max(text, luminance) + 0.05) / (Math.min(text, luminance) + 0.05) >= ratio);
+  };
+  const needs = samples.map(sample => {
+    const behind = mixColor(chrome, sample, dim / 100);
+    // Steps of 5, then back to the first whole percent that passes.
+    let alpha = 0;
+    while (alpha < 100 && !passes(mixColor(fill, behind, alpha / 100))) alpha += 5;
+    alpha = Math.min(alpha, 100);
+    while (alpha > 0 && passes(mixColor(fill, behind, (alpha - 1) / 100))) alpha--;
+    return alpha;
+  }).sort((a, b) => a - b);
+  return needs[Math.max(0, Math.ceil(needs.length * share) - 1)];
+}
+// contrast:end
+
+// Average colors of a 12 × 12 grid over the image or the video's first frame. The media scheme allows
+// the app window to read its own backgrounds (CORS), so the canvas is not tainted.
+const backdropGrid = 12;
+function sampleBackdrop(node) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = backdropGrid;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(node, 0, 0, backdropGrid, backdropGrid);
+  const data = context.getImageData(0, 0, backdropGrid, backdropGrid).data;
+  const samples = [];
+  for (let index = 0; index < data.length; index += 4) samples.push([data[index], data[index + 1], data[index + 2]]);
+  return samples;
+}
+
+let backdropSamples = null;
+async function measureBackdrop(media, source, video) {
+  backdropSamples = null;
+  try {
+    let node = video;
+    if (video) {
+      if (video.readyState < 2) await new Promise((resolve, reject) => {
+        video.addEventListener('loadeddata', resolve, { once: true });
+        video.addEventListener('error', reject, { once: true });
+      });
+    } else {
+      node = new Image();
+      node.crossOrigin = 'anonymous';
+      node.src = source;
+      await node.decode();
+    }
+    if (media !== backdropMedia) return;
+    backdropSamples = sampleBackdrop(node);
+    backdropFloors.key = '';
+  } catch {
+    // Unreadable media: the fill stays as chosen.
+    return;
+  }
+  applyBackdropFill();
+}
+
+// Sets the fills behind block text (`--pane-alpha`) and terminal text (`--terminal-alpha`): the chosen
+// Block background, raised for this image when the theme's or the terminal scheme's text needs it.
+// The floors are kept until the image, Dim, theme or scheme changes, so dragging Block background is cheap.
+let backdropRaised = 0;
+let backdropFloors = { key: '', blocks: 0, terminal: 0 };
+function applyBackdropFill() {
+  const root = document.documentElement;
+  const styles = getComputedStyle(root);
+  const token = name => hexColor(styles.getPropertyValue('--' + name));
+  const scheme = terminalSchemes[settings.terminalColors];
+  const samples = backdropMedia ? backdropSamples : null;
+  const colors = { chrome: token('chrome'), bg: token('bg'), fg: token('fg'), muted: token('muted') };
+  const key = samples ? JSON.stringify([backdropMedia, settings.backgroundDim, colors, scheme?.background, scheme?.foreground]) : '';
+  if (key !== backdropFloors.key) {
+    const base = { samples, dim: settings.backgroundDim, chrome: colors.chrome };
+    backdropFloors = {
+      key,
+      blocks: backdropFloor({ ...base, fill: colors.bg, texts: [[colors.fg, 4.5], [colors.muted, 4.5]] }),
+      terminal: backdropFloor({
+        ...base, fill: hexColor(scheme?.background) || colors.bg,
+        texts: [[hexColor(scheme?.foreground) || colors.fg, 4.5]],
+      }),
+    };
+  }
+  const { blocks, terminal } = backdropFloors;
+  const chosen = settings.backgroundOpacity;
+  root.style.setProperty('--pane-alpha', Math.max(chosen, blocks) + '%');
+  root.style.setProperty('--terminal-alpha', Math.max(chosen, terminal) + '%');
+  backdropRaised = Math.max(blocks, terminal) > chosen ? Math.max(blocks, terminal) : 0;
+  const note = $('background-opacity-note');
+  if (note) {
+    note.hidden = !backdropRaised;
+    note.textContent = backdropRaised ? 'Raised to ' + backdropRaised + '% where text needs it for this image.' : '';
+  }
+}
+
 // One media element at most, for the active tab: its own image or video, else the default one.
 let backdropMedia = '';
 function updateBackdrop() {
@@ -1504,12 +1633,14 @@ function updateBackdrop() {
   backdrop.dataset.fit = settings.backgroundFit;
   backdrop.dataset.rotate = settings.mediaRotation[media] || 0;
   if (media !== backdropMedia) queueMicrotask(showBackgroundSettings);
-  root.style.setProperty('--pane-alpha', settings.backgroundOpacity + '%');
   root.style.setProperty('--backdrop-dim', settings.backgroundDim + '%');
+  applyBackdropFill();
   root.toggleAttribute('data-blur', settings.backgroundBlur);
   if (media === backdropMedia) return;
   const shown = Boolean(backdropMedia);
   backdropMedia = media;
+  backdropSamples = null;
+  applyBackdropFill();
   root.toggleAttribute('data-backdrop', Boolean(media));
   if (shown !== Boolean(media)) applySettings();
   if (!media) return backdrop.replaceChildren();
@@ -1519,6 +1650,7 @@ function updateBackdrop() {
     node = document.createElement('video');
     Object.assign(node, { muted: true, loop: true, playsInline: true, disablePictureInPicture: true, preload: 'auto' });
     node.setAttribute('disableremoteplayback', '');
+    node.crossOrigin = 'anonymous';
     node.src = source;
     node.onerror = () => report('The background video could not be played. Choose an MP4 (H.264) or WebM file.');
     syncBackdropPlayback(node);
@@ -1527,6 +1659,7 @@ function updateBackdrop() {
     node.style.backgroundImage = 'url("' + source + '")';
   }
   backdrop.replaceChildren(node);
+  measureBackdrop(media, source, node instanceof HTMLVideoElement ? node : null);
 }
 
 // Video plays only while the window is visible and reduced motion is not requested.

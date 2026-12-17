@@ -429,6 +429,16 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         await js(`setBackground({ backgroundMedia: '${image}', backgroundName: 'Dusk.png' })`);
         assert.equal(await js(`document.documentElement.hasAttribute('data-backdrop') && $('backdrop').firstElementChild.style.backgroundImage.includes('${image}')`), true);
         assert.equal(await js(`(async () => { const probe = new Image(); probe.src = 'jov-media://media/${image}'; await probe.decode(); return probe.naturalWidth; })()`), 1280);
+        // The image is sampled so block text keeps its contrast: Porcelain over this dusk scene raises the fill
+        // above a 0% Block background; the dark theme's light text needs less of it.
+        await until(`backdropSamples?.length === 144`);
+        const before = await js(`[settings.theme, settings.backgroundOpacity]`);
+        await js(`settings.theme = 'light'; settings.backgroundOpacity = 0; applySettings(); updateBackdrop()`);
+        const raised = await js(`[parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--pane-alpha')), $('background-opacity-note').hidden]`);
+        assert.ok(raised[0] > 0 && raised[1] === false, 'Porcelain text over the image raises the block fill: ' + raised);
+        await js(`settings.backgroundOpacity = 100; updateBackdrop()`);
+        assert.equal(await js(`getComputedStyle(document.documentElement).getPropertyValue('--pane-alpha') === '100%' && $('background-opacity-note').hidden`), true);
+        await js(`settings.theme = ${JSON.stringify(before[0])}; settings.backgroundOpacity = ${before[1]}; applySettings(); updateBackdrop()`);
         assert.equal(await js(`(async () => { const probe = new Image(); probe.src = 'jov-media://media/../filesystem-grants.json'; try { await probe.decode(); return 'loaded'; } catch { return 'refused'; } })()`), 'refused');
         assert.equal(await js('getComputedStyle(active.current).backgroundColor.startsWith("color(srgb") || getComputedStyle(active.current).backgroundColor.startsWith("rgba")'), true, 'Blocks are translucent over the image');
         await js('$("preferences").showModal(); document.querySelector("[data-settings=appearance]").click()');
