@@ -8,6 +8,10 @@ const { EventEmitter } = require('node:events');
 const registerBrowser = require('../src/main/browser');
 const { webUrl, forwardedKey, pageKey, bounds, partition, popupTitle, downloadName } = registerBrowser;
 
+// The downloads folder and the close shortcut follow the platform the tests run on, as the service does.
+const downloadsFolder = process.platform === 'win32' ? 'C:\\Users\\me\\Downloads' : '/Users/me/Downloads';
+const primary = process.platform === 'darwin' ? { meta: true } : { control: true };
+
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 
 function fakeContents() {
@@ -46,7 +50,7 @@ function fakeSession() {
   return session;
 }
 
-function fakeItem(name = 'report.pdf', file = 'C:\\Users\\me\\Downloads\\report.pdf') {
+function fakeItem(name = 'report.pdf', file = path.join(downloadsFolder, 'report.pdf')) {
   const item = new EventEmitter();
   Object.assign(item, {
     cancelled: 0, received: 0,
@@ -97,7 +101,7 @@ function service({ confirmed = true } = {}) {
     getSession: name => { sessionName = name; return session; },
     openExternal: async url => { external.push(url); },
     confirm: async () => confirmed,
-    downloadsFolder: () => 'C:\\Users\\me\\Downloads',
+    downloadsFolder: () => downloadsFolder,
     showItem: file => shown.push(file),
     windowIcon: 'icon.png',
   });
@@ -292,7 +296,7 @@ test('downloads ask where to save, report by id and show only their own file', a
   // A cancelled save dialog is not reported.
   const skipped = fakeItem('a:b?.txt');
   session.emit('will-download', { preventDefault() { throw new Error('not refused'); } }, skipped, contents);
-  assert.equal(skipped.dialog.defaultPath, require('node:path').join('C:\\Users\\me\\Downloads', 'a_b_.txt'));
+  assert.equal(skipped.dialog.defaultPath, path.join(downloadsFolder, 'a_b_.txt'));
   skipped.emit('done', {}, 'cancelled');
   assert.equal(downloads().length, 0);
 
@@ -328,7 +332,7 @@ test('downloads ask where to save, report by id and show only their own file', a
   assert.equal(downloads().at(-1)[2].state, 'completed');
   assert.equal(await call('browser:download-show', id(2), first.id), false);
   assert.equal(await call('browser:download-show', id(1), first.id), true);
-  assert.deepEqual(shown, ['C:\\Users\\me\\Downloads\\report.pdf']);
+  assert.deepEqual(shown, [path.join(downloadsFolder, 'report.pdf')]);
   await call('browser:download-show', id(1), 'nope');
   assert.equal(shown.length, 1);
 
@@ -390,7 +394,7 @@ test('sign-in pop-ups open isolated, show their host and close with the block', 
   assert.match(sent.at(-1)[2].notice, /Close the open pop-up/);
 
   // Ctrl+W closes a pop-up; closing the block destroys the rest.
-  popup.webContents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', code: 'KeyW', control: true });
+  popup.webContents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', code: 'KeyW', ...primary });
   assert.ok(popup.isDestroyed());
   assert.equal(browser.stats().popups, 1);
   await call('browser:close', id(1));
