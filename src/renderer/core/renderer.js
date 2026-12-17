@@ -8,7 +8,7 @@ const platformFonts = { win32: ['Cascadia Mono', 'Consolas', 'Cascadia Code', 'L
 const defaults = {
   profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block',
   showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false, appIcon: 'theme', terminalColors: '',
-  backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false,
+  backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
   notifyDesktop: true, notifyBell: true, longCommand: 10,
   restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
 };
@@ -36,6 +36,7 @@ settings.backgroundBlur = settings.backgroundBlur === true;
 settings.autoUpdate = settings.autoUpdate !== false;
 settings.copyOnSelect = settings.copyOnSelect === true;
 settings.rightClickPaste = settings.rightClickPaste === true;
+settings.pasteCheck = settings.pasteCheck !== false;
 // Browser blocks start a separate web process, so they stay off until turned on.
 settings.browserBlock = settings.browserBlock === true;
 settings.notifyDesktop = settings.notifyDesktop !== false;
@@ -742,7 +743,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const observer = new ResizeObserver(() => {
     if (host.clientWidth && host.clientHeight) fit.fit();
   });
-  const session = { term, observer, fit, profile, remote, container, directory: options.directory, state: 'Starting' };
+  const session = { term, observer, fit, profile, remote, container, signal, directory: options.directory, state: 'Starting' };
   // Command marks (OSC 133): the prompt, output and exit code of each command, for jumping and copying.
   session.marks = createCommandMarks(term, {
     directory: () => session.directory,
@@ -927,9 +928,18 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       window.jov.writeClipboard(term.getSelection()).catch(report);
       term.clearSelection();
     } else {
-      window.jov.readClipboard().then(value => { if (!signal.aborted && value) term.paste(value); }).catch(report);
+      window.jov.readClipboard().then(value => { if (!signal.aborted && value) pasteIntoSession(session, value, signal); }).catch(report);
     }
   });
+  // The Edit menu's Paste (macOS) arrives as a paste event on xterm's textarea; text a shell would run is
+  // checked first. Capture on the host runs before xterm's own handler.
+  host.addEventListener('paste', event => {
+    const text = event.clipboardData?.getData('text/plain');
+    if (!text || !settings.pasteCheck || !pasteNeedsCheck(text, term.modes.bracketedPasteMode)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    pasteIntoSession(session, text, signal);
+  }, true);
   fit.fit();
   const restart = button('', start);
   restart.className = 'pane-restart';
@@ -1499,6 +1509,11 @@ $('right-click-paste').onchange = () => {
   settings.rightClickPaste = $('right-click-paste').checked;
   saveSettings();
 };
+$('paste-check').checked = settings.pasteCheck;
+$('paste-check').onchange = () => {
+  settings.pasteCheck = $('paste-check').checked;
+  saveSettings();
+};
 $('copy-on-select').checked = settings.copyOnSelect;
 $('copy-on-select').onchange = () => {
   settings.copyOnSelect = $('copy-on-select').checked;
@@ -1745,7 +1760,11 @@ window.addEventListener('keydown', event => {
     window.jov.writeClipboard(terminal.getSelection()).catch(report);
   } else if (event.code === 'KeyV' && terminal && terminal.element.contains(event.target)) {
     window.jov.readClipboard().then(value => {
-      if (terminal.element?.contains(document.activeElement)) terminal.paste(value);
+      if (!terminal.element?.contains(document.activeElement)) return;
+      // Shells ask before running pasted lines; other terminals (Serial) paste as before.
+      const session = [...terminals.values()].find(item => item.term === terminal);
+      if (session) pasteIntoSession(session, value, session.signal);
+      else terminal.paste(value);
     }).catch(report);
   } else return;
   event.preventDefault();
@@ -1761,6 +1780,7 @@ initCommands();
 initProjects();
 initChrome();
 initAttention();
+initPaste();
 initPhone();
 initBackgroundSettings();
 initUpdates();

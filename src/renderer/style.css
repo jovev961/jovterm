@@ -297,6 +297,15 @@ dialog.sheet.compact { width: min(380px, calc(100vw - 32px)); }
 .sheet-fields { display: flex; flex-direction: column; gap: var(--s3); min-height: 0; padding: 18px 20px; overflow: auto; }
 .sheet-foot { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-top: 1px solid var(--edge); background: var(--sheet-foot); }
 .sheet-foot .form-status { margin-inline-end: auto; }
+/* Paste check: the lines a shell would run, numbered, with control characters marked. */
+dialog.sheet.paste { width: min(620px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 48px)); }
+.paste .sheet-fields { gap: var(--s2); padding: var(--s3) 20px; }
+.paste .sheet-foot .form-status:not([data-error]) { color: var(--muted); }
+.paste-lines { margin: 0; padding: var(--s2) 0; max-height: 320px; overflow: auto; border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); font: var(--text-meta)/1.5 var(--mono); tab-size: 4; white-space: pre; }
+.paste-lines:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.paste-line { display: grid; grid-template-columns: 4ch max-content; gap: var(--s3); padding-inline: var(--s2) var(--s3); }
+.paste-number { color: var(--muted); text-align: end; user-select: none; font-variant-numeric: tabular-nums; }
+.paste-control { color: var(--danger); }
 .row { display: grid; grid-template-columns: 116px minmax(0, 1fr); align-items: center; gap: var(--s3); color: var(--muted); }
 .row > :is(input, select, textarea, .field-row) { width: 100%; min-width: 0; color: var(--fg); }
 .row > input.short { width: 112px; }
