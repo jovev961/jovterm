@@ -1,5 +1,12 @@
 # JovTerm verification
 
+## Terminal paste check (2026-12-17)
+
+- `node --test tests/terminal-paste.test.cjs` (6 passed): asks only for line breaks without bracketed paste (a trailing `\n`, `\r\n`, lone `\r`); the preview splits lines, notes a trailing break, stops at 200 lines and 400 columns, and shows ESC, BEL and DEL as symbols while tabs stay; joining removes `\`, `` ` `` and `^` continuations, blank lines and trailing breaks; the continuation follows the profile, with `\` over SSH and in containers.
+- `npm run verify:terminal` (extended; passed on Windows 11 with Windows PowerShell 5.1, which has no bracketed paste): a real Ctrl+Shift+V with two lines opens the sheet with both lines and nothing runs while it is open; Cancel sends nothing; Paste as One Line types `echo one echo two` without running it; Paste runs both lines; with the setting off the paste goes straight in. Captures: `screenshots/ui/terminal-paste-{dark,light,midnight}.png`.
+- `npm run check` and `npm test` (337 tests, 328 passed, 9 skipped, platform-specific) passed.
+- Not run: the macOS Edit menu path and shells with bracketed paste (zsh, bash 5.1), which the harness covers by expecting no sheet; benchmarks (not requested).
+
 ## Terminal command marks and file path links (2026-12-17)
 
 - `node --test tests/terminal-marks.test.cjs` (12 passed): OSC 133 parsing and bounded exit codes; a command keeps text, output and exit code; a paste's text counts and wrapped rows join; empty Enter and missing D leave no half command; C replaces the Enter guess; output without a final line break; previous and next stop at the ends; at most 1000 commands, forgotten with their scrollback, released on dispose; `realign` after a rewrap; Enter typed before the next prompt; a prompt without B.

@@ -1,7 +1,8 @@
 // Checks terminal command marks (OSC 133) and file path links in the running app: real shells mark their
 // prompts, each command keeps its text, output and exit code, marks show beside prompts (failed ones in the
 // error colour), the mark menu copies output, Ctrl+Up / Ctrl+Down move between prompts, and Ctrl+click on a
-// printed path opens File Viewer at the line (asking first outside granted folders) or File Explorer.
+// printed path opens File Viewer at the line (asking first outside granted folders) or File Explorer, and
+// a paste with line breaks into a shell without bracketed paste asks first.
 // Uses an isolated profile and writes captures to screenshots/ui/ (screenshots/macos/ on macOS).
 // Run with `npm run verify:terminal`.
 const fs = require('node:fs/promises');
@@ -192,10 +193,74 @@ const windows = process.platform === 'win32';
         await until('$("status").textContent.includes("No file or folder named src/missing.js")');
         assert.ok(!(await js('$("status").textContent')).startsWith('Error invoking'), 'the message is the reason alone');
         assert.equal(asked.length, 2);
-        // 7. The marks and an opened file in each theme.
+        // 7. Paste check: Ctrl+Shift+V (Cmd+Shift+V) with line breaks asks first in a shell without
+        // bracketed paste; Cancel sends nothing, Paste as One Line joins the lines, Paste sends them all.
+        const mod = process.platform === 'darwin' ? 'meta' : 'control';
+        const focusShell = () => js('focusPane(active, shellPane); terminals.get(shellPane.dataset.id).term.focus(); void 0');
+        const pasteKey = async () => { await focusShell(); await wait(100); win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'V', modifiers: [mod, 'shift'] }); };
+        const markCount = () => js('terminals.get(shellPane.dataset.id).marks.commands().length');
+        const markTexts = count => js(`JSON.stringify(terminals.get(shellPane.dataset.id).marks.commands().slice(-${count}).map(command => command.text))`).then(JSON.parse);
+        const bracketed = await js('terminals.get(shellPane.dataset.id).term.modes.bracketedPasteMode');
+        await clipboard.writeText('echo one\necho two\n');
+        let before = await markCount();
+        if (bracketed) {
+          // The shell handles pastes itself (zsh, bash 5.1): nothing is asked.
+          await pasteKey();
+          await wait(800);
+          assert.equal(await js('$("paste-dialog").open'), false);
+          await js('terminals.get(shellPane.dataset.id).term.input("\\x03")');
+        } else {
+          await pasteKey();
+          await until('$("paste-dialog").open');
+          assert.equal(await js('$("paste-heading").textContent'), 'Paste 2 lines?');
+          assert.deepEqual(JSON.parse(await js('JSON.stringify([...$("paste-lines").children].map(row => row.lastChild.textContent))')), ['echo one', 'echo two']);
+          await shot('terminal-paste-dark');
+          await wait(300);
+          assert.equal(await markCount(), before, 'nothing ran while the sheet is open');
+          // Cancel sends nothing.
+          await js('$("paste-dialog").querySelector(".sheet-foot [data-dismiss]").click()');
+          await until('!$("paste-dialog").open');
+          await wait(500);
+          assert.equal(await markCount(), before);
+          // Paste as One Line types the joined line without running it.
+          await pasteKey();
+          await until('$("paste-dialog").open');
+          await js('$("paste-line").click()');
+          await until('!$("paste-dialog").open');
+          await wait(500);
+          assert.equal(await markCount(), before);
+          await js('terminals.get(shellPane.dataset.id).term.input("\\r")');
+          await until(`terminals.get(shellPane.dataset.id).marks.commands().length === ${before + 1} && !terminals.get(shellPane.dataset.id).marks.running`, 600);
+          assert.deepEqual(await markTexts(1), ['echo one echo two']);
+          // Paste sends every line, and the shell runs each. Both lines arrive in one input chunk, which the
+          // marks count as one command, so the shell's output is checked instead.
+          const printed = word => `(() => { const b = terminals.get(shellPane.dataset.id).term.buffer.active;
+            for (let y = b.length - 1; y >= Math.max(0, b.length - 40); y--) if (b.getLine(y)?.translateToString(true).trim() === '${word}') return true; return false; })()`;
+          await clipboard.writeText('echo paste-a\necho paste-b\n');
+          await pasteKey();
+          await until('$("paste-dialog").open');
+          await js('$("paste-confirm").click()');
+          await until(printed('paste-b'), 600);
+          assert.ok(await js(printed('paste-a')));
+          await until('!terminals.get(shellPane.dataset.id).marks.running', 600);
+          // With the setting off, the paste goes straight in.
+          await js('$("paste-check").checked = false; $("paste-check").dispatchEvent(new Event("change"))');
+          await clipboard.writeText('echo paste-c\n');
+          await pasteKey();
+          await until(printed('paste-c'), 600);
+          assert.equal(await js('$("paste-dialog").open'), false);
+          await js('$("paste-check").checked = true; $("paste-check").dispatchEvent(new Event("change"))');
+          await clipboard.writeText('echo one\necho two\n');
+        }
+        // 8. The marks, an opened file and the paste sheet in each theme.
         for (const theme of ['dark', 'light', 'midnight']) {
           await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
           await shot('terminal-marks-' + theme);
+          if (bracketed) continue;
+          await pasteKey();
+          await until('$("paste-dialog").open');
+          await shot('terminal-paste-' + theme);
+          await js('$("paste-dialog").close()');
         }
         console.log('PASS terminal');
       } catch (error) { console.error(error); process.exitCode = 1; }

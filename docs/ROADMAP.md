@@ -28,7 +28,7 @@ JovTerm expands in measured increments. [PERFORMANCE.md](PERFORMANCE.md) defines
 
 ## Terminal, shortcuts and File Viewer
 
-[plans/TERMINAL-PLAN.md](plans/TERMINAL-PLAN.md) tracks terminal features (T1–T7), custom keyboard shortcuts with conflict checks (K1–K4) and making File Viewer a code editor (F0–F6). Command marks from shell integration (T1: exit codes, jump between prompts, copy a command's output) and clickable file paths with line numbers (T2) were implemented on 2026-12-17. The paste check, broadcast input, terminal settings, keyboard hints, the optional WebGL renderer and images, custom shortcuts and the editor are planned; the editor will use Monaco, the VS Code editor (F0, decided 2026-12-17).
+[plans/TERMINAL-PLAN.md](plans/TERMINAL-PLAN.md) tracks terminal features (T1–T7), custom keyboard shortcuts with conflict checks (K1–K4) and making File Viewer a code editor (F0–F6). Command marks from shell integration (T1: exit codes, jump between prompts, copy a command's output) and clickable file paths with line numbers (T2) and the paste check (T3) were implemented on 2026-12-17. Broadcast input, terminal settings, keyboard hints, the optional WebGL renderer and images, custom shortcuts and the editor are planned; the editor will use Monaco, the VS Code editor (F0, decided 2026-12-17).
 
 ## UI tasks
 

@@ -224,6 +224,22 @@
     </footer>
   </form>
 </dialog>
+<dialog id="paste-dialog" class="sheet paste" closedby="any" aria-labelledby="paste-heading" aria-describedby="paste-description">
+  <header class="sheet-head">
+    <div><h2 id="paste-heading">Paste lines?</h2><p id="paste-description"></p></div>
+    <button type="button" data-dismiss="paste-dialog" data-icon="close" title="Close" aria-label="Close"></button>
+  </header>
+  <div class="sheet-fields">
+    <pre id="paste-lines" class="paste-lines" tabindex="0" aria-label="Lines to paste"></pre>
+    <p id="paste-more" class="form-note" hidden></p>
+  </div>
+  <footer class="sheet-foot">
+    <output id="paste-status" class="form-status" role="status"></output>
+    <button type="button" data-dismiss="paste-dialog">Cancel</button>
+    <button id="paste-line" type="button">Paste as One Line</button>
+    <button id="paste-confirm" class="primary" type="button">Paste</button>
+  </footer>
+</dialog>
 <dialog id="link-dialog" class="sheet" closedby="any" aria-labelledby="link-heading" aria-describedby="link-description">
   <form id="link-form" autocomplete="off" novalidate>
     <header class="sheet-head">
@@ -300,6 +316,7 @@
         <label>Cursor <select id="cursor" name="cursor"><option value="block">Block</option><option value="bar">Bar</option><option value="underline">Underline</option></select></label>
         <label><span>Copy on select<small>Copies the selection to the clipboard when you release the mouse.</small></span><input id="copy-on-select" name="copy-on-select" type="checkbox" role="switch"></label>
         <label><span>Right-click paste<small>Right-click pastes the clipboard, or copies the selection if there is one. Hold Shift in programs that use the mouse.</small></span><input id="right-click-paste" name="right-click-paste" type="checkbox" role="switch"></label>
+        <label><span>Confirm multi-line paste<small>Shows the lines before pasting text with line breaks into a shell that would run each one. Programs that handle pastes themselves are not asked.</small></span><input id="paste-check" name="paste-check" type="checkbox" role="switch"></label>
         <h4>Notifications</h4>
         <label><span>Desktop notifications<small>When a block needs attention and is out of sight or the window is in the background. Tabs and workspaces always show a badge.</small></span><input id="notify-desktop" name="notify-desktop" type="checkbox" role="switch"></label>
         <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
@@ -340,6 +357,7 @@
 <script src="core/widgets.js" defer></script>
 <script src="core/terminal-marks.js" defer></script>
 <script src="core/terminal-links.js" defer></script>
+<script src="core/terminal-paste.js" defer></script>
 <script src="core/chrome.js" defer></script>
 <script src="core/spaces.js" defer></script>
 <script src="core/attention.js" defer></script>

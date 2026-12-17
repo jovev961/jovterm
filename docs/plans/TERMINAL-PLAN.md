@@ -8,7 +8,7 @@ The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9
 | --- | --- | --- |
 | T1 | Command marks from shell integration (OSC 133): prompt and output marks, exit code and duration, jump between commands, copy a command's output | Implemented 2026-12-17 |
 | T2 | File paths in output open in File Viewer at the line (`file:line:col`), folders in File Explorer | Implemented 2026-12-17; WSL and container paths planned |
-| T3 | Paste check: confirm multi-line pastes and show the lines first | Planned |
+| T3 | Paste check: confirm multi-line pastes and show the lines first | Implemented 2026-12-17 |
 | T4 | Type in several panes at once (broadcast input to chosen panes of a tab) | Planned |
 | T5 | Terminal settings: scrollback length, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths | Planned |
 | T6 | Keyboard hints: label hashes, paths, URLs and IP addresses on screen and copy one by its label | Planned |
@@ -63,9 +63,14 @@ A link provider (`term.registerLinkProvider`, `src/renderer/core/terminal-links.
 
 File Viewer gained `reveal(line, column)`, which selects the line and scrolls it a third of the way down. A Go to Line field (Ctrl+G) moves to F2, where the editor brings its own.
 
-## T3–T7
+## T3 · Paste check
 
-- **T3 Paste check.** Pasting text with a line break into a shell asks first, in a compact sheet that shows the lines (bounded) with Paste and Paste as One Line. Off for bracketed-paste programs that handle it themselves; a setting turns it off.
+Without bracketed paste (Windows PowerShell 5.1, cmd, older bash) a shell runs each pasted line as it arrives, and a trailing line break runs even a single command before it can be read. JovTerm's own paste paths ask first when the text has a line break and the program has not turned on bracketed paste: Ctrl+Shift+V (⌘⇧V), right-click paste, and the Edit menu's Paste on macOS (a capture-phase `paste` listener on the terminal host, ahead of xterm's). Plain Ctrl+V on Windows goes to the shell as ^V, where PSReadLine pastes by itself; JovTerm cannot see that. Serial blocks, snippets (which refuse unsafe inserts already) and the phone page are unchanged.
+
+The sheet (`src/renderer/core/terminal-paste.js`, `#paste-dialog`) names the shell, lists the lines numbered (at most 200 lines of 400 characters, then a count), shows control characters as visible symbols in `--danger`, and offers Cancel, Paste as One Line (Paste Without Running for a single line) and Paste. Joining drops trailing line breaks and empty lines and removes the shell's continuation character at a line end (`` ` `` PowerShell, `^` cmd, `\` elsewhere and over SSH or in containers). Settings → Terminal → Confirm multi-line paste turns it off (`pasteCheck`, default on). A paste chosen after its terminal closed is dropped.
+
+## T4–T7
+
 - **T4 Broadcast.** A tab action "Type in Several Blocks…" picks terminals of the tab; input to the focused one is copied to the others until stopped. Chosen blocks show an accent header rule. Never across tabs.
 - **T5 Settings.** Scrollback in Settings → Terminal (1000–100 000, default 4000, bounded by the memory budget in `../PERFORMANCE.md`). Per-pane zoom that resets with the pane. The xterm Unicode 11 addon so emoji and wide symbols take two cells.
 - **T6 Keyboard hints.** A key labels matches on screen (Git hashes, paths, URLs, IP addresses, numbers); typing a label copies the match, Shift opens it.
