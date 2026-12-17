@@ -64,6 +64,7 @@ function phoneLook(tab) {
     media, fit: settings.backgroundFit, rotate: Number(settings.mediaRotation[media]) || 0,
     dim: settings.backgroundDim, opacity: settings.backgroundOpacity, theme,
     chrome: getComputedStyle(document.documentElement).getPropertyValue('--chrome').trim(),
+    unicode: settings.unicode11 ? '11' : '6',
   };
 }
 

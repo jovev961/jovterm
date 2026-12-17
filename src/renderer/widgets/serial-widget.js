@@ -138,12 +138,15 @@ function initializeSerial({ pane, record, signal }) {
   pane.append(host);
 
   const term = new Terminal({
-    cursorBlink: false, scrollback: 4000, ...terminalOptions(), convertEol: config.lfNewline,
+    cursorBlink: false, ...terminalOptions(), convertEol: config.lfNewline,
     linkHandler: { activate: openLink },
+    // Unicode widths are a proposed xterm API.
+    allowProposedApi: true,
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(openLink));
+  setUnicodeWidths(term);
   term.open(terminalHost);
   widgetTerminals.set(paneId, { term, fit });
   const observer = new ResizeObserver(() => {

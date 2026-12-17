@@ -310,7 +310,9 @@
         <label>Default shell <select id="profile" name="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="wsl">WSL</option></select></label>
         <label><span>Reopen workspaces at launch</span><input id="restore-session" name="restore-session" type="checkbox" role="switch"></label>
         <label>Font family <select id="font-family" name="font-family"><option value="Cascadia Mono">Cascadia Mono</option><option value="Consolas">Consolas</option><option value="Cascadia Code">Cascadia Code</option><option value="Lucida Console">Lucida Console</option></select></label>
-        <label>Font size <input id="font" name="font" type="number" min="10" max="32" step="1"></label>
+        <label><span>Font size<small>Ctrl+= and Ctrl+- change one block's size until it closes; Ctrl+0 resets it.</small></span><input id="font" name="font" type="number" min="10" max="32" step="1"></label>
+        <label><span>Scrollback<small>Lines of history each terminal keeps, from 1,000 to 100,000. Long histories in wide terminals use more memory.</small></span><input id="scrollback" name="scrollback" type="number" min="1000" max="100000" step="1000"></label>
+        <label><span>Wide characters<small>Emoji and East Asian characters take two cells, as current shells count them. Turn off if the cursor drifts on lines with emoji in an older program.</small></span><input id="unicode11" name="unicode11" type="checkbox" role="switch"></label>
         <label><span>Colors<small>Match theme follows Appearance. A scheme keeps its own colors in every theme.</small></span><select id="terminal-colors" name="terminal-colors"></select></label>
         <div id="terminal-colors-preview" class="terminal-colors-preview" aria-hidden="true"></div>
         <label>Cursor <select id="cursor" name="cursor"><option value="block">Block</option><option value="bar">Bar</option><option value="underline">Underline</option></select></label>
@@ -358,6 +360,7 @@
 <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js" defer></script>
 <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js" defer></script>
 <script src="../../node_modules/@xterm/addon-serialize/lib/addon-serialize.js" defer></script>
+<script src="../../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js" defer></script>
 <script src="core/widgets.js" defer></script>
 <script src="core/terminal-marks.js" defer></script>
 <script src="core/terminal-links.js" defer></script>

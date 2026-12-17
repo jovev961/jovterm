@@ -2,7 +2,8 @@
 // prompts, each command keeps its text, output and exit code, marks show beside prompts (failed ones in the
 // error colour), the mark menu copies output, Ctrl+Up / Ctrl+Down move between prompts, and Ctrl+click on a
 // printed path opens File Viewer at the line (asking first outside granted folders) or File Explorer, and
-// a paste with line breaks into a shell without bracketed paste asks first.
+// a paste with line breaks into a shell without bracketed paste asks first. Also checks the scrollback
+// setting, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0) and Unicode 11 widths.
 // Uses an isolated profile and writes captures to screenshots/ui/ (screenshots/macos/ on macOS).
 // Run with `npm run verify:terminal`.
 const fs = require('node:fs/promises');
@@ -252,6 +253,52 @@ const windows = process.platform === 'win32';
           await js('$("paste-check").checked = true; $("paste-check").dispatchEvent(new Event("change"))');
           await clipboard.writeText('echo one\necho two\n');
         }
+        // 9. Terminal settings: scrollback for open terminals, per-pane zoom from the keyboard with its header
+        // chip, and Unicode 11 widths.
+        await js(`splitActive('horizontal'); window.secondPane = active.current; void 0`);
+        await until('terminals.get(secondPane.dataset.id)?.state === "running"');
+        const option = (pane, name) => js(`terminals.get(${pane}.dataset.id).term.options.${name}`);
+        await js('$("scrollback").value = "1000"; $("scrollback").dispatchEvent(new Event("change"))');
+        assert.equal(await option('shellPane', 'scrollback'), 1000);
+        assert.equal(await option('secondPane', 'scrollback'), 1000);
+        assert.equal(JSON.parse(await js('localStorage.getItem("preferences")')).scrollback, 1000, 'saved');
+        await js('$("scrollback").value = "250"; $("scrollback").dispatchEvent(new Event("change"))');
+        assert.equal(await option('shellPane', 'scrollback'), 1000, 'out of range keeps the value');
+        await js('$("scrollback").value = "4000"; $("scrollback").dispatchEvent(new Event("change"))');
+        const base = await js('settings.font');
+        const zoomKey = async keyCode => { await focusShell(); await wait(100); win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [mod] }); await wait(150); };
+        const cols = await js('terminals.get(shellPane.dataset.id).term.cols');
+        await zoomKey('=');
+        await zoomKey('=');
+        assert.equal(await option('shellPane', 'fontSize'), base + 2);
+        assert.equal(await option('secondPane', 'fontSize'), base, 'only the focused block zooms');
+        assert.ok(await js('terminals.get(shellPane.dataset.id).term.cols') < cols, 'fewer columns fit');
+        assert.equal(await js('shellPane.querySelector(".zoom-chip")?.textContent'), Math.round((base + 2) / base * 100) + '%');
+        assert.equal(await js('secondPane.querySelector(".zoom-chip")'), null);
+        await zoomKey('-');
+        assert.equal(await option('shellPane', 'fontSize'), base + 1);
+        await zoomKey('0');
+        assert.equal(await option('shellPane', 'fontSize'), base);
+        assert.equal(await js('shellPane.querySelector(".zoom-chip")'), null, 'the chip leaves at 100%');
+        assert.equal(await js('terminals.get(shellPane.dataset.id).term.cols'), cols);
+        // The chip resets too; the global font size keeps the zoom step.
+        await zoomKey('=');
+        await js('shellPane.querySelector(".zoom-chip").click()');
+        assert.equal(await option('shellPane', 'fontSize'), base);
+        // An emoji takes two cells with Unicode 11 and one with the setting off.
+        const emojiWidth = () => js(`new Promise(done => { const term = terminals.get(secondPane.dataset.id).term;
+          term.write('\\r\\n\\u{1F600}', () => done(term.buffer.active.cursorX)); })`);
+        assert.equal(await js('terminals.get(secondPane.dataset.id).term.unicode.activeVersion'), '11');
+        assert.equal(await emojiWidth(), 2);
+        await js('$("unicode11").checked = false; $("unicode11").dispatchEvent(new Event("change"))');
+        assert.equal(await js('terminals.get(secondPane.dataset.id).term.unicode.activeVersion'), '6');
+        assert.equal(await emojiWidth(), 1);
+        assert.equal(JSON.parse(await js('localStorage.getItem("preferences")')).unicode11, false, 'saved');
+        await js('$("unicode11").checked = true; $("unicode11").dispatchEvent(new Event("change"))');
+        await js('closePane(active, secondPane); focusPane(active, shellPane); void 0');
+        // Zoomed for the captures below.
+        await zoomKey('=');
+        await zoomKey('=');
         // 8. The marks, an opened file and the paste sheet in each theme.
         for (const theme of ['dark', 'light', 'midnight']) {
           await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);

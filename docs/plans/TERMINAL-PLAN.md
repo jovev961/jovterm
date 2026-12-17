@@ -10,7 +10,7 @@ The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9
 | T2 | File paths in output open in File Viewer at the line (`file:line:col`), folders in File Explorer | Implemented 2026-12-17; WSL and container paths planned |
 | T3 | Paste check: confirm multi-line pastes and show the lines first | Implemented 2026-12-17 |
 | T4 | Type in several panes at once (broadcast input to chosen panes of a tab) | Planned |
-| T5 | Terminal settings: scrollback length, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths | Planned |
+| T5 | Terminal settings: scrollback length, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths | Implemented 2026-12-17 |
 | T6 | Keyboard hints: label hashes, paths, URLs and IP addresses on screen and copy one by its label | Planned |
 | T7 | WebGL renderer and inline images (sixel, iTerm2) as options | Planned; needs benchmarks first |
 | K1 | Shortcut registry: every app shortcut gets an action id, a default chord and a scope | Planned |
@@ -69,10 +69,15 @@ Without bracketed paste (Windows PowerShell 5.1, cmd, older bash) a shell runs e
 
 The sheet (`src/renderer/core/terminal-paste.js`, `#paste-dialog`) names the shell, lists the lines numbered (at most 200 lines of 400 characters, then a count), shows control characters as visible symbols in `--danger`, and offers Cancel, Paste as One Line (Paste Without Running for a single line) and Paste. Joining drops trailing line breaks and empty lines and removes the shell's continuation character at a line end (`` ` `` PowerShell, `^` cmd, `\` elsewhere and over SSH or in containers). Settings → Terminal → Confirm multi-line paste turns it off (`pasteCheck`, default on). A paste chosen after its terminal closed is dropped.
 
-## T4–T7
+## T5 · Terminal settings (implemented 2026-12-17)
+
+- **Scrollback.** Settings → Terminal → Scrollback (`scrollback`, 1000–100 000 in steps of 1000, default 4000; anything else on load falls back to 4000). `terminalOptions()` carries it, so a change reaches open terminals and Serial blocks at once; lowering it trims their history. xterm keeps 12 bytes per cell, so 10 000 lines at 120 columns hold about 14 MB of cell data per terminal (calculated, not measured). The benchmark keeps the default.
+- **Per-pane zoom.** Ctrl+= / Ctrl+- / Ctrl+0 (⌘ on macOS, also with Shift and on the numeric keypad) change the focused terminal or Serial block by one pixel per step, between 6 and 48 px, and reset it. The step is kept per xterm instance (`terminalZoom`, a `WeakMap` in `renderer.js`) and never saved, so it ends with the block and a restored layout starts at 100%. It follows later font size changes as an offset. A zoomed block shows its size (`113%`) as a text button at the start of its header tools; clicking it resets. These chords no longer reach the program in the terminal (Ctrl+- would send ^_), as in Windows Terminal and VS Code. Palette: Terminal: Zoom In, Zoom Out, Reset Zoom.
+- **Wide characters.** `@xterm/addon-unicode11` is loaded in every terminal and Serial block (`setUnicodeWidths`), so emoji and East Asian characters take two cells, as ConPTY and current shells count them. Settings → Terminal → Wide characters (`unicode11`, on by default) switches back to Unicode 6 widths for an older program whose cursor drifts. The phone page receives the choice with the terminal's look and loads the same addon, so shared screens line up.
+
+## T4, T6, T7
 
 - **T4 Broadcast.** A tab action "Type in Several Blocks…" picks terminals of the tab; input to the focused one is copied to the others until stopped. Chosen blocks show an accent header rule. Never across tabs.
-- **T5 Settings.** Scrollback in Settings → Terminal (1000–100 000, default 4000, bounded by the memory budget in `../PERFORMANCE.md`). Per-pane zoom that resets with the pane. The xterm Unicode 11 addon so emoji and wide symbols take two cells.
 - **T6 Keyboard hints.** A key labels matches on screen (Git hashes, paths, URLs, IP addresses, numbers); typing a label copies the match, Shift opens it.
 - **T7 Renderer and images.** The WebGL addon and the image addon are optional and off by default until the benchmark shows their cost.
 

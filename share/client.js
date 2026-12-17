@@ -155,7 +155,16 @@ function applyLook(next = look) {
       backdrop.replaceChildren(image);
     }
   }
-  if (term) term.options.theme = terminalTheme();
+  if (term) {
+    term.options.theme = terminalTheme();
+    setWidths();
+  }
+}
+
+// Wide characters take the cells the desktop gives them (Unicode 11 unless turned off there).
+function setWidths() {
+  const version = look?.unicode === '6' ? '6' : '11';
+  if (term && term.unicode.activeVersion !== version) term.unicode.activeVersion = version;
 }
 
 // A background video plays only while the page is visible.
@@ -199,7 +208,11 @@ function openShare(share) {
   term = new Terminal({
     cols: share.cols, rows: share.rows, fontSize, scrollback: 2000, cursorBlink: false,
     fontFamily: 'ui-monospace, Menlo, "JovTerm Symbols", monospace', theme: terminalTheme(), disableStdin: true, allowTransparency: true,
+    // Unicode widths are a proposed xterm API.
+    allowProposedApi: true,
   });
+  term.loadAddon(new Unicode11Addon.Unicode11Addon());
+  setWidths();
   term.open($('screen'));
   $('screen').scrollTop = 0;
   term.onScroll(updateLatest);
