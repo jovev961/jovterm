@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data: jov-media:; media-src jov-media:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src data: jov-media:; media-src jov-media:">
 <title>JovTerm</title>
 <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="style.css">
@@ -282,7 +282,7 @@
   </header>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="Settings categories">
-      <button data-settings="appearance">Appearance</button><button data-settings="widgetbar">Widget bar</button><button data-settings="terminal">Terminal</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
+      <button data-settings="appearance">Appearance</button><button data-settings="widgetbar">Widget bar</button><button data-settings="terminal">Terminal</button><button data-settings="editor">Editor</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
     </nav>
     <div class="settings-content">
       <section data-setting-page="appearance"><h3>Appearance</h3>
@@ -321,6 +321,10 @@
         <label><span>Desktop notifications<small>When a block needs attention and is out of sight or the window is in the background. Tabs and workspaces always show a badge.</small></span><input id="notify-desktop" name="notify-desktop" type="checkbox" role="switch"></label>
         <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
         <label><span>Long commands<small>Notify when a command at the prompt runs at least this long, in shells that report their folder at each prompt.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
+      </section>
+      <section data-setting-page="editor" hidden><h3>Editor</h3>
+        <label><span>Code intelligence<small>Completion, hover and error checks for JavaScript, TypeScript, JSON, CSS and HTML within the open file. Starts a background worker for each language while such a file is open.</small></span><input id="editor-intelligence" name="editor-intelligence" type="checkbox" role="switch"></label>
+        <label><span>Minimap<small>A small overview of the file beside the scroll bar.</small></span><input id="editor-minimap" name="editor-minimap" type="checkbox" role="switch"></label>
       </section>
       <section data-setting-page="connections" hidden><h3>Library</h3>
         <div class="setting-row"><span>Projects<small>Folders with their own commands, snippets and workspaces.</small></span><span class="setting-controls"><span class="library-count" id="library-count-projects"></span><button id="settings-projects" type="button" aria-label="Manage projects">Manage…</button></span></div>
@@ -364,6 +368,7 @@
 <script src="core/commands.js" defer></script>
 <script src="core/projects.js" defer></script>
 <script src="widgets/monitoring.js" defer></script>
+<script src="widgets/file-editor.js" defer></script>
 <script src="widgets/file-widgets.js" defer></script>
 <script src="widgets/git/git-diff.js" defer></script>
 <script src="widgets/git/git-diff-view.js" defer></script>

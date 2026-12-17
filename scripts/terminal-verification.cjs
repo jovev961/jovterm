@@ -156,7 +156,7 @@ const windows = process.platform === 'win32';
         assert.match(asked[0].message, /Open this file in File Viewer/);
         assert.ok(asked[0].detail.startsWith(await fs.realpath(path.join(project, 'src', 'app.js'))), asked[0].detail);
         await until('viewerPane.textContent.includes("Line 12, column 3")');
-        assert.equal(await js('window.getSelection().toString()'), 'line 12 of app.js');
+        assert.equal(await js('fileEditorFor(viewerPane).selectionText()'), 'line 12 of app.js');
         await shot('terminal-path-viewer-dark');
         // The viewer narrowed the terminal and its long prompts rewrapped: every mark is still on the first
         // row of its prompt.
@@ -177,7 +177,7 @@ const windows = process.platform === 'win32';
         await ctrlClick('shellPane', 'src/app.js:30');
         await until('viewerPane.textContent.includes("Line 30")');
         assert.equal(await js(blocks('preview') + '.length'), 1);
-        assert.equal(await js('window.getSelection().toString()'), 'line 30 of app.js');
+        assert.equal(await js('fileEditorFor(viewerPane).selectionText()'), 'line 30 of app.js');
         assert.equal(asked.length, 1);
         // A folder opens in File Explorer, after its own confirmation.
         await js('focusPane(active, shellPane); void 0');

@@ -9,6 +9,7 @@ const defaults = {
   profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block',
   showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
+  editorIntelligence: false, editorMinimap: false,
   notifyDesktop: true, notifyBell: true, longCommand: 10,
   restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
 };
@@ -37,6 +38,9 @@ settings.autoUpdate = settings.autoUpdate !== false;
 settings.copyOnSelect = settings.copyOnSelect === true;
 settings.rightClickPaste = settings.rightClickPaste === true;
 settings.pasteCheck = settings.pasteCheck !== false;
+// Code intelligence starts language workers, so it stays off until turned on.
+settings.editorIntelligence = settings.editorIntelligence === true;
+settings.editorMinimap = settings.editorMinimap === true;
 // Browser blocks start a separate web process, so they stay off until turned on.
 settings.browserBlock = settings.browserBlock === true;
 settings.notifyDesktop = settings.notifyDesktop !== false;
@@ -181,6 +185,7 @@ function applySettings() {
     term.options = terminalOptions();
     if (term.element.offsetWidth) fit.fit();
   }
+  refreshFileEditors();
   window.jov.themeWindow(token('chrome'), token('fg')).catch(report);
   saveSettings();
 }
@@ -1514,6 +1519,10 @@ $('paste-check').onchange = () => {
   settings.pasteCheck = $('paste-check').checked;
   saveSettings();
 };
+for (const [id, key] of [['editor-intelligence', 'editorIntelligence'], ['editor-minimap', 'editorMinimap']]) {
+  $(id).checked = settings[key];
+  $(id).onchange = () => { settings[key] = $(id).checked; refreshFileEditors(); saveSettings(); };
+}
 $('copy-on-select').checked = settings.copyOnSelect;
 $('copy-on-select').onchange = () => {
   settings.copyOnSelect = $('copy-on-select').checked;

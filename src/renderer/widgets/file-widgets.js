@@ -1165,44 +1165,37 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const { fileParent, fileName } = filePathsFor(remote);
   const content = fileElement('div', 'widget-content file-pane file-viewer');
   const panel = widgetPanel(pane, 'Viewer settings');
-  const findBar = fileElement('div', 'widget-row file-find');
-  const field = fileInput('Find in file', 'search');
-  field.placeholder = 'Find in file…';
-  field.maxLength = 4096;
-  const replacement = fileInput('Replacement text');
-  replacement.placeholder = 'Replace with…';
-  replacement.maxLength = 4096;
   const region = fileElement('div', 'file-document');
-  const gutter = fileElement('div', 'file-gutter');
-  gutter.setAttribute('aria-hidden', 'true');
-  // Annotate: who last changed each line, beside the line numbers. Read lazily, never saved.
+  // Annotate: who last changed each line, beside the editor. Read lazily, never saved.
   const annotation = fileElement('div', 'file-annotate');
   annotation.hidden = true;
+  // Text files open in the editor (Monaco, loaded on first use); binary files show a hex dump.
+  const surface = fileElement('div', 'file-editor');
+  surface.hidden = true;
   const reading = fileElement('pre', 'file-source preview-content');
   reading.tabIndex = 0;
-  const editor = fileElement('textarea', 'file-source');
-  editor.setAttribute('aria-label', 'File contents');
-  editor.spellcheck = false;
-  editor.autocomplete = 'off';
-  editor.wrap = 'off';
-  editor.maxLength = 1024 * 1024;
   const rendered = fileElement('div', 'file-rendered');
   rendered.tabIndex = 0;
   const empty = widgetState();
   const status = widgetStatus();
-  region.append(annotation, gutter, reading, editor, rendered);
+  region.append(annotation, surface, reading, rendered);
   // A remote file reads once its connection is ready and checks for changes when the block is activated.
   const gate = remote && remoteFileGate(fileApi, () => { if (visible && config.path) refresh(true); }, () => {
     message = 'The connection closed. Copy unsaved edits before reconnecting.';
     showStatus();
   });
-  content.append(panel.element, findBar, region, empty.element, ...(gate ? [gate.element] : []), status.element);
+  content.append(panel.element, region, empty.element, ...(gate ? [gate.element] : []), status.element);
   pane.append(content);
 
   const watcher = remote ? { set() {} } : followFileDirectories(fileApi, () => refresh(), true);
-  const observer = new ResizeObserver(drawGutter);
+  const observer = new ResizeObserver(() => { host?.layout(); drawAnnotation(); });
   let file = initialData && ['text', 'image', 'hex'].some(key => typeof initialData[key] === 'string') ? initialData : null;
-  let draft = '';
+  // The editor host, once Monaco has loaded, and the file whose text its model holds.
+  let host = null;
+  let documentFile = null;
+  let settingDocument = false;
+  let loadingEditor = false;
+  let editorError = '';
   let viewing = 'read';
   let visible = false;
   let follow = false;
@@ -1212,67 +1205,40 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   let queued = false;
   let queuedDiscard = false;
   let generation = 0;
-  let lineCount = 0;
-  let findOffset = 0;
   let message = '';
   let annotate = false;
   let blame = null;
   let blameTicket = 0;
   let blameLoading = false;
-  if (file?.text !== undefined) draft = file.text.replace(/\r\n/g, '\n');
   // A line to show once the text is on screen, as { line, column } (from a file path in a terminal).
   let pendingLine = Number.isSafeInteger(initialData?.line) && initialData.line > 0
     ? { line: initialData.line, column: Number.isSafeInteger(initialData.column) && initialData.column > 0 ? initialData.column : 1 } : undefined;
 
   function dirty() { return dirtyFilePanes.has(pane); }
+  function isText() { return typeof file?.text === 'string'; }
 
-  // Selects a line and scrolls it to a third of the way down. A preview that starts part-way through a
-  // large file (its `offset`) has no line numbers to go to.
+  // The text being edited, with \n line ends: the editor's when it holds this file, else the file's.
+  function currentText() {
+    if (host && documentFile === file) return host.value();
+    return file?.text?.replace(/\r\n/g, '\n') ?? '';
+  }
+
+  // Selects a line and scrolls it into view. A preview that starts part-way through a large file
+  // (its `offset`) has no line numbers to go to.
   function goToLine({ line, column = 1 }) {
-    if (typeof file?.text !== 'string' || file.offset) {
+    if (!isText() || file.offset) {
       message = file?.offset ? 'Line ' + fileNumber.format(line) + ' is outside this preview.' : message;
       showStatus();
       return;
     }
-    let start = 0;
-    for (let current = 1; current < line; current++) {
-      const next = draft.indexOf('\n', start);
-      if (next < 0) {
-        message = 'The file has ' + fileNumber.format(current) + (current === 1 ? ' line.' : ' lines.');
-        showStatus();
-        return;
-      }
-      start = next + 1;
+    if (viewing !== 'read') setMode('read');
+    if (!host?.mounted) { pendingLine = { line, column }; return; }
+    if (!host.reveal(line)) {
+      const count = host.lineCount();
+      message = 'The file has ' + fileNumber.format(count) + (count === 1 ? ' line.' : ' lines.');
+      showStatus();
+      return;
     }
-    const lineEnd = draft.indexOf('\n', start) < 0 ? draft.length : draft.indexOf('\n', start);
-    const caret = Math.min(start + column - 1, lineEnd);
-    if (viewing === 'markdown') setMode('read');
-    if (viewing === 'edit') {
-      editor.focus();
-      editor.setSelectionRange(caret, caret);
-      editor.scrollTop = Math.max(0, (line - 1) * 20 - editor.clientHeight / 3);
-    } else {
-      const walker = document.createTreeWalker(reading, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      let offset = 0;
-      let startSet = false;
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        const end = offset + node.length;
-        if (!startSet && start <= end) { range.setStart(node, start - offset); startSet = true; }
-        if (startSet && lineEnd <= end) { range.setEnd(node, lineEnd - offset); break; }
-        offset = end;
-      }
-      if (startSet) {
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        const top = (range.getClientRects()[0] || range.getBoundingClientRect()).top;
-        reading.scrollTop += top - reading.getBoundingClientRect().top - reading.clientHeight / 3;
-      }
-      reading.focus({ preventScroll: true });
-    }
-    findOffset = caret;
     message = 'Line ' + fileNumber.format(line) + (column > 1 ? ', column ' + fileNumber.format(column) : '');
     showStatus();
   }
@@ -1280,14 +1246,19 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   function documentInfo() {
     return [fileNumber.format(file.size) + ' B', file.encoding,
       file.truncated ? (file.offset ? 'Last 256 KiB' : file.hex ? 'First 8 KiB' : 'First 256 KiB') : '',
+      isText() && fileReadOnlyReason(file, follow) ? 'Read only' : '',
       dirty() ? 'Unsaved changes' : '', stale ? 'Changed on disk' : '', message].filter(Boolean).join(' · ');
   }
 
   function showStatus() {
     saveButton.disabled = !dirty() || saving || stale;
     if (file) {
-      empty.hide();
-      const routine = !message || message === 'Saving…' || message === 'Saved' || /^(Match at|No matches)/.test(message);
+      if (isText() && !host && editorError) {
+        empty.show({ symbol: 'warning', tone: 'error', title: 'The editor could not open', detail: editorError,
+          actions: [button('Try Again', () => { editorError = ''; render(); }), button('Copy Text', copyText)] });
+      } else if (isText() && !host) empty.show({ symbol: 'file', tone: 'loading', title: 'Opening ' + file.name + '…' });
+      else empty.hide();
+      const routine = !message || message === 'Saving…' || message === 'Saved' || /^Line /.test(message);
       status.set(documentInfo(), stale || !routine ? 'notice' : 'info');
       return;
     }
@@ -1300,53 +1271,40 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     else empty.show({ symbol: 'file', title: 'No file open', detail: 'Read, edit, search or follow a text, image or binary file.', actions: [open] });
   }
 
-  function recount() {
-    lineCount = 1;
-    for (let index = draft.indexOf('\n'); index !== -1; index = draft.indexOf('\n', index + 1)) lineCount++;
-  }
-
-  function drawGutter() {
-    if (!visible || gutter.hidden) return;
-    const source = viewing === 'edit' ? editor : reading;
-    const first = Math.floor(source.scrollTop / 20);
-    const last = Math.min(lineCount, first + Math.ceil(source.clientHeight / 20) + 1);
-    const numbers = fileElement('div');
-    numbers.style.transform = 'translateY(' + (4 - source.scrollTop % 20) + 'px)';
-    numbers.textContent = Array.from({ length: Math.max(0, last - first) }, (_, index) => first + index + 1).join('\n');
-    gutter.replaceChildren(numbers);
-    drawAnnotation(source, first, last);
-  }
-
-  // Annotate is shown in the Source view of a whole text file without unsaved edits.
+  // Annotate is shown beside the editor for a whole text file without unsaved edits.
   function annotatable() {
-    return typeof file?.text === 'string' && !file.offset && !file.truncated && !follow && viewing === 'read' && !config.wrap && !dirty() && Boolean(config.path);
+    return isText() && !file.offset && !file.truncated && !follow && viewing === 'read' && !config.wrap && !dirty() && Boolean(config.path);
   }
 
   const annotateDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
-  // One row per visible line: date and author on the first line of each run of the same commit,
-  // tinted by age within this file (newest strongest).
-  function drawAnnotation(source, first, last) {
-    if (annotation.hidden || !blame) { annotation.replaceChildren(); return; }
+  // One row per visible editor line, placed at the line's height: date and author on the first line of
+  // each run of the same commit, tinted by age within this file (newest strongest). Folded lines are skipped.
+  function drawAnnotation() {
+    if (!visible || annotation.hidden || !blame || !host?.mounted) { annotation.replaceChildren(); return; }
     annotation.classList.toggle('narrow', region.clientWidth < 520);
+    const height = host.lineHeight() + 'px';
     const rows = fileElement('div');
-    rows.style.transform = 'translateY(' + (4 - source.scrollTop % 20) + 'px)';
     const times = blame.commits.filter(commit => !commit.uncommitted && commit.time).map(commit => commit.time);
     const newest = Math.max(...times, 0);
     const oldest = Math.min(...times, newest);
-    for (let line = first; line < last; line++) {
-      const index = blame.lines[line] ?? -1;
+    let previous;
+    for (const { line, top } of host.visibleLines()) {
+      const index = blame.lines[line - 1] ?? -1;
       const commit = blame.commits[index];
       const row = fileElement('div', 'file-annotate-row');
+      row.style.top = top + 'px';
+      row.style.height = row.style.lineHeight = height;
       if (commit) {
         const age = commit.uncommitted ? 'new' : String(newest === oldest ? 0 : Math.round(4 * (newest - commit.time) / (newest - oldest)));
         row.dataset.age = age;
-        if (line === first || blame.lines[line - 1] !== index) {
+        if (previous === undefined || blame.lines[line - 2] !== index) {
           row.append(uiElement('span', 'file-annotate-date', commit.uncommitted ? '' : annotateDate.format(commit.time)), uiElement('span', 'file-annotate-author', commit.author));
         }
         row.title = commit.uncommitted ? 'Not committed yet' : [commit.hash.slice(0, 8) + ' · ' + commit.author, annotateDate.format(commit.time), commit.summary].join('\n');
         if (!commit.uncommitted) row.onclick = () => dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history', hash: commit.hash });
       }
+      previous = line;
       rows.append(row);
     }
     annotation.replaceChildren(rows);
@@ -1354,10 +1312,15 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
 
   function syncAnnotation() {
     const on = annotate && annotatable();
-    annotateButton.hidden = Boolean(remote) || typeof file?.text !== 'string' || Boolean(file.offset) || file.truncated;
+    annotateButton.hidden = Boolean(remote) || !isText() || Boolean(file.offset) || file.truncated;
     annotateButton.setAttribute('aria-pressed', String(annotate));
-    annotation.hidden = !on || !blame;
+    const hidden = !on || !blame;
+    if (annotation.hidden !== hidden) {
+      annotation.hidden = hidden;
+      host?.layout();
+    }
     if (on && !blame && !blameLoading) loadBlame();
+    drawAnnotation();
   }
 
   async function loadBlame() {
@@ -1372,7 +1335,6 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       blame = next;
       message = '';
       syncAnnotation();
-      drawGutter();
       showStatus();
     } catch (error) {
       if (ticket !== blameTicket || !visible) return;
@@ -1389,7 +1351,10 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     blameTicket++;
     blameLoading = false;
     blame = null;
-    annotation.hidden = true;
+    if (!annotation.hidden) {
+      annotation.hidden = true;
+      host?.layout();
+    }
     annotation.replaceChildren();
   }
 
@@ -1405,44 +1370,71 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     }
     if (!annotate) { dropBlame(); if (message === 'Reading annotations…') message = ''; showStatus(); }
     syncAnnotation();
-    drawGutter();
   }
 
-  function updateDraft(value) {
-    draft = value;
-    if (draft === file?.text?.replace(/\r\n/g, '\n')) dirtyFilePanes.delete(pane);
-    else { dirtyFilePanes.add(pane); if (blame) dropBlame(); }
-    message = '';
-    recount();
-    drawGutter();
+  // After each edit in the editor. Undoing back to the saved text counts as clean.
+  function edited() {
+    if (settingDocument) return;
+    if (host.isDirty()) {
+      dirtyFilePanes.add(pane);
+      if (blame) dropBlame();
+    } else dirtyFilePanes.delete(pane);
+    if (message && !stale) message = '';
+    syncAnnotation();
     showStatus();
   }
 
   function setMode(mode) {
     viewing = mode;
     render();
-    (mode === 'edit' ? editor : mode === 'read' ? reading : rendered).focus();
+    if (mode === 'read') host?.focus();
+    else rendered.focus();
+  }
+
+  function openEditor() {
+    if (loadingEditor || editorError) return;
+    loadingEditor = true;
+    loadMonaco().then(() => {
+      if (signal.aborted || host) return;
+      host = createFileEditorHost({ pane, onChange: edited, onSave: save, onView: drawAnnotation });
+      render();
+    }, error => {
+      if (signal.aborted) return;
+      editorError = errorText(error);
+      showStatus();
+    }).finally(() => { loadingEditor = false; });
+  }
+
+  // Puts the file's text in the editor, shows it and applies the viewer's options.
+  function syncEditor() {
+    if (documentFile !== file) {
+      settingDocument = true;
+      try {
+        host.setDocument(file.text.replace(/\r\n/g, '\n'), file.name, documentFile?.path === file.path);
+      } finally { settingDocument = false; }
+      documentFile = file;
+    }
+    const reason = fileReadOnlyReason(file, follow);
+    host.configure({ readOnly: Boolean(reason), readOnlyMessage: reason, wrap: config.wrap, lineNumbers: !file.offset });
+    host.mount(surface);
+    host.layout();
+    if (follow) host.revealEnd();
   }
 
   function render() {
     if (!visible) return;
-    const text = typeof file?.text === 'string';
+    const text = isText();
     const markdown = text && /\.(md|markdown)$/i.test(file.name);
-    const modes = [[readButton, 'read', text], [markdownButton, 'markdown', markdown], [editButton, 'edit', file?.editable && !follow]];
-    const choices = modes.filter(([, , available]) => available).length;
-    for (const [control, mode, available] of modes) {
-      control.hidden = !available || choices < 2;
-      control.setAttribute('aria-pressed', String(viewing === mode));
-    }
+    if (!markdown) viewing = 'read';
+    readButton.hidden = markdownButton.hidden = !markdown;
+    readButton.setAttribute('aria-pressed', String(viewing === 'read'));
+    markdownButton.setAttribute('aria-pressed', String(viewing === 'markdown'));
     formatButton.hidden = !file?.editable || follow || !/\.(json|xml)$/i.test(file.name);
     followSwitch.hidden = copyButton.hidden = wrapSwitch.hidden = !text;
     followSwitch.input.checked = follow;
     wrapSwitch.input.checked = config.wrap;
-    saveButton.hidden = !file?.editable || (viewing !== 'edit' && !dirty());
+    saveButton.hidden = !file?.editable || follow;
     findButton.hidden = !text;
-    if (!text) findBar.hidden = true;
-    findButton.setAttribute('aria-pressed', String(!findBar.hidden));
-    replaceButton.hidden = replacement.hidden = !file?.editable;
     reloadButton.hidden = openWithButton.hidden = revealButton.hidden = !config.path;
     // Local-only tools: the native picker, Git, Windows shell actions and change following.
     // Git history works over SSH through the Git block; annotate does not yet.
@@ -1450,11 +1442,9 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     panel.button.hidden = !file;
     if (!file) panel.close();
     region.hidden = !file;
-    editor.hidden = !text || viewing !== 'edit';
-    reading.hidden = !(file?.hex !== undefined) && (!text || viewing !== 'read');
+    surface.hidden = !text || !host || viewing !== 'read';
+    reading.hidden = file?.hex === undefined;
     rendered.hidden = !file?.image && (!markdown || viewing !== 'markdown');
-    gutter.hidden = !text || (viewing === 'read' && config.wrap) || viewing === 'markdown' || Boolean(file.offset);
-    reading.classList.toggle('wrap', config.wrap && text);
     rendered.replaceChildren();
     reading.replaceChildren();
     if (!file) { syncAnnotation(); showStatus(); return; }
@@ -1473,20 +1463,14 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
         lines.push(offset.toString(16).padStart(8, '0') + '  ' + row.join(' ').padEnd(47) + '  ' + ascii);
       }
       reading.textContent = lines.join('\n');
-    } else if (viewing === 'markdown' && markdown) {
-      renderFileMarkdown(rendered, draft);
-    } else if (viewing === 'edit') {
-      if (editor.value !== draft) editor.value = draft;
-    } else {
-      if (/\.(?:js|cjs|ts|jsx|tsx|json|xml|html|css|py|ps1|sh|go|rs|java|cpp|c|h|rb|ya?ml)$/i.test(file.name)) highlightFileSource(reading, draft);
-      else reading.textContent = draft;
-      if (follow) reading.scrollTop = reading.scrollHeight;
+    } else if (text) {
+      if (host) syncEditor();
+      else openEditor();
+      if (viewing === 'markdown') renderFileMarkdown(rendered, currentText());
     }
-    recount();
     syncAnnotation();
-    drawGutter();
     showStatus();
-    if (pendingLine && typeof file.text === 'string') {
+    if (pendingLine && text && host?.mounted) {
       const target = pendingLine;
       pendingLine = undefined;
       requestAnimationFrame(() => { if (visible) goToLine(target); });
@@ -1496,7 +1480,6 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   function apply(next) {
     dropBlame();
     file = next;
-    draft = next.text?.replace(/\r\n/g, '\n') ?? '';
     stale = false;
     dirtyFilePanes.delete(pane);
     config.path = next.path;
@@ -1520,7 +1503,6 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       if ((dirty() && !discard) || saving) {
         if (changed) { stale = true; showStatus(); }
       } else if (force || changed || stale) {
-        if (!next.editable && viewing === 'edit') viewing = 'read';
         apply(next);
       }
     } catch (error) {
@@ -1557,8 +1539,10 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   }
 
   async function save() {
-    if (!dirty() || !file?.editable || saving || stale) return;
-    const snapshot = draft;
+    if (!dirty() || !file?.editable || saving || stale || follow || !host || documentFile !== file) return;
+    if (host.length() > 1024 * 1024) { message = 'The text exceeds 1 MiB and cannot be saved.'; showStatus(); return; }
+    const snapshot = host.value();
+    const version = host.version();
     const current = file;
     saving = true;
     message = 'Saving…';
@@ -1567,8 +1551,12 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       const text = current.eol === 'crlf' ? snapshot.replaceAll('\n', '\r\n') : snapshot;
       const result = await fileApi.fsWrite(current.path, text, current.revision, current.encoding);
       file = { ...current, ...result, text };
+      // The editor already holds this text, plus anything typed while saving.
+      if (documentFile === current) documentFile = file;
+      host.markSaved(version);
       dropBlame();
-      updateDraft(draft);
+      if (host.isDirty()) dirtyFilePanes.add(pane);
+      else dirtyFilePanes.delete(pane);
       message = 'Saved';
       syncAnnotation();
     } catch (error) { message = errorText(error); }
@@ -1579,46 +1567,17 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     }
   }
 
-  function find() {
-    const query = field.value;
-    if (!query || !file?.text && !draft) return;
-    const start = draft.indexOf(query, findOffset);
-    const index = start < 0 ? draft.indexOf(query) : start;
-    if (index >= 0) {
-      findOffset = index + query.length;
-      if (viewing === 'edit') {
-        editor.focus();
-        editor.setSelectionRange(index, index + query.length);
-        editor.scrollTop = (draft.slice(0, index).split('\n').length - 1) * 20;
-      } else {
-        if (viewing !== 'read') setMode('read');
-        const walker = document.createTreeWalker(reading, NodeFilter.SHOW_TEXT);
-        const range = document.createRange();
-        let offset = 0;
-        let startSet = false;
-        while (walker.nextNode()) {
-          const node = walker.currentNode;
-          const end = offset + node.length;
-          if (!startSet && index < end) { range.setStart(node, index - offset); startSet = true; }
-          if (startSet && findOffset <= end) { range.setEnd(node, findOffset - offset); break; }
-          offset = end;
-        }
-        if (startSet) {
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(range);
-          reading.scrollTop += range.getBoundingClientRect().top - reading.getBoundingClientRect().top;
-        }
-      }
-    }
-    message = index >= 0 ? 'Match at character ' + fileNumber.format(index + 1) : 'No matches';
-    showStatus();
+  function copyText() { fileApi.writeClipboard(currentText()).catch(report); }
+
+  function openFind() {
+    if (!isText()) return;
+    if (viewing !== 'read') setMode('read');
+    host?.find();
   }
 
   const openButton = toolButton('open', 'Open file…', pick);
   const readButton = toolButton('source', 'Source', () => setMode('read'), true);
   const markdownButton = toolButton('markdownLine', 'Rendered Markdown', () => setMode('markdown'), false);
-  const editButton = toolButton('edit', 'Edit', () => setMode('edit'), false);
   const saveButton = toolButton('save', 'Save (Ctrl+S)', save);
   const annotateButton = toolButton('annotate', 'Annotate with Git blame', toggleAnnotate, false);
   const revealButton = button('Show in ' + fileManagerName, () => { if (config.path) fileApi.fsReveal(config.path).catch(report); });
@@ -1626,14 +1585,15 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const historyButton = button('Show Git History', () => { if (config.path) dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history', ...(remote ? { remote } : {}) }); });
   const formatButton = button('Format', () => {
     try {
-      const next = /\.json$/i.test(file.name) ? formatFileJson(draft) : formatFileXml(draft);
+      if (!host || !file?.editable || follow) return;
+      const next = /\.json$/i.test(file.name) ? formatFileJson(currentText()) : formatFileXml(currentText());
       if (next.length > 1024 * 1024) throw new Error('Formatted text exceeds 1 MiB.');
-      updateDraft(next);
-      setMode('edit');
+      setMode('read');
+      host.replaceText(next);
     } catch (error) { message = errorText(error); showStatus(); }
   }, 'Format JSON or XML');
-  const copyButton = button('Copy Text', () => fileApi.writeClipboard(draft).catch(report));
-  const wrapSwitch = uiSwitch('Wrap lines', config.wrap, value => { config.wrap = value; render(); layoutChanged(); }, 'Applies to the Source view.');
+  const copyButton = button('Copy Text', copyText);
+  const wrapSwitch = uiSwitch('Wrap lines', config.wrap, value => { config.wrap = value; render(); layoutChanged(); }, 'Long lines continue on the next row.');
   const followSwitch = uiSwitch('Follow end of file', false, value => {
     if (value && dirty()) {
       followSwitch.input.checked = false;
@@ -1653,55 +1613,21 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       refresh(true, true);
     } catch (error) { message = errorText(error); showStatus(); }
   }, 'Reload from disk');
-  const nextButton = button('Next', find);
-  const replaceButton = button('Replace All', () => {
-    if (!file?.editable || !field.value) return;
-    const query = field.value;
-    const value = replacement.value;
-    let length = draft.length;
-    if (value.length > query.length) {
-      for (let index = draft.indexOf(query); index >= 0; index = draft.indexOf(query, index + query.length)) {
-        length += value.length - query.length;
-        if (length > 1024 * 1024) { message = 'Replacement would exceed 1 MiB.'; showStatus(); return; }
-      }
-    }
-    updateDraft(draft.replaceAll(query, () => value));
-    setMode('edit');
-  });
-  function toggleFind() {
-    findBar.hidden = !findBar.hidden;
-    findButton.setAttribute('aria-pressed', String(!findBar.hidden));
-    if (!findBar.hidden) {
-      replaceButton.hidden = replacement.hidden = !file?.editable;
-      field.focus();
-    }
-  }
-  const findButton = toolButton('search', 'Find (Ctrl+F)', toggleFind, false);
-  const closeFind = toolButton('close', 'Close find (Escape)', () => { toggleFind(); focusDocument(); });
-  paneTools(pane).append(openButton, readButton, markdownButton, editButton, saveButton, annotateButton, findButton, panel.button);
+  const findButton = toolButton('search', 'Find and Replace (Ctrl+F)', openFind);
+  paneTools(pane).append(openButton, readButton, markdownButton, saveButton, annotateButton, findButton, panel.button);
   panel.element.append(wrapSwitch, followSwitch, uiActions(reloadButton, formatButton, copyButton, historyButton),
     uiActions(openWithButton, revealButton));
   pane.addEventListener('file-annotate', () => { if (file && !annotateButton.hidden) toggleAnnotate(); });
-  findBar.append(icon('search'), field, nextButton, replacement, replaceButton, closeFind);
-  findBar.hidden = true;
-  field.oninput = () => { findOffset = 0; };
-  field.onkeydown = event => {
-    if (event.key === 'Enter') find();
-    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); toggleFind(); focusDocument(); }
-  };
-  replacement.onkeydown = field.onkeydown;
   function focusDocument() {
-    (file ? (viewing === 'edit' ? editor : reading.hidden ? rendered : reading) : empty).focus();
+    if (file && isText() && host?.mounted && viewing === 'read') host.focus();
+    else (file && !(isText() && !host) ? (reading.hidden ? rendered : reading) : empty).focus();
   }
-  editor.oninput = () => updateDraft(editor.value);
-  editor.onscroll = reading.onscroll = drawGutter;
+  // Ctrl+S and Ctrl+F outside the editor (the rendered Markdown); inside it the editor handles both.
   content.onkeydown = event => {
     if (!primaryKey(event) || event.altKey || event.shiftKey) return;
     if (event.key.toLowerCase() === 's') save();
-    else if (event.key.toLowerCase() === 'f' && file?.text !== undefined) {
-      if (findBar.hidden) toggleFind();
-      else field.focus();
-    } else return;
+    else if (event.key.toLowerCase() === 'f' && isText()) openFind();
+    else return;
     event.preventDefault();
     event.stopPropagation();
   };
@@ -1714,6 +1640,8 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     watcher.set([]);
     observer.disconnect();
     queued = queuedDiscard = false;
+    // The editor widget goes; its model keeps the text, undo history and unsaved edits.
+    host?.unmount();
     reading.replaceChildren();
     rendered.replaceChildren();
   }
@@ -1721,6 +1649,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     resume() {
       visible = true;
       observer.observe(region);
+      observer.observe(surface);
       render();
       if (gate && !fileApi.connected) {
         gate.open();
@@ -1732,13 +1661,18 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     },
     activate() { if (remote && visible && fileApi.connected && file) refresh(); },
     suspend,
-    dispose() { suspend(); dirtyFilePanes.delete(pane); },
+    dispose() {
+      suspend();
+      host?.dispose();
+      host = null;
+      dirtyFilePanes.delete(pane);
+    },
     focus: focusDocument,
     // Shows a line of the file, now if it is on screen or once it is.
     reveal(line, column) {
       if (!Number.isSafeInteger(line) || line < 1) return;
       const target = { line, column: Number.isSafeInteger(column) && column > 0 ? column : 1 };
-      if (visible && typeof file?.text === 'string') goToLine(target);
+      if (visible && isText() && host?.mounted) goToLine(target);
       else pendingLine = target;
     },
     path: () => config.path,
@@ -1746,4 +1680,3 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     settings: () => panel.show(),
   };
 }
-
