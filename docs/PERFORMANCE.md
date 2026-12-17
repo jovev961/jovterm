@@ -201,3 +201,18 @@ Three runs after the File Explorer rebuild passed every gate ([performance/wave/
 ## UI refresh and background media
 
 One clean run with terminals always transparent ([ui-transparent-terminals.json](../performance/wave/ui-transparent-terminals.json)) passed every gate but measured a 1123 ms burst, against 773–891 ms in `phase2-before-*`; an earlier run of the same build measured 1029 ms. Terminals therefore use a transparent canvas only while a background image or video is shown, and the default path keeps the opaque canvas. **The after-change runs for the default path are still outstanding:** later runs on 2026-12-04 overlapped heavy IDE and browser load (startup up to 1952 ms, idle CPU about 19%) and were discarded. Background media itself (image, video, blur) has not been benchmarked; measure it separately before relying on it for long sessions.
+
+## File Viewer editor (Monaco) and Code intelligence
+
+A light measurement on 2026-12-17, not the benchmark (the owner asks for benchmarks when memory looks high). Machine: Intel Core i7-1255U, 15.7 GB RAM, Windows 11 Pro build 26300, Electron 45.5.0, `monaco-editor` 0.58.0. Method: an Electron harness with a temporary profile starts the real main process with one Windows PowerShell terminal, opens File Viewers through the native picker (mocked), and samples the process-tree working set (`app.getAppMetrics()`, summed over every process, in MiB) 6 s after each step, taking the median of five samples 400 ms apart. Workers run inside the renderer process, so their memory is in its working set; nothing is counted twice. Files: `file-widgets.js` as `a.js` (about 1,700 lines), the same as `b.ts`, a 3,000-entry `c.json` and `ARCHITECTURE.md` as `d.md`. Each column is the median of three runs; "main" is the same harness on `main` (fd710c5) with the old `<pre>`/`<textarea>` viewer.
+
+| Build | Idle | 1 viewer (a.js) | 4 viewers | 4 viewers, Code intelligence on | After closing them |
+| --- | --- | --- | --- | --- | --- |
+| main (old viewer) | 405 | 440 | 503 | — | 445 |
+| Monaco editor | 393 | 491 | 536 | 764 | 463–469 after 26 s |
+
+- The first viewer costs about 50 MiB more than the old one (Monaco's code, its CSS and one editor), and each further viewer adds about 15 MiB, against about 20 MiB for the old viewer, which put the whole highlighted file in the DOM.
+- Code intelligence on with these four files adds about 230 MiB, mostly the TypeScript worker with the full DOM and ES library typings. It is off by default for this reason.
+- After the viewers close, Monaco stays loaded for the window (about 60 MiB over idle once garbage collection has run; the first sample 6 s after closing reads 704 MiB when intelligence had been on, 478 MiB when not). Turning intelligence off stops the JSON, JavaScript and TypeScript workers, checked by counting `Worker` construction and `terminate` calls in the page; the shared editor worker stops when the last viewer closes.
+- Installer (`electron-builder --win nsis`, built from this branch and from `main` on the same machine): 132.4 MB against 129.4 MB, +3.0 MB. The packaged app holds 15 MB of Monaco (`min/` without translations; `esm/`, `dev/` and the bundled-only dependencies are excluded in `build.files`).
+- Not measured: startup time (Monaco is not loaded at startup, so it is unchanged by design), typing latency in the editor, and macOS.

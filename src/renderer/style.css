@@ -26,7 +26,7 @@
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
   --sheet-foot: color-mix(in srgb, var(--chrome) 30%, var(--surface));
   --side: color-mix(in srgb, var(--chrome) 22%, var(--surface));
-  --pane-alpha: 100%; --backdrop-dim: 0%;
+  --pane-alpha: 100%; --terminal-alpha: 100%; --backdrop-dim: 0%;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px;
   --radius: 5px; --block-radius: 8px; --dialog-radius: 10px; --gap: 5px;
   --title-height: 40px; --bar-width: 58px; --pane-height: 30px; --status-height: 27px;
@@ -669,34 +669,22 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .file-entry.tree { grid-template-columns: minmax(0, 1fr); }
 .file-entry.tree > :not(:first-child) { display: none; }
 .file-document { display: flex; flex: 1; overflow: hidden; min-height: 0; }
-.file-source, .file-gutter {
-  margin: 0;
-  font: 12px/20px var(--mono);
-  font-variant-numeric: tabular-nums;
-  tab-size: 4;
-}
-.file-gutter {
-  white-space: pre;
-  flex: none;
-  min-width: 4ch;
-  padding-inline: 4px 6px;
-  overflow: hidden;
-  text-align: right;
-  color: var(--muted);
-  border-right: 1px solid var(--edge);
-}
+/* Hex dumps of binary files. Text files use the editor below. */
 .file-source {
   flex: 1;
   overflow: auto;
   min-width: 0;
-  border: 0;
-  border-radius: 0;
+  margin: 0;
   padding: 4px 8px;
+  font: 12px/20px var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--fg);
   background: var(--bg);
-  resize: none;
 }
-.file-source.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The editor (Monaco) fills the block; its colors come from the theme tokens in file-editor.js. */
+.file-editor { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.file-editor .monaco-editor .find-widget { border-radius: 0 0 var(--radius) var(--radius); }
+.monaco-editor .monaco-hover, .monaco-editor .suggest-widget, .monaco-menu-container { border-radius: var(--radius); }
 /* Annotate: last change per line, tinted by age within the file (newest strongest). */
 .file-viewer {
   --annotate-0: color-mix(in srgb, var(--accent) 24%, transparent);
@@ -706,10 +694,10 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
   --annotate-4: transparent;
   --annotate-new: color-mix(in srgb, var(--ansi-green) 20%, transparent);
 }
-.file-annotate { flex: none; width: 26ch; overflow: hidden; border-right: 1px solid var(--edge); font-size: 11px; line-height: 20px; color: var(--muted); }
+.file-annotate { position: relative; flex: none; width: 26ch; overflow: hidden; border-right: 1px solid var(--edge); font-size: 11px; color: var(--muted); }
 .file-annotate.narrow { width: 11ch; }
 .file-annotate.narrow .file-annotate-author { display: none; }
-.file-annotate-row { display: flex; gap: 6px; height: 20px; padding-inline: 6px; white-space: nowrap; cursor: pointer; }
+.file-annotate-row { position: absolute; left: 0; right: 0; display: flex; gap: 6px; padding-inline: 6px; white-space: nowrap; cursor: pointer; }
 .file-annotate-row:hover { color: var(--fg); background: var(--hover); }
 .file-annotate-row[data-age="0"] { background: var(--annotate-0); }
 .file-annotate-row[data-age="1"] { background: var(--annotate-1); }
@@ -761,12 +749,17 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 :root[data-backdrop] body { background: transparent; }
 :root[data-backdrop] .page, :root[data-backdrop] .page:not([data-background]) { background: color-mix(in srgb, var(--tint, transparent) 20%, transparent); }
 :root[data-backdrop] :is(.widget-bar, #status-bar, .tab-strip) { background: color-mix(in srgb, var(--chrome) 62%, transparent); }
-:root[data-backdrop] { --pane-fill: color-mix(in srgb, var(--bg) var(--pane-alpha), transparent); --pane-fill-raised: color-mix(in srgb, var(--bg) max(var(--pane-alpha), 92%), transparent); }
+:root[data-backdrop] { --theme-bg: var(--bg); --pane-fill: color-mix(in srgb, var(--bg) var(--pane-alpha), transparent); --pane-fill-raised: color-mix(in srgb, var(--bg) max(var(--pane-alpha), 92%), transparent); }
 :root[data-backdrop] .pane { --bg: transparent; --panel: color-mix(in srgb, var(--fg) 4%, transparent); background: var(--pane-fill); }
 :root[data-backdrop][data-blur] .pane { backdrop-filter: blur(18px) saturate(1.15); }
 :root[data-backdrop] .page .pane.magnified { background: var(--pane-fill-raised); }
-/* A terminal color scheme tints the block like the theme does, so the image still shows through. */
-:root[data-backdrop] .terminal { background: color-mix(in srgb, var(--terminal-bg, transparent) var(--pane-alpha), transparent); }
+/* A terminal block has one fill under its text: the scheme's background (or the theme's) at the terminal's
+   own alpha, which is raised separately when the scheme's text needs it. Its header keeps the theme fill. */
+:root[data-backdrop] .page .pane:has(> .terminal) { background: transparent; }
+:root[data-backdrop] .pane:has(> .terminal) > .pane-bar { background: linear-gradient(color-mix(in srgb, var(--tint, transparent) 9%, transparent), color-mix(in srgb, var(--tint, transparent) 9%, transparent)), var(--pane-fill); }
+:root[data-backdrop] .page .pane.magnified:has(> .terminal) > .pane-bar { background: var(--pane-fill-raised); }
+:root[data-backdrop] .pane > .terminal { background: color-mix(in srgb, var(--terminal-bg, var(--theme-bg)) var(--terminal-alpha), transparent); }
+:root[data-backdrop] .pane.magnified > .terminal { background: color-mix(in srgb, var(--terminal-bg, var(--theme-bg)) max(var(--terminal-alpha), 92%), transparent); }
 :root[data-backdrop] .terminal .xterm .xterm-viewport { background: transparent; }
 
 /* A quiet notice for a downloaded update. It never blocks input and stays until acted on or dismissed. */

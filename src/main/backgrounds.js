@@ -121,7 +121,7 @@ function registerBackgrounds({ handle, protocol, dialog, getWindow, directory })
     if (!range) return new Response(null, { status: 416, headers: { 'content-range': 'bytes */' + info.size } });
     const headers = {
       'content-type': types[path.extname(id).slice(1)], 'content-length': String(range.end - range.start + 1),
-      'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff',
+      'accept-ranges': 'bytes', 'access-control-allow-origin': '*', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff',
     };
     if (range.partial) headers['content-range'] = 'bytes ' + range.start + '-' + range.end + '/' + info.size;
     if (info.size === 0) return new Response(null, { status: 200, headers });
@@ -136,7 +136,10 @@ registerBackgrounds.types = types;
 registerBackgrounds.byteRange = byteRange;
 registerBackgrounds.mediaKind = mediaKind;
 // Must be registered before the app is ready. `stream` lets video seek and loop through range requests.
-registerBackgrounds.privilegedScheme = { scheme, privileges: { standard: true, secure: true, stream: true } };
+// `corsEnabled` and the allow-origin header let the app window read its backgrounds' pixels to keep text
+// readable over them. The scheme is handled only in the app window's session; the Browser block's
+// partition cannot reach it.
+registerBackgrounds.privilegedScheme = { scheme, privileges: { standard: true, secure: true, stream: true, corsEnabled: true } };
 registerBackgrounds.byteRange = byteRange;
 registerBackgrounds.idPattern = idPattern;
 module.exports = registerBackgrounds;

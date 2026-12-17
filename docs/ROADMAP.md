@@ -28,7 +28,7 @@ JovTerm expands in measured increments. [PERFORMANCE.md](PERFORMANCE.md) defines
 
 ## Terminal, shortcuts and File Viewer
 
-[plans/TERMINAL-PLAN.md](plans/TERMINAL-PLAN.md) tracks terminal features (T1–T7), custom keyboard shortcuts with conflict checks (K1–K4) and making File Viewer a code editor (F0–F6). Command marks from shell integration (T1: exit codes, jump between prompts, copy a command's output) and clickable file paths with line numbers (T2) and the paste check (T3) were implemented on 2026-12-17. Broadcast input, terminal settings, keyboard hints, the optional WebGL renderer and images, custom shortcuts and the editor are planned; the editor will use Monaco, the VS Code editor (F0, decided 2026-12-17).
+[plans/TERMINAL-PLAN.md](plans/TERMINAL-PLAN.md) tracks terminal features (T1–T7), custom keyboard shortcuts with conflict checks (K1–K4) and making File Viewer a code editor (F0–F6). Command marks from shell integration (T1: exit codes, jump between prompts, copy a command's output) and clickable file paths with line numbers (T2) and the paste check (T3) were implemented on 2026-12-17. File Viewer became a code editor on 2026-12-17: Monaco, the VS Code editor, loaded on first use (F1, with Monaco's own find and replace, multi-cursor, folding and Go to Line from F2), and Code intelligence for JavaScript, TypeScript, JSON, CSS and HTML behind a setting (F5). Broadcast input, terminal settings, keyboard hints, the optional WebGL renderer and images, custom shortcuts and the remaining editor steps (F2 settings, file tabs, Git in the gutter, Markdown beside the source) are planned.
 
 ## UI tasks
 
@@ -45,7 +45,7 @@ Local Explorer and Viewer are implemented. Verification covers bounded directory
 | Widget | State | Service and default behavior |
 | --- | --- | --- |
 | Terminal | Implemented widget | Terminal sessions; launch when opened. Hidden attached shells stay live by policy. |
-| File Viewer | Implemented local widget | Bounded source, image, Markdown, and hex views, text editing, search and replace, JSON/XML formatting, log follow, and external-change checks. |
+| File Viewer | Implemented on this PC and over SFTP | Monaco editor for text files (loaded on first use, one model per block), bounded image, Markdown and hex views, find and replace, JSON/XML formatting, log follow, external-change checks, Annotate, and optional Code intelligence (Settings → Editor). |
 | File Explorer | Implemented local widget | Independent widget directory, virtualized details and lazy tree, favorites, file operations, optional terminal directory following, and leased filesystem events. |
 | SSH manager | Implemented as the SSH Hosts block, beside the dialog and connection menu | Profiles listed, filtered and edited inline; Terminal, Files and Git open on a host; open blocks per host counted from the layout; import of single-host aliases from `~/.ssh/config`. Connects only on explicit action. |
 | System Monitor | Implemented locally | Configurable groups for CPU, CPU cores, CPU hardware, memory and swap, disk, network, and GPU. Shared sampler and bounded history. Hardware availability depends on Windows counters and firmware. |

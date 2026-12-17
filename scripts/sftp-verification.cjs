@@ -239,17 +239,16 @@ require.cache[modulePath].exports = Object.assign(options => {
 
         // The Viewer opens on the same connection and saves with a revision check.
         await js(`(() => { const row = Array.from(window.ex.querySelectorAll('.file-row')).find(node => node.textContent.includes('notes.md')); row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`);
-        await until(() => js(`(window.viewer = active.page.querySelector('.pane:not(.explorer-block) .file-viewer')?.closest('.pane')) && viewer.querySelector('.file-rendered, .file-source')?.textContent.includes('Server notes')`));
+        await until(() => js(`(window.viewer = active.page.querySelector('.pane:not(.explorer-block) .file-viewer')?.closest('.pane')) && fileEditorFor(viewer)?.mounted && fileEditorFor(viewer).value().includes('Server notes')`));
         assert.equal(launched.length, 1);
         assert.deepEqual({ ...sftp.stats(), connections: undefined }, { connections: undefined, leases: 2, prompts: 0 });
         await shot('viewer-dark');
-        await js(`viewer.querySelector('[aria-label="Edit"]').click()`);
-        await js(`(() => { const editor = viewer.querySelector('textarea.file-source'); editor.value = '# Server notes\\n\\n- rotate logs\\n- renew certificate\\n- update kernel\\n'; editor.dispatchEvent(new Event('input')); })()`);
+        await js(`fileEditorFor(viewer).replaceText('# Server notes\\n\\n- rotate logs\\n- renew certificate\\n- update kernel\\n')`);
         await js(`viewer.querySelector('[aria-label="Save (Ctrl+S)"]').click()`);
         await until(async () => (await fs.readFile(path.join(home, 'notes.md'), 'utf8')).includes('update kernel'));
         await wait(1100);
         await fs.writeFile(path.join(home, 'notes.md'), 'changed by someone else\n');
-        await js(`(() => { const editor = viewer.querySelector('textarea.file-source'); editor.value += 'mine\\n'; editor.dispatchEvent(new Event('input')); })()`);
+        await js(`(host => host.replaceText(host.value() + 'mine\\n'))(fileEditorFor(viewer))`);
         await js(`viewer.querySelector('[aria-label="Save (Ctrl+S)"]').click()`);
         await until(() => js(`viewer.querySelector('.widget-status').textContent.includes('changed on the server')`));
         assert.equal(await fs.readFile(path.join(home, 'notes.md'), 'utf8'), 'changed by someone else\n');

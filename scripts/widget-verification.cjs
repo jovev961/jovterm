@@ -153,17 +153,16 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         await until('fileExplorerPane.textContent.includes("example.txt")');
         await js(`[...fileExplorerPane.querySelectorAll('.file-row')].find(row => row.getAttribute('aria-label') === 'example.txt')
           .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-        await until('active.current.querySelector(".file-source")?.textContent === "JovTerm widget verification"');
-        await action('active.current', 'Edit');
-        await js(`(() => {
-          const editor = active.current.querySelector('textarea');
-          editor.value = 'JovTerm widget verification\\nEdited';
-          editor.dispatchEvent(new Event('input'));
-        })()`);
+        await until('fileEditorFor(active.current)?.mounted && fileEditorFor(active.current).value() === "JovTerm widget verification"');
+        assert.equal(await js('fileEditorFor(active.current).model.getLanguageId()'), 'plaintext');
+        await js(`fileEditorFor(active.current).replaceText('JovTerm widget verification\\nEdited')`);
+        assert.equal(await js('dirtyFilePanes.has(active.current)'), true);
+        await js(`fileEditorFor(active.current).model.undo()`);
+        assert.equal(await js('dirtyFilePanes.has(active.current)'), false, 'undoing back to the saved text is clean');
+        await js(`fileEditorFor(active.current).model.redo()`);
         await action('active.current', 'Save (Ctrl+S)');
         await until('active.current.querySelector(".widget-status").textContent.includes("Saved")');
         assert.ok((await fs.readFile(file, 'utf8')).includes('Edited'));
-        await action('active.current', 'Source');
         await js(`active.current.querySelector('input[name="wrap-lines"]').click()`);
         await js(`(() => {
           openWorkspaces();
@@ -190,7 +189,6 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
             })()`);
             await js(`fileExplorerPane.querySelector('[aria-label="large"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
             await until('fileExplorerPane.textContent.includes("entry-0000.txt")');
-            await action('active.current', 'Edit');
           }
           for (const theme of ['dark', 'light', 'midnight']) {
             await js(`settings.theme = '${theme}'; applySettings()`);
@@ -200,17 +198,17 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         }
         assert.equal(await js(`formatFileJson(${JSON.stringify('{"count":9007199254740993}')})`), '{\n  "count": 9007199254740993\n}\n');
         assert.ok((await js('formatFileXml("<root><item>value</item></root>")')).includes('\n  <item>value</item>'));
-        await js(`(() => {
-          const editor = active.current.querySelector('textarea');
-          editor.value += '\\nUnsaved local edit';
-          editor.dispatchEvent(new Event('input'));
-        })()`);
+        await js(`(host => host.replaceText(host.value() + '\\nUnsaved local edit'))(fileEditorFor(active.current))`);
         await fs.appendFile(file, '\nExternal change');
         await until('active.current.querySelector(".widget-status").textContent.includes("Changed on disk")');
-        assert.equal(await js('active.current.querySelector("textarea").value.includes("Unsaved local edit")'), true);
+        assert.equal(await js('fileEditorFor(active.current).value().includes("Unsaved local edit")'), true);
         await action('active.current', 'Reload');
-        await until('active.current.querySelector("textarea").value.includes("External change")');
+        await until('fileEditorFor(active.current).value().includes("External change")');
+        // A hidden tab drops the editor widget but keeps the model: unsaved edits and undo survive.
+        await js(`window.keptViewer = active.current; (host => host.replaceText(host.value() + '\\nKept while hidden'))(fileEditorFor(keptViewer))`);
         await js('addTab({profile:"cmd"}); void 0');
+        await until('!fileEditorFor(keptViewer).mounted');
+        assert.equal(await js('fileEditorFor(keptViewer).value().includes("Kept while hidden") && dirtyFilePanes.has(keptViewer)'), true);
         await wait(350);
         const watcherMessages = messages.filter(name => name === 'fs:changed').length;
         await fs.writeFile(path.join(folder, 'hidden-tab.txt'), 'hidden');
@@ -218,11 +216,14 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         assert.equal(messages.filter(name => name === 'fs:changed').length, watcherMessages);
         await js('activate(savedTab)');
         await until('fileExplorerPane.textContent.includes("hidden-tab.txt")');
+        await until('fileEditorFor(keptViewer).mounted');
+        await js('fileEditorFor(keptViewer).model.undo()');
+        assert.equal(await js('fileEditorFor(keptViewer).value().includes("Kept while hidden") || dirtyFilePanes.has(keptViewer)'), false);
         await js('openWorkspace(snapshot)');
-        await until('active.current.querySelector(".file-source")?.textContent.includes("Edited")');
+        await until('fileEditorFor(active.current)?.mounted && fileEditorFor(active.current).value().includes("Edited")');
         assert.equal(await js('workspaceWidgets.get(active.current).record.type'), 'preview');
         assert.equal(await js(`active.page.querySelector('[aria-label="Show hidden files"]').getAttribute('aria-pressed')`), 'false');
-        assert.equal(await js('active.current.querySelector(".file-source").classList.contains("wrap")'), true);
+        assert.equal(await js('fileEditorFor(active.current).editor.getOption(monaco.editor.EditorOption.wordWrap)'), 'on');
         await js('closeTab(active); closeTab(savedTab)');
         assert.equal(await js('terminals.size'), 1);
         assert.equal(await js('workspaceWidgets.size'), 1);
@@ -233,7 +234,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         assert.ok(tail.text.endsWith('first tail marker\n'));
         assert.equal(await js(`jov.fsRead(${JSON.stringify(binary)}).then(file => file.hex)`), '0041ff42');
         await js(`showPreview(active, { name: 'sample.md', path: ${JSON.stringify(markdown)} }); void 0`);
-        await until('active.current.querySelector(".file-source")?.textContent.includes("Markdown fixture")');
+        await until('fileEditorFor(active.current)?.mounted && fileEditorFor(active.current).value().includes("Markdown fixture")');
         await action('active.current', 'Rendered Markdown');
         await until('active.current.querySelector(".file-rendered h1")?.textContent === "Markdown fixture"');
         assert.equal(await js('active.current.querySelector(".file-rendered strong")?.textContent'), 'Strong text');
@@ -245,9 +246,10 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         await js(`showPreview(active, { name: 'service.log', path: ${JSON.stringify(log)} }); void 0`);
         await until('active.current.querySelector(".widget-status").textContent.includes("First 256 KiB")');
         await js(`active.current.querySelector('input[name="follow-end-of-file"]').click()`);
-        await until('active.current.querySelector(".file-source").textContent.includes("first tail marker")');
+        await until('fileEditorFor(active.current).value().includes("first tail marker")');
+        assert.equal(await js('fileEditorFor(active.current).editor.getOption(monaco.editor.EditorOption.readOnly)'), true);
         await fs.appendFile(log, 'second tail marker\n');
-        await until('active.current.querySelector(".file-source").textContent.includes("second tail marker")');
+        await until('fileEditorFor(active.current).value().includes("second tail marker")');
         await js('closePane(active, active.current)');
         await js(`(() => {
           for (let index = 0; index < 12; index++) {

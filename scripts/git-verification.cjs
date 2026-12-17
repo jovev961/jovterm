@@ -911,7 +911,7 @@ let gitService;
         await shot('git-diff-branch-dark');
 
         await js(`showPreview(active, { path: ${JSON.stringify(path.join(repo, 'signin.txt'))}, name: 'signin.txt' }); 0`);
-        await until(`!!document.querySelector('.pane .file-viewer .file-source')?.textContent.includes('remember me')`, 'viewer opened');
+        await until(`!!fileEditorFor(document.querySelector('.pane .file-viewer')?.closest('.pane'))?.value().includes('remember me')`, 'viewer opened');
         await js(`window.viewerPane = document.querySelector('.file-viewer').closest('.pane'); viewerPane.querySelector('[aria-label="Annotate with Git blame"]').click()`);
         await until(`viewerPane.querySelectorAll('.file-annotate-row').length >= 2`, 'annotations');
         assert.match(await js(`viewerPane.querySelector('.file-annotate-row').title`), /Fix login/);
