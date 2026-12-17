@@ -333,8 +333,9 @@ test('a shared terminal carries its background: checked values, its file only, u
   });
   await service.enable(true);
   try {
-    assert.deepEqual(cleanLook({ media: '../secret.png', fit: 'stretch', rotate: 45, dim: 500, opacity: -3, theme: { background: 'red', foreground: '#ECEDF3', evil: '#000000' } }),
-      { media: '', kind: null, fit: 'cover', rotate: 0, dim: 80, opacity: 0, chrome: '#0d0e12', theme: { foreground: '#ecedf3' } });
+    assert.deepEqual(cleanLook({ media: '../secret.png', fit: 'stretch', rotate: 45, dim: 500, opacity: -3, theme: { background: 'red', foreground: '#ECEDF3', evil: '#000000' }, unicode: '15' }),
+      { media: '', kind: null, fit: 'cover', rotate: 0, dim: 80, opacity: 0, chrome: '#0d0e12', unicode: '11', theme: { foreground: '#ecedf3' } });
+    assert.equal(cleanLook({ unicode: '6' }).unicode, '6', 'the desktop can turn wide characters off');
     const { url } = service.pair();
     const code = /#pair=(.*)$/.exec(url)[1];
     const cookie = (await request(port, 'POST', '/api/pair', { headers: { 'X-JovTerm': '1' }, body: { code } })).headers['set-cookie'][0].split(';')[0];
@@ -345,7 +346,7 @@ test('a shared terminal carries its background: checked values, its file only, u
     const shown = viewer.events[0].data.look;
     assert.match(shown.media, new RegExp('^/api/media/' + termId + '\\?v=[0-9a-f]{12}$'));
     assert.ok(!JSON.stringify(shown).includes(media), 'the file id stays on the computer');
-    assert.deepEqual({ ...shown, media: undefined }, { media: undefined, kind: 'image', fit: 'contain', rotate: 90, dim: 20, opacity: 40, chrome: '#0d0e12', theme: { background: '#16171c', foreground: '#ecedf3' } });
+    assert.deepEqual({ ...shown, media: undefined }, { media: undefined, kind: 'image', fit: 'contain', rotate: 90, dim: 20, opacity: 40, chrome: '#0d0e12', unicode: '11', theme: { background: '#16171c', foreground: '#ecedf3' } });
     const whole = await request(port, 'GET', shown.media, { headers: { Cookie: cookie } });
     assert.equal(whole.status, 200);
     assert.equal(whole.headers['content-type'], 'image/png');

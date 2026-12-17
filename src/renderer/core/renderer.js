@@ -6,7 +6,7 @@ let active;
 const platformFonts = { win32: ['Cascadia Mono', 'Consolas', 'Cascadia Code', 'Lucida Console'], darwin: ['Menlo', 'SF Mono', 'Monaco', 'Courier New'] }[platform]
   || ['DejaVu Sans Mono', 'Liberation Mono', 'Ubuntu Mono', 'Noto Sans Mono'];
 const defaults = {
-  profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block',
+  profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block', scrollback: 4000, unicode11: true,
   showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
   editorIntelligence: false, editorMinimap: false,
@@ -27,6 +27,9 @@ if (!['', 'teal', 'violet'].includes(settings.accent)) settings.accent = default
 if (!['theme', 'dark', 'light', 'midnight'].includes(settings.appIcon)) settings.appIcon = defaults.appIcon;
 if (!Object.hasOwn(terminalSchemes, settings.terminalColors)) settings.terminalColors = defaults.terminalColors;
 if (!Number.isInteger(settings.font) || settings.font < 10 || settings.font > 32) settings.font = defaults.font;
+// Lines of history each terminal keeps. Every line costs memory, so the range is bounded (docs/PERFORMANCE.md).
+if (!Number.isInteger(settings.scrollback) || settings.scrollback < 1000 || settings.scrollback > 100000) settings.scrollback = defaults.scrollback;
+settings.unicode11 = settings.unicode11 !== false;
 settings.backgroundMedia = backgroundMediaId(settings.backgroundMedia, false) || '';
 settings.backgroundName = settings.backgroundMedia && typeof settings.backgroundName === 'string' ? settings.backgroundName.slice(0, 120) : '';
 if (!['cover', 'contain', 'center', 'tile'].includes(settings.backgroundFit)) settings.backgroundFit = defaults.backgroundFit;
@@ -137,14 +140,81 @@ function saveSettings() {
   localStorage.setItem('preferences', JSON.stringify(settings));
 }
 
-function terminalOptions() {
+// Per-pane zoom: steps in pixels over the font size setting, kept by xterm instance and never saved, so it
+// ends with the pane.
+const terminalZoom = new WeakMap();
+function terminalFontSize(term) {
+  return Math.min(48, Math.max(6, settings.font + (terminalZoom.get(term) || 0)));
+}
+
+// `term` gives a pane its own zoom; without it the options are a new terminal's.
+function terminalOptions(term) {
   return {
-    fontSize: settings.font,
+    fontSize: terminalFontSize(term),
+    scrollback: settings.scrollback,
     fontFamily: '"' + settings.fontFamily + '", ' + platformFonts.map(name => '"' + name + '"').join(', ') + ', "JovTerm Symbols", monospace',
     cursorStyle: settings.cursor,
     allowTransparency: document.documentElement.hasAttribute('data-backdrop'),
     theme: terminalTheme,
   };
+}
+
+// Unicode 11 gives emoji and wide symbols two cells, as current shells and ConPTY count them. The addon is
+// loaded once per terminal; the setting switches the active version.
+const unicodeLoaded = new WeakSet();
+function setUnicodeWidths(term) {
+  if (!unicodeLoaded.has(term)) {
+    term.loadAddon(new Unicode11Addon.Unicode11Addon());
+    unicodeLoaded.add(term);
+  }
+  const version = settings.unicode11 ? '11' : '6';
+  if (term.unicode.activeVersion !== version) term.unicode.activeVersion = version;
+}
+
+// The header chip shows a zoomed pane's size against the font setting; clicking it resets the zoom.
+const zoomChips = new WeakMap();
+function showZoomChip(pane, term) {
+  let chip = zoomChips.get(term);
+  const step = terminalZoom.get(term) || 0;
+  if (!step) {
+    chip?.remove();
+    zoomChips.delete(term);
+    return;
+  }
+  if (!chip) {
+    chip = uiElement('button', 'zoom-chip');
+    chip.type = 'button';
+    chip.dataset.icon = 'search';
+    chip.dataset.overflowOrder = '9';
+    chip.onclick = () => zoomTerminal(pane, 0);
+    zoomChips.set(term, chip);
+    paneTools(pane).prepend(chip);
+  }
+  labelZoomChip(term, chip);
+}
+function labelZoomChip(term, chip) {
+  const percent = Math.round(terminalFontSize(term) / settings.font * 100) + '%';
+  chip.textContent = percent;
+  chip.setAttribute('aria-label', 'Reset zoom (' + percent + ')');
+  chip.title = 'Text at ' + percent + '. Click or press ' + shortcutLabel('Ctrl+0') + ' to reset.';
+}
+
+// Changes the text size of one terminal block: `delta` steps it by a pixel, 0 resets it.
+function zoomTerminal(pane, delta) {
+  const entry = pane && (terminals.get(pane.dataset.id) || widgetTerminals.get(pane.dataset.id));
+  if (!entry) return false;
+  const { term, fit } = entry;
+  const before = terminalFontSize(term);
+  const step = delta ? (terminalZoom.get(term) || 0) + delta : 0;
+  const size = Math.min(48, Math.max(6, settings.font + step));
+  if (size === settings.font) terminalZoom.delete(term);
+  else terminalZoom.set(term, size - settings.font);
+  if (terminalFontSize(term) !== before) {
+    term.options.fontSize = terminalFontSize(term);
+    if (term.element?.offsetWidth) fit.fit();
+  }
+  showZoomChip(pane, term);
+  return true;
 }
 
 function applySettings() {
@@ -183,7 +253,9 @@ function applySettings() {
   renderAppIconPreview(iconTheme, iconAccent);
   queuePhoneLook();
   for (const { term, fit } of [...terminals.values(), ...widgetTerminals.values()]) {
-    term.options = terminalOptions();
+    term.options = terminalOptions(term);
+    setUnicodeWidths(term);
+    if (zoomChips.has(term)) labelZoomChip(term, zoomChips.get(term));
     if (term.element.offsetWidth) fit.fit();
   }
   refreshFileEditors();
@@ -737,14 +809,15 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   host.className = 'terminal';
   pane.append(host);
   const term = new Terminal({
-    cursorBlink: false, scrollback: 4000, ...terminalOptions(),
+    cursorBlink: false, ...terminalOptions(),
     linkHandler: { activate: openLink },
-    // Decorations (the command marks) are a proposed xterm API.
+    // Decorations (the command marks) and Unicode widths are proposed xterm APIs.
     allowProposedApi: true,
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(openLink));
+  setUnicodeWidths(term);
   term.open(host);
   const observer = new ResizeObserver(() => {
     if (host.clientWidth && host.clientHeight) fit.fit();
@@ -1541,6 +1614,17 @@ $('restore-session').onchange = () => {
 for (const [id, values] of [['workspace-icon', spaceIcons], ['workspace-color', spaceColors]]) {
   for (const [value, label] of Object.entries(values)) $(id).add(new Option(label, value));
 }
+$('scrollback').value = settings.scrollback;
+$('scrollback').onchange = () => {
+  if (!$('scrollback').value || !$('scrollback').validity.valid) $('scrollback').value = settings.scrollback;
+  settings.scrollback = Number($('scrollback').value);
+  applySettings();
+};
+$('unicode11').checked = settings.unicode11;
+$('unicode11').onchange = () => {
+  settings.unicode11 = $('unicode11').checked;
+  applySettings();
+};
 $('font').value = settings.font;
 $('font').onchange = () => {
   if (!$('font').value || !$('font').validity.valid) $('font').value = settings.font;
@@ -1733,6 +1817,17 @@ window.addEventListener('keydown', event => {
     return;
   }
   const terminal = (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term;
+  // Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on macOS) zoom the focused terminal block, with or without Shift, as in
+  // Windows Terminal and VS Code. These chords then no longer reach the program (Ctrl+- would send ^_).
+  if (primaryKey(event) && !event.altKey && terminal?.element.contains(event.target)) {
+    const zoom = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 }[event.code];
+    if (zoom !== undefined) {
+      zoomTerminal(active.current, zoom);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+  }
   // Cmd+K clears the terminal on macOS, as in Terminal and iTerm2. Cmd+C and Cmd+V come from the Edit menu.
   if (mac && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && event.code === 'KeyK' && terminal?.element.contains(event.target)) {
     terminal.clear();

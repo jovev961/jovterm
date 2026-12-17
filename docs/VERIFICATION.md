@@ -22,6 +22,14 @@
 - `npm run check` and `npm test` (344 tests, 339 passed, 5 skipped, platform-specific) passed.
 - Not run: macOS, Linux, keyboard use of the find widget with a screen reader, typing latency in the editor, and benchmarks (not requested).
 
+## Terminal settings: scrollback, zoom, wide characters (2026-12-17)
+
+- `npm run verify:terminal` (extended with step 9; passed on Windows 11 with Windows PowerShell 5.1): Scrollback 1000 reaches both open terminals and is saved, 250 is refused; a real Ctrl+= twice zooms only the focused block (+2 px, fewer columns, `113%` chip), Ctrl+- steps back, Ctrl+0 restores the size and column count and removes the chip, and the chip's click resets; an emoji takes two cells with Wide characters on and one with it off, and the choice is saved. Captures with a zoomed block: `screenshots/ui/terminal-marks-{dark,light,midnight}.png`.
+- `npm run verify:serial` passed (Serial reads the shared options and loads the addon).
+- Phone page: a one-off Electron check against the real share service and `share/client.js` found the emoji at two cells with the desktop's `unicode: '11'` and one cell after the desktop sent `'6'`. `tests/share.test.cjs` checks the value (`'6'` kept, anything else becomes `'11'`).
+- `npm run check` and `npm test` (345 passed) passed.
+- Not run: `npm run verify:share`. It drives zsh and `printf`, and on Windows it stops at pairing (step 2), before this change is involved. It was last run on the Mac. Benchmarks were not run (not requested). The scrollback memory figure in TERMINAL-PLAN.md is calculated from xterm's 12 bytes per cell, not measured.
+
 ## Terminal paste check (2026-12-17)
 
 - `node --test tests/terminal-paste.test.cjs` (6 passed): asks only for line breaks without bracketed paste (a trailing `\n`, `\r\n`, lone `\r`); the preview splits lines, notes a trailing break, stops at 200 lines and 400 columns, and shows ESC, BEL and DEL as symbols while tabs stay; joining removes `\`, `` ` `` and `^` continuations, blank lines and trailing breaks; the continuation follows the profile, with `\` over SSH and in containers.

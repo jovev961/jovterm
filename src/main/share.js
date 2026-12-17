@@ -38,6 +38,7 @@ const assets = {
   '/symbols.ttf': ['assets/fonts/SymbolsNerdFontMono-Regular.ttf', 'font/ttf'],
   '/xterm.js': ['node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript; charset=utf-8'],
   '/xterm.css': ['node_modules/@xterm/xterm/css/xterm.css', 'text/css; charset=utf-8'],
+  '/addon-unicode11.js': ['node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js', 'text/javascript; charset=utf-8'],
 };
 // xterm.js adds <style> elements for its theme and cell sizes, so inline styles are allowed; scripts are not.
 const securityHeaders = {
@@ -107,6 +108,8 @@ function cleanLook(look) {
     rotate: [0, 90, 180, 270].includes(look.rotate) ? look.rotate : 0,
     dim: number(look.dim, 0, 80, 10), opacity: number(look.opacity, 0, 100, 55),
     chrome: typeof look.chrome === 'string' && /^#[0-9a-f]{6}$/i.test(look.chrome) ? look.chrome.toLowerCase() : '#0d0e12',
+    // The character widths the desktop terminal uses, so wide characters line up the same on the phone.
+    unicode: look.unicode === '6' ? '6' : '11',
     theme,
   };
 }
