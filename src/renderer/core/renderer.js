@@ -640,6 +640,10 @@ function openWidgetMenu(tab, pane, x, y) {
     focusPane(tab, pane);
   });
   if (definition?.settings && instance.hasSettings()) row('settings', 'Widget Settings', () => instance.settings());
+  if (terminals.has(pane.dataset.id)) {
+    if (broadcastGroup(tab)?.has(pane.dataset.id)) row('broadcast', 'Stop Typing in Several Blocks', () => stopBroadcast(tab));
+    else row('broadcast', 'Type in Several Blocks…', () => openBroadcastSheet(tab));
+  }
   if (!tab.maximized && other.length) {
     const target = other.find(item => item === tab.current) || other[0];
     row('left', 'Swap with ' + (target.querySelector('.pane-title span')?.textContent || 'other pane'),
@@ -822,7 +826,9 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const observer = new ResizeObserver(() => {
     if (host.clientWidth && host.clientHeight) fit.fit();
   });
-  const session = { term, observer, fit, profile, remote, container, signal, directory: options.directory, state: 'Starting' };
+  const session = { id, tab, term, observer, fit, profile, remote, container, signal, directory: options.directory, state: 'Starting' };
+  // Keys, composition and pastes mark input as typed, so a group of blocks copies only those (terminal-broadcast.js).
+  watchTypedInput(host, session);
   // Command marks (OSC 133): the prompt, output and exit code of each command, for jumping and copying.
   session.marks = createCommandMarks(term, {
     directory: () => session.directory,
@@ -1071,6 +1077,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   let interrupted = -Infinity;
   if (command) term.onData(value => { if (value === '\x03') interrupted = performance.now(); });
   term.onData(value => started?.then(() => { if (!signal.aborted) return window.jov.input(id, value); }).catch(report));
+  // In a group of blocks, typed input goes on to the others after this block's own shell has it.
+  term.onData(value => forwardInput(session, value));
   // Rewrapping moves command marks; ConPTY then repaints the screen after a resize and can move them
   // again, so marks are put back right away and once more when the repaint is done.
   let realignTimer;
@@ -1117,6 +1125,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       if (searchSession === session) searchSession = undefined;
       if (tab.primarySession === session) tab.primarySession = undefined;
       terminals.delete(id);
+      leaveBroadcast(tab, id);
       observer.disconnect();
       session.marks.dispose();
       term.dispose();
@@ -1860,6 +1869,7 @@ window.addEventListener('keydown', event => {
   else if (event.code === 'KeyT') addTab();
   else if (event.code === 'KeyW') closePane(active, active.current);
   else if (event.code === 'KeyF') showFind();
+  else if (event.code === 'KeyI') toggleBroadcast();
   else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.code)) movePane(event.code);
   else if (event.code === 'KeyC' && terminal && terminal.hasSelection()) {
     window.jov.writeClipboard(terminal.getSelection()).catch(report);
@@ -1886,6 +1896,7 @@ initProjects();
 initChrome();
 initAttention();
 initPaste();
+initBroadcast();
 initPhone();
 initBackgroundSettings();
 initUpdates();

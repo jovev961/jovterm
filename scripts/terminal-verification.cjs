@@ -3,7 +3,7 @@
 // error colour), the mark menu copies output, Ctrl+Up / Ctrl+Down move between prompts, and Ctrl+click on a
 // printed path opens File Viewer at the line (asking first outside granted folders) or File Explorer, and
 // a paste with line breaks into a shell without bracketed paste asks first. Also checks the scrollback
-// setting, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0) and Unicode 11 widths.
+// setting, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths, and typing in several blocks.
 // Uses an isolated profile and writes captures to screenshots/ui/ (screenshots/macos/ on macOS).
 // Run with `npm run verify:terminal`.
 const fs = require('node:fs/promises');
@@ -295,7 +295,72 @@ const windows = process.platform === 'win32';
         assert.equal(await emojiWidth(), 1);
         assert.equal(JSON.parse(await js('localStorage.getItem("preferences")')).unicode11, false, 'saved');
         await js('$("unicode11").checked = true; $("unicode11").dispatchEvent(new Event("change"))');
+        // 10. Typing in several blocks: Ctrl+Shift+I (Cmd+Shift+I) opens the sheet with both terminals; keys
+        // typed in one block of the group reach the other, replies and untyped input do not, a paste asks once
+        // for both blocks, and closing a member ends the group.
+        await js('terminals.get(secondPane.dataset.id).term.clear(); void 0');
+        await focusShell();
+        await wait(100);
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'I', modifiers: [mod, 'shift'] });
+        await until('$("broadcast-dialog").open');
+        assert.equal(await js('$("broadcast-list").querySelectorAll("input:checked").length'), 2);
+        await shot('terminal-broadcast-sheet-dark');
+        await js('$("broadcast-confirm").click()');
+        await until('!$("broadcast-dialog").open');
+        assert.equal(await js('active.broadcast?.size'), 2);
+        assert.equal(await js('shellPane.hasAttribute("data-broadcast") && secondPane.hasAttribute("data-broadcast")'), true);
+        assert.equal(await js('$("broadcast-status").hidden'), false);
+        assert.ok(!(await js('JSON.stringify(captureTabs(tabs, active))')).includes('broadcast'), 'not saved with the layout');
+        const shownIn = (pane, word) => `(() => { const b = terminals.get(${pane}.dataset.id).term.buffer.active;
+          for (let y = b.length - 1; y >= Math.max(0, b.length - 40); y--) if (b.getLine(y)?.translateToString(true).trim() === '${word}') return true; return false; })()`;
+        // Replies and input that was not typed stay in their own block.
+        await js(`window.forwardedInput = 0; (() => { const term = terminals.get(secondPane.dataset.id).term; const input = term.input.bind(term);
+          term.input = (...values) => { window.forwardedInput++; return input(...values); }; })(); void 0`);
+        await js(`(() => { const session = terminals.get(shellPane.dataset.id); session.typedAt = performance.now();
+          forwardInput(session, '\\x1b[<0;3;4M'); forwardInput(session, '\\x1b[I'); forwardInput(session, '\\x1b[?1;2c');
+          session.typedAt = -Infinity; forwardInput(session, 'x'); })(); void 0`);
+        assert.equal(await js('window.forwardedInput'), 0);
+        // Real keys in the first block run the command in both.
+        await focusShell();
+        await wait(100);
+        for (const char of 'echo jov-broadcast') {
+          win.webContents.sendInputEvent({ type: 'keyDown', keyCode: char });
+          win.webContents.sendInputEvent({ type: 'char', keyCode: char });
+          win.webContents.sendInputEvent({ type: 'keyUp', keyCode: char });
+        }
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+        win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+        await until(shownIn('shellPane', 'jov-broadcast'), 600);
+        await until(shownIn('secondPane', 'jov-broadcast'), 600);
+        assert.ok(await js('window.forwardedInput') > 0);
+        await until('!terminals.get(shellPane.dataset.id).marks.running && !terminals.get(secondPane.dataset.id).marks.running', 600);
+        if (!bracketed) {
+          await clipboard.writeText('echo group-a\necho group-b\n');
+          await pasteKey();
+          await until('$("paste-dialog").open');
+          assert.equal(await js('$("paste-heading").textContent'), 'Paste 2 lines into 2 blocks?');
+          await js('$("paste-confirm").click()');
+          await until(shownIn('shellPane', 'group-b'), 600);
+          await until(shownIn('secondPane', 'group-b'), 600);
+          await until('!terminals.get(shellPane.dataset.id).marks.running && !terminals.get(secondPane.dataset.id).marks.running', 600);
+        }
+        // The captures show the status bar, which names the group.
+        await js('updateChromeSetting("showStatus", true); $("status").hidden = true; void 0');
+        assert.equal(await js('$("broadcast-status").textContent'), 'Typing in 2 blocks');
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+          await shot('terminal-broadcast-' + theme);
+        }
+        await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change')); updateChromeSetting('showStatus', false);`);
+        // The block menu offers Stop while the block is in the group.
+        await js(`openWidgetMenu(active, secondPane, 200, 200); void 0`);
+        assert.ok(await js('[...$("widget-menu").querySelectorAll("button")].some(row => row.textContent === "Stop Typing in Several Blocks")'));
+        await js('$("widget-menu").hidePopover()');
         await js('closePane(active, secondPane); focusPane(active, shellPane); void 0');
+        assert.equal(await js('active.broadcast'), undefined, 'one block alone is no group');
+        assert.equal(await js('shellPane.hasAttribute("data-broadcast") || Boolean(shellPane.querySelector(".broadcast-tool"))'), false);
+        assert.equal(await js('$("broadcast-status").hidden'), true);
         // Zoomed for the captures below.
         await zoomKey('=');
         await zoomKey('=');

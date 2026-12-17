@@ -9,7 +9,7 @@ The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9
 | T1 | Command marks from shell integration (OSC 133): prompt and output marks, exit code and duration, jump between commands, copy a command's output | Implemented 2026-12-17 |
 | T2 | File paths in output open in File Viewer at the line (`file:line:col`), folders in File Explorer | Implemented 2026-12-17; WSL and container paths planned |
 | T3 | Paste check: confirm multi-line pastes and show the lines first | Implemented 2026-12-17 |
-| T4 | Type in several panes at once (broadcast input to chosen panes of a tab) | Planned |
+| T4 | Type in several panes at once (broadcast input to chosen panes of a tab) | Implemented 2026-12-17 |
 | T5 | Terminal settings: scrollback length, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths | Implemented 2026-12-17 |
 | T6 | Keyboard hints: label hashes, paths, URLs and IP addresses on screen and copy one by its label | Planned |
 | T7 | WebGL renderer and inline images (sixel, iTerm2) as options | Planned; needs benchmarks first |
@@ -75,9 +75,20 @@ The sheet (`src/renderer/core/terminal-paste.js`, `#paste-dialog`) names the she
 - **Per-pane zoom.** Ctrl+= / Ctrl+- / Ctrl+0 (⌘ on macOS, also with Shift and on the numeric keypad) change the focused terminal or Serial block by one pixel per step, between 6 and 48 px, and reset it. The step is kept per xterm instance (`terminalZoom`, a `WeakMap` in `renderer.js`) and never saved, so it ends with the block and a restored layout starts at 100%. It follows later font size changes as an offset. A zoomed block shows its size (`113%`) as a text button at the start of its header tools; clicking it resets. These chords no longer reach the program in the terminal (Ctrl+- would send ^_), as in Windows Terminal and VS Code. Palette: Terminal: Zoom In, Zoom Out, Reset Zoom.
 - **Wide characters.** `@xterm/addon-unicode11` is loaded in every terminal and Serial block (`setUnicodeWidths`), so emoji and East Asian characters take two cells, as ConPTY and current shells count them. Settings → Terminal → Wide characters (`unicode11`, on by default) switches back to Unicode 6 widths for an older program whose cursor drifts. The phone page receives the choice with the terminal's look and loads the same addon, so shared screens line up.
 
-## T4, T6, T7
+## T4 · Type in several blocks (implemented 2026-12-17)
 
-- **T4 Broadcast.** A tab action "Type in Several Blocks…" picks terminals of the tab; input to the focused one is copied to the others until stopped. Chosen blocks show an accent header rule. Never across tabs.
+`src/renderer/core/terminal-broadcast.js`. Terminal blocks of one tab (shells, SSH and container shells, command blocks; not Serial blocks, where input reaches a device) form a group, and what is typed in any member goes to every other member until the group stops. The group is `tab.broadcast`, a `Set` of pane ids: live only, never saved with the layout, never across tabs.
+
+- **Opening.** Ctrl+Shift+I (⌘⇧I, as in iTerm2) opens a sheet listing the tab's terminal blocks with the block name, folder or host and state; all start checked, or the current members when a group runs. Start needs two. With a group running the same chord stops it. Also in the palette (Terminal: Type in Several Blocks…, Terminal: Stop Typing in Several Blocks), the tab menu and the block menu.
+- **Showing.** Each member has a 2 px accent rule along the top of its header (an inset shadow, so the header keeps its height; a `Highlight` border in forced colours) and a pressed header tool that stops the group. The status bar shows "Typing in N blocks", which opens the sheet.
+- **Only typed input.** Capture-phase `keydown`, `keypress`, `input`, `compositionend` and `paste` listeners on each terminal host stamp the session, and JovTerm's paste paths stamp it too. Input is copied only within 150 ms of a stamp (xterm sends composed text from a zero-delay timer after `compositionend`), and never when `isTerminalReply` recognises it: mouse reports (SGR, urxvt, X10), focus in and out, device attributes, mode, status and window reports, and OSC, DCS and APC replies. A plain cursor position report looks like a modified F3 and is left to the time window. Mouse clicks, focus changes and the answers to a program's queries therefore stay in the block they belong to.
+- **Delivery.** Each member receives the input through its own xterm (`term.input(data, true)`), so its command tracking, marks and start state apply as if typed there, and a block that is not running drops it as it would a key. A bracketed paste is unwrapped and given to `term.paste`, so each member brackets it only if its own program asked for bracketed paste. A flag stops members copying input they received.
+- **Paste check.** A paste into a member asks when any member's program lacks bracketed paste, and the sheet says "Paste 2 lines into 3 blocks?". Paste as One Line joins with the continuation character of the block pasted into.
+- **Ending.** A closed block, or one replaced by a connection switch, leaves the group; one block alone ends it. Closing the tab ends it.
+- Not copied: snippet inserts, the Run of a command block, and input from a paired phone, which goes to its own terminal's PTY directly.
+
+## T6, T7
+
 - **T6 Keyboard hints.** A key labels matches on screen (Git hashes, paths, URLs, IP addresses, numbers); typing a label copies the match, Shift opens it.
 - **T7 Renderer and images.** The WebGL addon and the image addon are optional and off by default until the benchmark shows their cost.
 

@@ -54,6 +54,7 @@
 </div>
 <footer id="status-bar" aria-label="Session status">
   <span id="session-status"></span>
+  <button id="broadcast-status" type="button" hidden></button>
   <div class="status-location"><span id="cwd-status"></span><span id="branch-status" hidden></span></div>
   <span id="grid-status" title="Terminal columns × rows" aria-label="Terminal dimensions" hidden></span>
 </footer>
@@ -240,6 +241,21 @@
     <button id="paste-confirm" class="primary" type="button">Paste</button>
   </footer>
 </dialog>
+<dialog id="broadcast-dialog" class="sheet broadcast" closedby="any" aria-labelledby="broadcast-heading" aria-describedby="broadcast-description">
+  <header class="sheet-head">
+    <div><h2 id="broadcast-heading">Type in Several Blocks</h2><p id="broadcast-description">What you type in one chosen block goes to the others in this tab too, until you stop.</p></div>
+    <button type="button" data-dismiss="broadcast-dialog" data-icon="close" title="Close" aria-label="Close"></button>
+  </header>
+  <div class="sheet-fields">
+    <div id="broadcast-list" class="broadcast-list" role="group" aria-label="Terminal blocks in this tab"></div>
+  </div>
+  <footer class="sheet-foot">
+    <output id="broadcast-status-text" class="form-status" role="status"></output>
+    <button type="button" data-dismiss="broadcast-dialog">Cancel</button>
+    <button id="broadcast-stop" type="button" hidden>Stop</button>
+    <button id="broadcast-confirm" class="primary" type="button">Start</button>
+  </footer>
+</dialog>
 <dialog id="link-dialog" class="sheet" closedby="any" aria-labelledby="link-heading" aria-describedby="link-description">
   <form id="link-form" autocomplete="off" novalidate>
     <header class="sheet-head">
@@ -365,6 +381,7 @@
 <script src="core/terminal-marks.js" defer></script>
 <script src="core/terminal-links.js" defer></script>
 <script src="core/terminal-paste.js" defer></script>
+<script src="core/terminal-broadcast.js" defer></script>
 <script src="core/chrome.js" defer></script>
 <script src="core/spaces.js" defer></script>
 <script src="core/attention.js" defer></script>

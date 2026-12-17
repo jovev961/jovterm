@@ -110,6 +110,7 @@ const glyphs = {
   person: '<circle cx="10" cy="7" r="3.2"/><path d="M3.8 17a6.2 6.2 0 0 1 12.4 0"/>',
   comment: '<path d="M3.5 4.5h13v9H9l-4 3v-3H3.5z"/>',
   move: '<path d="M3 10h13m-4-4 4 4-4 4"/>',
+  broadcast: '<circle cx="10" cy="10" r="1.6"/><path d="M7 7a4.2 4.2 0 0 0 0 6m6-6a4.2 4.2 0 0 1 0 6M4.5 4.5a7.8 7.8 0 0 0 0 11m11-11a7.8 7.8 0 0 1 0 11"/>',
 };
 // Platform conventions. macOS uses Cmd for app shortcuts and POSIX shells and paths; Windows uses Ctrl,
 // its own shells and drive paths. Linux follows the POSIX shells and paths with Ctrl shortcuts.
@@ -963,6 +964,8 @@ const commands = [
   ['Terminal: Zoom In', 'zoom-in', 'Ctrl+=', () => zoomTerminal(active.current, 1)],
   ['Terminal: Zoom Out', 'zoom-out', 'Ctrl+-', () => zoomTerminal(active.current, -1)],
   ['Terminal: Reset Zoom', 'search', 'Ctrl+0', () => zoomTerminal(active.current, 0)],
+  ['Terminal: Type in Several Blocks…', 'broadcast', 'Ctrl+Shift+I', () => openBroadcastSheet()],
+  ['Terminal: Stop Typing in Several Blocks', 'broadcast', '', () => stopBroadcast()],
   ['Open terminal in folder', 'folder', '', () => openFolder()],
   ['Open File Viewer', 'file', '', () => pickPreview()],
   ['Git: Commit…', 'branch', '', () => launchWidget('git')],
@@ -1160,6 +1163,13 @@ function tabMenu(tab, x, y) {
   ];
   actions[1].disabled = tabs[0] === tab;
   actions[2].disabled = tabs.at(-1) === tab;
+  // Typing in several blocks works within this tab's terminals.
+  if (broadcastGroup(tab)) actions.splice(3, 0, actionRow('broadcast', 'Stop Typing in Several Blocks', () => stopBroadcast(tab)));
+  else {
+    const broadcast = actionRow('broadcast', 'Type in Several Blocks…', () => { activate(tab); openBroadcastSheet(tab); });
+    broadcast.disabled = broadcastCandidates(tab).length < 2;
+    actions.splice(3, 0, broadcast);
+  }
   for (const [name, label] of Object.entries(tabBackgrounds)) {
     const row = actionRow('stack', 'Background: ' + label, () => setTabBackground(tab, name));
     row.dataset.background = name;
@@ -1805,6 +1815,7 @@ function statusMetadata() {
   if (session?.branch) branch.append(icon('branch'), session.branch);
   $('grid-status').textContent = session ? session.term.cols + ' × ' + session.term.rows : '';
   $('grid-status').hidden = !settings.showGrid || !session;
+  renderBroadcastStatus();
 }
 
 function updateChromeSetting(key, value) {
