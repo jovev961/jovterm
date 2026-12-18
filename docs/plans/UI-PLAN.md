@@ -106,6 +106,13 @@ Fourth slice, 2026-12-18 (`motion.js`, four call sites in `renderer.js`):
   have to wait for, and it blocks the pointer while it runs. This way also needs no snapshot of a terminal
   canvas. The Browser block moves without the glide.
 
+Fifth slice, 2026-12-18 (`overview.js`, its sheet in `index.html` and `style.css`):
+
+- Slice 8, done: Ctrl+Shift+O opens the overview instead of the workspaces menu (the menu stays on its button
+  and gains an Overview row). Open, not-yet-opened and saved workspaces, each tab a schematic with block
+  titles, run state and attention. The draft's shrinking of the window behind it is left out: the sheet's
+  backdrop blur does the same job without touching the terminals.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.
