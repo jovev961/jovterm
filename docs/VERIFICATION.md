@@ -384,6 +384,15 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal overview (December 2026)
+
+Slice 8 of `docs/plans/UI-PLAN.md`, checked on Windows 11:
+
+- `npm run check` and `npm test` (365 tests, 360 pass, 5 skipped), with new tests for `layoutSchematic` (splits, bad nodes, ratio clamping, depth and block limits) and the sheet's markup and script order.
+- `npm run verify:shell` now opens the workspaces menu from its button and checks that Ctrl+Shift+O opens the overview on the current tab and that a card goes to its workspace. The run passes that step and then times out waiting for the video background to play; `main` times out at the same step on this machine, so that step was not checked.
+- The real app, off screen with a temporary profile: two open workspaces (three tabs with splits, System Monitor and Process Manager), one not opened yet and one saved. The overview listed four workspaces and six cards with their block titles, focused the current tab, showed "1 running" and a lit block for a tab running `ping`; Right, Down, Up, End and Home moved focus as described; Ctrl+Shift+O and Escape closed it and emptied the list; the card of the not-yet-opened workspace opened it at that tab, and the saved workspace's card opened it. Graphite, Porcelain, Midnight, Effects Off and a 760 px window were viewed, and the entrance with its animations paused part way. Captures in `screenshots/ui-signal/`: `overview-graphite.png`, `overview-porcelain.png`, `overview-midnight.png`, `overview-effects-off.png`, `overview-narrow.png`, `overview-entering.png`.
+- Not checked: a screen reader, forced colours, reduced motion, many workspaces (32) for scrolling cost, macOS and Linux. No benchmark was run.
+
 ## Signal layout morph (December 2026)
 
 Slice 5 of `docs/plans/UI-PLAN.md`, checked on Windows 11:

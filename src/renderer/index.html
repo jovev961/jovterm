@@ -10,7 +10,7 @@
   <div id="space-tabs" role="tablist" aria-label="Workspaces"></div>
   <div class="tab-tools">
     <button id="space-add" data-icon="plus" title="New workspace" aria-label="New workspace"></button>
-    <button id="space-switch" data-icon="chevron" popovertarget="space-menu" title="All workspaces (Ctrl+Shift+O)" aria-label="All workspaces"></button>
+    <button id="space-switch" data-icon="chevron" popovertarget="space-menu" title="Workspaces" aria-label="Workspaces menu"></button>
   </div>
   <div class="drag-space"></div>
   <button id="command-center" class="command-center" type="button" data-icon="search" aria-label="Command palette"><span>Search commands, blocks and tabs</span><kbd id="command-center-key"></kbd></button>
@@ -160,6 +160,16 @@
       <button class="primary" type="submit">Save Snippet</button>
     </footer>
   </form>
+</dialog>
+<dialog id="overview" class="sheet overview" aria-labelledby="overview-heading" aria-describedby="overview-description">
+  <header class="sheet-head">
+    <div><h2 id="overview-heading">Overview</h2><p id="overview-description">Every open and saved workspace with its tabs. Choose a tab to go there.</p></div>
+    <div class="overview-actions">
+      <button id="overview-new" type="button"><span data-icon="plus"></span>New Workspace</button>
+      <button type="button" data-dismiss="overview" data-icon="close" title="Close" aria-label="Close overview"></button>
+    </div>
+  </header>
+  <div id="overview-list" class="overview-list"></div>
 </dialog>
 <dialog id="workspace-dialog" class="sheet library" aria-labelledby="workspace-heading" aria-describedby="workspace-description">
   <form id="workspace-form" autocomplete="off" novalidate>
@@ -394,6 +404,7 @@
 <script src="core/palette.js" defer></script>
 <script src="core/spaces.js" defer></script>
 <script src="core/attention.js" defer></script>
+<script src="core/overview.js" defer></script>
 <script src="core/commands.js" defer></script>
 <script src="core/projects.js" defer></script>
 <script src="widgets/monitoring.js" defer></script>

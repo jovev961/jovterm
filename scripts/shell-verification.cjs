@@ -386,10 +386,15 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         })()`), [true, true]);
         await js('jov.input([...terminals].find(([, value]) => value === keptSession)[0], "echo PARK_$(40+2)\\r"); void 0');
         await until(`Array.from({ length: keptSession.term.buffer.active.length }, (_, i) => keptSession.term.buffer.active.getLine(i).translateToString(true)).includes('PARK_42')`);
-        await key('O');
-        assert.equal(await js('$("space-menu").matches(":popover-open") && $("space-menu").querySelectorAll("li").length'), 5);
+        await js('$("space-switch").click()');
+        assert.equal(await js('$("space-menu").matches(":popover-open") && $("space-menu").querySelectorAll("li").length'), 6);
         await shot('shell-workspaces');
-        await js('$("space-menu").hidePopover(); space.name = "Second"; enterSpace(keptSpace)');
+        await js('$("space-menu").hidePopover(); space.name = "Second"');
+        // Ctrl+Shift+O opens the overview on the current tab; a tab's card goes to its workspace and tab.
+        await key('O');
+        assert.deepEqual(await js('[$("overview").open, document.activeElement.getAttribute("aria-current"), $("overview").querySelectorAll(".overview-space").length >= 2]'), [true, 'true', true]);
+        await js('[...$("overview").querySelectorAll(".overview-card")].find(card => card.getAttribute("aria-label").includes(", " + keptSpace.name + ","))?.click()');
+        assert.deepEqual(await js('[$("overview").open, space === keptSpace]'), [false, true]);
         assert.deepEqual(await js('[activeSession() === keptSession, tabs.length, active.background]'), [true, 1, 'tide']);
         await shot('shell-background');
 

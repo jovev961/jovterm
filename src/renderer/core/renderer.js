@@ -1880,7 +1880,7 @@ window.addEventListener('keydown', event => {
   else if (event.code === 'KeyJ') updateChromeSetting('zen', !settings.zen);
   else if (event.code === 'KeyB') toggleWidgetBar();
   else if (event.code === 'KeyN') openPalette('blocks');
-  else if (event.code === 'KeyO') openSpaceMenu();
+  else if (event.code === 'KeyO') openOverview();
   else if (event.code === 'KeyG') openProjectMenu();
   else if (event.code === 'KeyS') openPalette('snippets');
   else if (event.code === 'KeyR') runBlock();
@@ -1910,6 +1910,7 @@ window.addEventListener('keydown', event => {
 
 registerBuiltInWidgets();
 watchTabPills();
+bindOverview();
 document.addEventListener('visibilitychange', () => {
   if (active) syncWidgets(active);
 });
