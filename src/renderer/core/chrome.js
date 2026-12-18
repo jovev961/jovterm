@@ -1892,6 +1892,7 @@ function initChrome() {
   initTooltips();
   $('commands').onclick = () => openPalette();
   $('command-center').onclick = () => openPalette();
+  $('island').onclick = revealIsland;
   $('command-center-key').textContent = shortcutLabel('Ctrl+Shift+P');
   $('space-add').onclick = () => newSpace();
   renderWidgetBar();

@@ -92,6 +92,12 @@ Second slice, 2026-12-18 (`src/renderer/core/palette.js`, the command center and
   tiles, gliding selection and spring opening. The draft's Ctrl+K is not used: shells read Ctrl+K, so the palette
   keeps Ctrl+Shift+P. Not done: group headings in the results, which the listbox would need as `role="group"`.
 
+Third slice, 2026-12-18 (`motion.js`, the island and toasts part of `style.css`, one check in `attention.js`):
+
+- Slice 7, done: the activity island (a run shows after its first second; ending check or cross for 2.8 s;
+  click to go there) and in-app toasts for a failure in a tab out of view, once a tab until seen. The draft's
+  progress percentage is left out: a shell does not report progress, and the island shows no clock.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.

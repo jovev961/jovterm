@@ -30,6 +30,8 @@ function raiseAttention(tab, pane, kind, message) {
 
 function showToast(tab, pane, kind, message) {
   if (!settings.notifyDesktop) return;
+  // An in-app toast (motion.js) has just told of this block in the window in front.
+  if (toastedInApp(pane)) return;
   const now = Date.now();
   while (recentToasts.length && now - recentToasts[0].time > 10000) recentToasts.shift();
   // At most six toasts in ten seconds, and one bell a block every ten seconds.
