@@ -85,8 +85,9 @@ First slice, 2026-12-18 (`src/renderer/core/motion.js`, the Signal part of `styl
 - Slice 12, in part: still ambient gradients behind the chrome and gaps when there is no background image. No
   drift animation.
 
-Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". No benchmark has
-been run; run `npm run benchmark -- --check` before this merges.
+Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
+`npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
+`main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.
 
 ## Slices
 
