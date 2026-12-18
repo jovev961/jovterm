@@ -1,5 +1,11 @@
 # JovTerm verification
 
+## Every platform: CI on Windows, macOS and Ubuntu (2026-12-17)
+
+- New `.github/workflows/ci.yml` runs `npm ci`, `npm run check` and `npm test` on `windows-latest`, `ubuntu-latest` and the self-hosted Mac for every pull request from this repository and every push to main.
+- Before pushing, the same steps ran on this Mac (Apple silicon, Node 24): 134 files pass the syntax check, 349 tests pass, 4 skip. In a `node:22-bookworm` container (Linux arm64, Node 22): `npm ci` builds node-pty, 134 files pass, 346 tests pass, 7 skip, each a test for another system.
+- `tests/platform.test.cjs` now checks `isLocalPath`, `pathKey`, `validName` and the default shell profile with `platform` set to `linux` as well as `win32` and `darwin`.
+
 ## Text over background images (2026-12-17)
 
 - Reported: in Porcelain with a dark background image and a low Block background, block headers, File Explorer metadata and terminal headers were unreadable (dark text over the dark image). Reproduced with a one-off harness (a dark image with bright dots, File Explorer and a terminal, Block background 0/25/55% in all three themes); dark themes were readable, Porcelain was not.

@@ -34,7 +34,7 @@ JovTerm was built on Windows. This file tracks the macOS port: what tied it to W
 - Monitoring: CPU temperature and GPU load (they need root through `powermetrics`, or a private framework).
 - Step 8: port `verify:shell`, `verify:widgets` and the benchmark (process-tree memory through `ps`) to macOS.
 - Intel Macs: add `x64` (or `universal`) to the mac target if needed.
-- Linux: the POSIX shells, paths and integration already apply; it needs a window-chrome check, packaging (AppImage or deb) and an updater.
+- Linux: tracked in `LINUX-PLAN.md`.
 
 ## Windows-specific code to adapt
 

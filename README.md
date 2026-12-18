@@ -1,10 +1,10 @@
 # JovTerm
 
-A desktop terminal for Windows and macOS with resizable panes, saved workspaces, OpenSSH profiles, and a local file explorer. Terminals, files, and monitors are blocks you arrange side by side. The widget bar on the right opens blocks, the workspace switcher beside the tabs changes projects, and the command palette reaches every action from the keyboard.
+A desktop terminal for Windows, macOS and Linux with resizable panes, saved workspaces, OpenSSH profiles, and a local file explorer. Terminals, files, and monitors are blocks you arrange side by side. The widget bar on the right opens blocks, the workspace switcher beside the tabs changes projects, and the command palette reaches every action from the keyboard.
 
 ## Run from source
 
-Use an active Node.js 22 installation with npm. On macOS also install the Xcode Command Line Tools (`xcode-select --install`). From this folder, run:
+Use an active Node.js 22 installation with npm. On macOS also install the Xcode Command Line Tools (`xcode-select --install`); on Linux, a C++ compiler, `make` and Python 3 (`sudo apt install build-essential python3` on Ubuntu) for node-pty. Linux runs the tests and is being brought up as an app; see [docs/plans/LINUX-PLAN.md](docs/plans/LINUX-PLAN.md). From this folder, run:
 
 ```powershell
 npm install

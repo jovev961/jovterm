@@ -26,6 +26,10 @@ JovTerm expands in measured increments. [PERFORMANCE.md](PERFORMANCE.md) defines
 | 7 | Phone access to shared terminals through Tailscale Serve | Implemented (`plans/IOS-PLAN.md`): Settings → Phone, pairing by QR code, Share to Phone per terminal (Read only or Can type), a phone page with live output and a key row. Not yet tried on a real tailnet; a native iOS app is planned. |
 | 8 | Serial block, installer, remote desktop launcher | Unsigned per-user NSIS installer implemented (`npm run dist`); code signing and auto-update are planned. The Serial block is implemented (`serial-widget.js` over `src/main/serial.js`); remote desktop is planned. |
 
+## Every platform
+
+JovTerm targets Windows, macOS and Linux. Pull requests run the syntax check and unit tests on all three (`.github/workflows/ci.yml`, added 2026-12-17). [plans/MACOS-PLAN.md](plans/MACOS-PLAN.md) tracks the macOS port and [plans/LINUX-PLAN.md](plans/LINUX-PLAN.md) the Linux one (launch, local monitoring, packaging and updates are planned).
+
 ## Terminal, shortcuts and File Viewer
 
 [plans/TERMINAL-PLAN.md](plans/TERMINAL-PLAN.md) tracks terminal features (T1–T7), custom keyboard shortcuts with conflict checks (K1–K4) and making File Viewer a code editor (F0–F6). Command marks from shell integration (T1: exit codes, jump between prompts, copy a command's output) and clickable file paths with line numbers (T2) and the paste check (T3) were implemented on 2026-12-17, followed by terminal settings (T5: scrollback length, per-block zoom with Ctrl+= / Ctrl+- / Ctrl+0, Unicode 11 character widths) and typing in several blocks of a tab at once (T4, Ctrl+Shift+I). File Viewer became a code editor on 2026-12-17: Monaco, the VS Code editor, loaded on first use (F1, with Monaco's own find and replace, multi-cursor, folding and Go to Line from F2), and Code intelligence for JavaScript, TypeScript, JSON, CSS and HTML behind a setting (F5). Keyboard hints, the optional WebGL renderer and images, custom shortcuts and the remaining editor steps (F2 settings, file tabs, Git in the gutter, Markdown beside the source) are planned.

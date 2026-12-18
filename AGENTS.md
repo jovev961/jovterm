@@ -2,6 +2,16 @@
 
 These instructions apply to all AI coding agents working on JovTerm. Read this file before starting work and follow it throughout the redesign and subsequent development.
 
+## Every platform
+
+JovTerm is a Windows, macOS and Linux app (Ubuntu, Debian, Fedora and other desktop distributions), not a Windows app with ports. Every line of code and every test must work on all three; the owner develops on Windows and on a Mac, and code written on one has repeatedly failed on the other.
+
+- Keep platform differences in the existing helpers (`src/main/shells.js`, `src/main/util.js`, `src/main/askpass.js`, the platform helpers at the top of `chrome.js`). Do not add `process.platform` checks elsewhere; extend a helper and give it an optional `platform` argument.
+- Build and compare paths with `path`, `path.join` and the helpers (`isLocalPath`, `pathKey`, `pathSeparator`). Never assume drive letters, backslashes, case-insensitive file systems, `.exe` suffixes, `\r\n` line endings, PowerShell, cmd, `/bin/zsh`, Homebrew or `/proc`.
+- Tests must pass on every platform. Use `os.tmpdir()` and `path.join` for fixture paths, compare paths with the helpers, and exercise each helper with `platform` set to `win32`, `darwin` and `linux`. A test that only makes sense on one system skips itself elsewhere with a reason (`{ skip: … }`); it never fails there.
+- A feature that cannot work on a platform says so in a clear unavailable state; it never crashes, throws in a hidden path or disappears silently.
+- Pull requests run `npm run check` and `npm test` on Windows, macOS and Ubuntu (`.github/workflows/ci.yml`). A red platform blocks the merge, even when the change was written on another one.
+
 ## Skills
 
 For each task, discover relevant skills in the session catalog, repository skill directories, and installed user skills. Read each applicable skill's instructions and apply them during implementation or verification.
@@ -80,7 +90,7 @@ vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
 - `docs/ARCHITECTURE.md` describes application architecture and technical decisions.
 - `docs/PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
 - `docs/ROADMAP.md` records implementation priorities and acceptance criteria.
-- `docs/plans/GIT-PLAN.md` tracks the Git integration slices and phases; `docs/plans/GITHUB-PLAN.md` the GitHub block; `docs/plans/JIRA-PLAN.md` the Jira block; `docs/plans/MACOS-PLAN.md` the macOS port; `docs/plans/TERMINAL-PLAN.md` terminal features, custom shortcuts and the File Viewer editor.
+- `docs/plans/GIT-PLAN.md` tracks the Git integration slices and phases; `docs/plans/GITHUB-PLAN.md` the GitHub block; `docs/plans/JIRA-PLAN.md` the Jira block; `docs/plans/MACOS-PLAN.md` the macOS port; `docs/plans/LINUX-PLAN.md` the Linux port; `docs/plans/TERMINAL-PLAN.md` terminal features, custom shortcuts and the File Viewer editor.
 - `docs/VERIFICATION.md` records verification runs, harnesses and screenshots.
 
 Keep these documents synchronized with the implementation. Clearly label planned functionality and describe it as complete only after it is implemented.

@@ -1,0 +1,55 @@
+# Syntax check and unit tests on Windows, macOS and Ubuntu for every pull request and every push to main.
+# JovTerm must work on all three (see "Every platform" in AGENTS.md); a red platform blocks the merge.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            runs-on: windows-latest
+            cache: npm
+          - name: ubuntu
+            runs-on: ubuntu-latest
+            cache: npm
+          # The self-hosted Mac, as in release.yml: GitHub-hosted macOS runners did not pick up jobs.
+          # Only branches of this repository run there, never pull requests from forks.
+          - name: macos
+            runs-on: '["self-hosted","macOS"]'
+            cache: ''
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ startsWith(matrix.runs-on, '[') && fromJSON(matrix.runs-on) || matrix.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          # No cache on the self-hosted Mac: it would upload the owner's whole ~/.npm.
+          cache: ${{ matrix.cache }}
+
+      - name: Install
+        run: npm ci
+
+      - name: Check
+        run: npm run check
+
+      - name: Test
+        run: npm test

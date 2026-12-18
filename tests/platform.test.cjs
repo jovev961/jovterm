@@ -21,18 +21,23 @@ const updater = require('../src/main/mac-updater');
 test('local paths follow the platform and reject parents and control characters', () => {
   for (const value of ['C:\\work', 'd:/a b/c', 'C:\\a..b']) assert.equal(isLocalPath(value, 'win32'), true, value);
   for (const value of ['/Users/me', 'C:a', 'C:\\a\\..\\b', 'C:\\a\nb', '\\\\server\\share']) assert.equal(isLocalPath(value, 'win32'), false, value);
-  for (const value of ['/', '/Users/me/a b', '/tmp/ü/C:x', '/a..b']) assert.equal(isLocalPath(value, 'darwin'), true, value);
-  for (const value of ['C:\\work', 'relative', '/a/../b', '/a/..', '/a\x00b', '/a\nb', '', 7, '/' + 'x'.repeat(4096)]) assert.equal(isLocalPath(value, 'darwin'), false, String(value).slice(0, 20));
+  for (const platform of ['darwin', 'linux']) {
+    for (const value of ['/', '/Users/me/a b', '/home/me', '/tmp/ü/C:x', '/a..b']) assert.equal(isLocalPath(value, platform), true, platform + ' ' + value);
+    for (const value of ['C:\\work', 'relative', '/a/../b', '/a/..', '/a\x00b', '/a\nb', '', 7, '/' + 'x'.repeat(4096)]) assert.equal(isLocalPath(value, platform), false, platform + ' ' + String(value).slice(0, 20));
+  }
   assert.equal(pathKey('C:\\Work', 'win32'), 'c:\\work');
   assert.equal(pathKey('/Users/Me', 'darwin'), '/Users/Me');
+  assert.equal(pathKey('/home/Me', 'linux'), '/home/Me');
 });
 
 test('file names follow the platform rules', () => {
   for (const name of ['a:b', 'a*b', 'name.', 'con', 'COM1.txt']) {
     assert.equal(validName(name, 'win32'), false, name);
   }
-  for (const name of ['a:b', 'a*b', 'name.', 'con', 'what?.txt']) assert.equal(validName(name, 'darwin'), true, name);
-  for (const platform of ['win32', 'darwin']) {
+  for (const platform of ['darwin', 'linux']) {
+    for (const name of ['a:b', 'a*b', 'name.', 'con', 'what?.txt']) assert.equal(validName(name, platform), true, platform + ' ' + name);
+  }
+  for (const platform of ['win32', 'darwin', 'linux']) {
     for (const name of ['', '.', '..', 'a/b', 'a\x00b', 'a\nb', 'x'.repeat(256)]) assert.equal(validName(name, platform), false, platform + ' ' + JSON.stringify(name));
   }
 });
@@ -60,6 +65,7 @@ test('each platform has its own shell profiles and default', () => {
   assert.equal(shells.catalog('linux'), shells.catalog('darwin'));
   assert.equal(shells.defaultProfile('win32'), 'powershell');
   assert.equal(shells.defaultProfile('darwin'), 'shell');
+  assert.equal(shells.defaultProfile('linux'), 'shell');
   assert.throws(() => shells.resolve('__proto__', 'darwin'), /Unknown/);
   assert.throws(() => shells.resolve('zsh', 'win32'), /Unknown/);
   // The renderer keeps the same catalog so saved profiles validate before the main process answers.
@@ -302,6 +308,7 @@ test('app shortcuts use Cmd on macOS and Ctrl elsewhere', () => {
     assert.equal(api.shortcutLabel('Post (Ctrl+Enter)'), 'Post (Ctrl+Enter)');
   }
   assert.equal(rendererPlatform('win32').defaultShellProfile, 'powershell');
+  assert.equal(rendererPlatform('linux').defaultShellProfile, 'shell');
 });
 
 test('Option chords on macOS read the physical key, AltGr on Windows keeps its character', () => {
