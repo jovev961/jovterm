@@ -384,6 +384,14 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal launchpad (December 2026)
+
+Slice 10 of `docs/plans/UI-PLAN.md`, checked on Windows 11:
+
+- `npm run check` and `npm test` (369 tests, 364 pass, 5 skipped), with new tests for the launchpad's script order, its absence from the widget bar and the New tab opens setting with its default.
+- The real app, off screen with a temporary profile holding one SSH host, one project and one saved command: New tab opens → Launchpad saved `newTab: 'launchpad'`; the + button opened a "New tab" tab with Shells 3, SSH hosts 1, Projects 1, Saved commands 1 and Blocks 11, the first tile focused; Right and Down moved focus to the host; key 2 opened Command Prompt in its place and the tab took its name and icon; the widget bar's System Monitor replaced a launchpad instead of splitting; Ctrl+Shift+D on a launchpad gave a shell in its place; the launchpad opened as a block beside a terminal, and its Process Manager tile replaced only the launchpad, leaving the tab named after the terminal; a launchpad tab is saved in the session as a `launchpad` leaf titled "New tab"; the widget bar does not list it; with New tab opens → Default shell the + button opened PowerShell again. Graphite (with a focused tile's light), Porcelain, Midnight and Effects Off were viewed. Captures in `screenshots/ui-signal/`: `launchpad-graphite.png`, `launchpad-porcelain.png`, `launchpad-midnight.png`, `launchpad-effects-off.png`, `launchpad-beside.png`.
+- Not checked: restoring a launchpad tab after a restart, a block narrower than one tile, a screen reader, forced colours, reduced motion, macOS and Linux. No benchmark was run.
+
 ## Signal dock (December 2026)
 
 Slice 9 of `docs/plans/UI-PLAN.md`, checked on Windows 11:

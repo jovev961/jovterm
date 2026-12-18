@@ -2375,3 +2375,42 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   }
 }
 @keyframes dock-mark { from { scale: 1 0; } }
+/* Launchpad (docs/plans/UI-PLAN.md, slice 10): a new-tab page of tiles. The tiles are the page and show at
+   every Effects level; the light under the pointer, the lift and the entrance are Signal. */
+.launchpad { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 20px; padding: clamp(16px, 5%, 44px) clamp(14px, 6%, 64px); scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+.launchpad > * { width: min(920px, 100%); margin-inline: auto; flex: none; }
+.launchpad-head h2 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
+.launchpad-head p { margin: 4px 0 0; color: var(--muted); font-size: var(--text-meta); }
+.launchpad-section h3 { margin: 0 0 var(--s2); color: var(--muted); font-size: var(--text-section); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.launchpad-section { --tone: var(--accent); }
+.launchpad-section[data-kind="host"] { --tone: var(--teal); }
+.launchpad-section[data-kind="block"], .launchpad-section[data-kind="command"] { --tone: var(--violet); }
+.launchpad-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(196px, 100%), 1fr)); gap: var(--s2); }
+.launchpad .launchpad-tile { position: relative; height: 54px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 10px; overflow: hidden; border: 1px solid var(--edge); border-radius: 10px; background: color-mix(in srgb, var(--fg) 3%, transparent); color: var(--fg); text-align: left; }
+.launchpad .launchpad-tile[data-color] { --tone: var(--swatch); }
+.launchpad .launchpad-tile:hover:not(:disabled) { border-color: color-mix(in srgb, var(--tone) 55%, var(--edge)); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.launchpad .launchpad-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.launchpad-icon { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); }
+.launchpad-icon .icon { width: 17px; height: 17px; }
+.launchpad-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.launchpad-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-ui); }
+.launchpad-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--text-section) var(--mono); }
+.launchpad-tile kbd { flex: none; min-width: 18px; padding: 1px 4px; border: 1px solid var(--edge); border-radius: 4px; color: var(--muted); font: var(--text-micro) var(--mono); text-align: center; }
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    .launchpad-accent { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .launchpad .launchpad-tile::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(160px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--tone) 20%, transparent), transparent 70%); opacity: 0; }
+    .launchpad .launchpad-tile:is(:hover, :focus-visible)::before { opacity: 1; }
+    .launchpad .launchpad-tile:hover:not(:disabled) { box-shadow: 0 10px 26px -8px color-mix(in srgb, var(--tone) 30%, transparent); }
+    .launchpad .launchpad-tile > * { position: relative; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-fx="off"]) {
+      .launchpad .launchpad-tile { animation: launchpad-in 480ms var(--spring) both; animation-delay: min(calc(var(--i) * 26ms), 400ms); transition: translate 300ms var(--spring), border-color 200ms, box-shadow 300ms; }
+      .launchpad .launchpad-tile::before { transition: opacity 250ms; }
+      .launchpad .launchpad-tile:hover:not(:disabled) { translate: 0 -2px; }
+      .launchpad .launchpad-tile:active { translate: 0; scale: .98; }
+    }
+  }
+}
+@keyframes launchpad-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }

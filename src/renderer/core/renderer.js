@@ -7,7 +7,7 @@ const platformFonts = { win32: ['Cascadia Mono', 'Consolas', 'Cascadia Code', 'L
   || ['DejaVu Sans Mono', 'Liberation Mono', 'Ubuntu Mono', 'Noto Sans Mono'];
 const defaults = {
   profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block', scrollback: 4000, unicode11: true,
-  showRail: true, widgetLabels: true, showStatus: false, showCwd: true, showGrid: true, accent: '', effects: 'full', zen: false, appIcon: 'theme', terminalColors: '',
+  newTab: 'shell', showRail: true, widgetLabels: true, showStatus: false, showCwd: true, showGrid: true, accent: '', effects: 'full', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
   editorIntelligence: false, editorMinimap: false,
   notifyDesktop: true, notifyBell: true, longCommand: 10,
@@ -26,6 +26,7 @@ if (!['dark', 'light', 'midnight'].includes(settings.theme)) settings.theme = de
 if (!['', 'teal', 'violet'].includes(settings.accent)) settings.accent = defaults.accent;
 settings.effects = effectLevel(settings.effects);
 settings.widgetLabels = settings.widgetLabels !== false;
+if (!['shell', 'launchpad'].includes(settings.newTab)) settings.newTab = defaults.newTab;
 if (!['theme', 'dark', 'light', 'midnight'].includes(settings.appIcon)) settings.appIcon = defaults.appIcon;
 if (!Object.hasOwn(terminalSchemes, settings.terminalColors)) settings.terminalColors = defaults.terminalColors;
 if (!Number.isInteger(settings.font) || settings.font < 10 || settings.font > 32) settings.font = defaults.font;
@@ -375,7 +376,7 @@ async function closeTab(tab) {
   disposeTab(tab);
   if (tab === active) {
     if (tabs.length) activate(tabs[Math.min(index, tabs.length - 1)]);
-    else addTab();
+    else newTab();
   }
   renderAttention();
   layoutChanged();
@@ -550,7 +551,30 @@ function roomiestPane(tab) {
   return best;
 }
 
+// The launchpad gives way to the first other block opened in its tab: the new block takes its place.
+function launchpadIn(tab, pane) {
+  if (workspaceWidgets.get(pane)?.record.type === 'launchpad') return undefined;
+  return [tab.current, ...tab.page.querySelectorAll('.pane')]
+    .find(item => item && tab.page.contains(item) && workspaceWidgets.get(item)?.record.type === 'launchpad');
+}
+
 function place(tab, pane, orientation) {
+  const launchpad = launchpadIn(tab, pane);
+  if (launchpad) {
+    if (tab.maximized) setMaximized(tab);
+    launchpad.replaceWith(pane);
+    workspaceWidgets.get(launchpad)?.dispose();
+    if (tab.current === launchpad) tab.current = undefined;
+    // A tab that was only the launchpad takes the new block's name and icon, unless it was renamed.
+    const record = workspaceWidgets.get(pane)?.record;
+    const heading = record && widgetRegistry.get(record.type)?.heading(record.config);
+    if (!tab.renamed && pane.parentElement === tab.page && heading) {
+      setTabTitle(tab, heading[0]);
+      tab.symbol = heading[1];
+      tab.label.querySelector('.icon')?.replaceWith(icon(heading[1]));
+    }
+    return;
+  }
   let target = tab.current;
   if (target && !orientation) {
     if (tab.maximized) setMaximized(tab);
@@ -766,6 +790,7 @@ function registerBuiltInWidgets() {
   registerNetworkWidget();
   registerGithubWidget();
   registerJiraWidget();
+  registerLaunchpadWidget();
   registerWidget('terminal', {
     label: 'Terminal', short: 'terminal', icon: 'terminal', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: terminalContext,
@@ -1260,9 +1285,10 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   while (first?.first) first = first.first;
   const profile = options.profile || (first?.config?.profile || first?.profile) || $('profile').value;
   const remote = options.remote || first?.config?.remote || first?.remote;
+  const launchpad = first?.type === 'launchpad';
   const tab = {
-    page, remote, symbol: remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
-    title: title || remote?.name || profileNames[profile] || 'Terminal',
+    page, remote, symbol: launchpad ? 'plus' : remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
+    title: title || (launchpad ? 'New tab' : remote?.name || profileNames[profile] || 'Terminal'),
   };
   const group = document.createElement('div');
   group.className = 'tab-label';
@@ -1597,7 +1623,7 @@ fillProfileSelect($('profile'));
 $('font-family').replaceChildren(...platformFonts.map(name => new Option(name, name)));
 $('terminal-colors').replaceChildren(new Option('Match theme', ''), ...Object.entries(terminalSchemes).map(([id, { name }]) => new Option(name, id)));
 for (const [id, key] of Object.entries({
-  profile: 'profile', theme: 'theme', accent: 'accent', effects: 'effects', 'font-family': 'fontFamily', cursor: 'cursor', 'app-icon': 'appIcon', 'terminal-colors': 'terminalColors',
+  profile: 'profile', 'new-tab': 'newTab', theme: 'theme', accent: 'accent', effects: 'effects', 'font-family': 'fontFamily', cursor: 'cursor', 'app-icon': 'appIcon', 'terminal-colors': 'terminalColors',
 })) {
   const control = $(id);
   control.value = settings[key];
@@ -1805,7 +1831,7 @@ function setTabTitle(tab, title) {
   tab.close.setAttribute('aria-label', 'Close ' + title + ' tab');
   tab.close.dataset.tooltip = 'Close ' + title + ' tab (middle-click)';
 }
-$('add').onclick = () => addTab();
+$('add').onclick = () => newTab();
 function splitActive(orientation) {
   const profile = $('profile').value;
   addTerminal(active, orientation, { profile, directory: currentDirectory(active, profile) });
@@ -1889,7 +1915,7 @@ window.addEventListener('keydown', event => {
   else if (event.code === 'KeyD') splitActive('horizontal');
   else if (event.code === 'KeyE') splitActive('vertical');
   else if (/^Digit[1-9]$/.test(event.code)) focusPane(active, active.page.querySelectorAll('.pane')[event.code.at(-1) - 1]);
-  else if (event.code === 'KeyT') addTab();
+  else if (event.code === 'KeyT') newTab();
   else if (event.code === 'KeyW') closePane(active, active.current);
   else if (event.code === 'KeyF') showFind();
   else if (event.code === 'KeyI') toggleBroadcast();
