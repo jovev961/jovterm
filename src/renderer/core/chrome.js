@@ -724,7 +724,7 @@ function group(container, title, rows, fallback) {
 // The widget bar lists every registered widget, projects, and saved commands. Preferences store only its
 // order and hidden entries, so widgets added in later versions appear without a migration.
 function widgetBarItems() {
-  const items = new Map([...widgetRegistry].filter(([, definition]) => definition.available?.() !== false).map(([type, { label, short, icon: symbol }]) =>
+  const items = new Map([...widgetRegistry].filter(([, definition]) => definition.bar !== false && definition.available?.() !== false).map(([type, { label, short, icon: symbol }]) =>
     [type, { title: 'Open ' + label, label, short: short || label, symbol, launch: () => launchWidget(type) }]));
   items.set('projects', { title: 'Open Projects', label: 'Projects', short: 'projects', symbol: 'project', launch: openProjectMenu, menu: 'project-menu' });
   for (const entry of savedCommands) {
@@ -961,7 +961,9 @@ function showMenu(menu, rows, x, y, source) {
 }
 
 const commands = [
-  ['New terminal', 'plus', 'Ctrl+Shift+T', () => addTab()],
+  ['New tab', 'plus', 'Ctrl+Shift+T', () => newTab()],
+  ['New terminal tab', 'terminal', '', () => addTab()],
+  ['New tab page (launchpad)', 'plus', '', () => addTab({}, launchpadRecord())],
   ['Widget actions', 'stack', '', () => {
     const bounds = active.current.getBoundingClientRect();
     openWidgetMenu(active, active.current, bounds.left + 8, bounds.top + 8);

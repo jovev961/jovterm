@@ -344,6 +344,7 @@
       </section>
       <section data-setting-page="terminal" hidden><h3>Terminal</h3>
         <label>Default shell <select id="profile" name="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="wsl">WSL</option></select></label>
+        <label><span>New tab opens<small>The launchpad lists shells, SSH hosts, projects, saved commands and blocks, and gives way to the first one you open.</small></span><select id="new-tab" name="new-tab"><option value="shell">Default shell</option><option value="launchpad">Launchpad</option></select></label>
         <label><span>Reopen workspaces at launch</span><input id="restore-session" name="restore-session" type="checkbox" role="switch"></label>
         <label>Font family <select id="font-family" name="font-family"><option value="Cascadia Mono">Cascadia Mono</option><option value="Consolas">Consolas</option><option value="Cascadia Code">Cascadia Code</option><option value="Lucida Console">Lucida Console</option></select></label>
         <label><span>Font size<small>Ctrl+= and Ctrl+- change one block's size until it closes; Ctrl+0 resets it.</small></span><input id="font" name="font" type="number" min="10" max="32" step="1"></label>
@@ -429,6 +430,7 @@
 <script src="widgets/serial-widget.js" defer></script>
 <script src="widgets/browser-widget.js" defer></script>
 <script src="widgets/network-widget.js" defer></script>
+<script src="widgets/launchpad-widget.js" defer></script>
 <script src="widgets/github/github-widget.js" defer></script>
 <script src="widgets/github/github-review.js" defer></script>
 <script src="widgets/jira/jira-rich.js" defer></script>

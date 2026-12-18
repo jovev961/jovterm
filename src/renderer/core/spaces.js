@@ -100,7 +100,7 @@ function parkSpace() {
 }
 
 // `first` opens the first tab of a workspace that has none.
-function enterSpace(target, first = () => addTab(), focus = true) {
+function enterSpace(target, first = () => newTab(), focus = true) {
   if (target === space) {
     if (focus && active?.current) focusPane(active, active.current);
     return;
@@ -120,7 +120,7 @@ function enterSpace(target, first = () => addTab(), focus = true) {
       report('This workspace could not be restored. ' + error.message);
     }
   }
-  if (!tabs.length) (first || (() => addTab()))();
+  if (!tabs.length) (first || (() => newTab()))();
   else if (!active) activate(tabs.includes(target.activeTab) ? target.activeTab : tabs[0], focus);
   refreshSpaceSwitch();
   renderWidgetBar();

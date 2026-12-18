@@ -119,6 +119,15 @@ Sixth slice, 2026-12-18 (`motion.js`, a wrapper in `index.html`, the dock part o
   pointer magnification (Full). Labels stay on by default and Settings → Widget bar → Labels turns them off,
   which answers open question 2. Customize Widget Bar, saved commands, drag order and More are unchanged.
 
+Seventh slice, 2026-12-18 (`widgets/launchpad-widget.js`, `place` in `renderer.js`, the launchpad part of `style.css`):
+
+- Slice 10, done: the launchpad is a block type (`launchpad`, kept out of the widget bar) listing the installed
+  shells, saved SSH hosts, projects, saved commands and available blocks as tiles, with keys 1 to 9 and arrow
+  keys. The first block opened in its tab takes its place, and a tab that held only the launchpad takes that
+  block's name. Settings → Terminal → New tab opens chooses Default shell (the default) or Launchpad, which
+  answers open question 3; the palette also has New tab page (launchpad). The draft's empty sections are left
+  out rather than filled with examples.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.
@@ -173,7 +182,7 @@ matching update to `docs/DESIGN.md`.
 
 1. Default level: Subtle (recommended) or Full? Full for now, see "Done so far".
 2. Dock without labels (tooltips only), or keep today's labels as an option? Both: labels by default, a switch to turn them off.
-3. Should a new tab open the launchpad, or stay the default shell?
+3. Should a new tab open the launchpad, or stay the default shell? The shell, with Settings → Terminal → New tab opens to choose the launchpad.
 4. Which slices first? Recommended: 1, 2, 3, 4, then 6.
 
 ## Limits of the draft
