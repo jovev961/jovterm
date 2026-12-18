@@ -231,6 +231,50 @@ function showAppToast({ symbol, tone = 'accent', title, detail, actions = [] }) 
   return node;
 }
 
+// Dock: the widget bar's items show a mark when a block of their type is open in the current tab (at every
+// Effects level, it is information), and under Full their icons grow as the pointer passes along the bar.
+// Only the icon is scaled, so no item moves and nothing is laid out again.
+function markDockOpen() {
+  const open = new Set();
+  for (const pane of active?.page.querySelectorAll('.pane') || []) {
+    const type = workspaceWidgets.get(pane)?.record.type;
+    if (type) open.add(type);
+  }
+  for (const control of document.querySelectorAll('#widget-items button[data-widget-type]')) {
+    control.toggleAttribute('data-open', open.has(control.dataset.widgetType));
+  }
+}
+
+// The scale of an item whose centre is `distance` px from the pointer: largest under it, 1 beyond `reach`.
+function dockScale(distance, peak = .32, reach = 120) {
+  const near = Math.max(0, 1 - Math.abs(distance) / reach);
+  return Math.round((1 + peak * near * near) * 1000) / 1000;
+}
+
+function watchDock() {
+  const list = $('widget-items');
+  let frame = 0;
+  let pointer;
+  const magnify = () => settings.effects === 'full' && matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches;
+  const place = () => {
+    frame = 0;
+    const controls = list.querySelectorAll('button');
+    if (pointer === undefined || !magnify()) {
+      for (const control of controls) control.style.removeProperty('--dock-scale');
+      return;
+    }
+    for (const control of controls) {
+      const box = control.getBoundingClientRect();
+      control.style.setProperty('--dock-scale', String(dockScale(pointer - box.top - box.height / 2)));
+    }
+  };
+  const queue = () => { frame ||= requestAnimationFrame(place); };
+  list.addEventListener('pointermove', event => { pointer = event.clientY; queue(); });
+  list.addEventListener('pointerleave', () => { pointer = undefined; queue(); });
+  document.addEventListener('layout-changed', markDockOpen);
+  markDockOpen();
+}
+
 // Layout morph: when a block is split, closed, magnified, moved or swapped, each block glides from where it was.
 // The change happens at once, so code after it sees the new layout and each shell is resized once; only a
 // transform and a clip animate. Along an axis where a block grows it keeps its old edge and its new size is
@@ -290,4 +334,4 @@ function morphLayout(tab, change) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, morphFrame };
+if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, morphFrame, dockScale };

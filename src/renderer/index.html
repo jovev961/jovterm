@@ -48,11 +48,13 @@
     <main id="workspace" tabindex="-1" aria-label="Workspace blocks"></main>
   </div>
   <nav id="widget-bar" class="widget-bar" aria-label="Widgets">
-    <ul id="widget-items"></ul>
-    <div class="widget-bar-tools">
-      <button id="find" data-icon="search" title="Find in terminal (Ctrl+Shift+F)" aria-label="Find in terminal"></button>
-      <button id="commands" data-icon="command" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"></button>
-      <button id="settings" data-icon="settings" title="Settings" aria-label="Settings"></button>
+    <div class="widget-dock">
+      <ul id="widget-items"></ul>
+      <div class="widget-bar-tools">
+        <button id="find" data-icon="search" title="Find in terminal (Ctrl+Shift+F)" aria-label="Find in terminal"></button>
+        <button id="commands" data-icon="command" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"></button>
+        <button id="settings" data-icon="settings" title="Settings" aria-label="Settings"></button>
+      </div>
     </div>
   </nav>
 </div>
@@ -335,6 +337,7 @@
       </section>
       <section data-setting-page="widgetbar" hidden><h3>Widget bar</h3>
         <label><span>Show widget bar<small>The bar on the right that opens blocks.</small></span><input id="show-rail" name="show-rail" type="checkbox" role="switch"></label>
+        <label><span>Labels<small>Names under the icons. Off keeps icons with tooltips.</small></span><input id="widget-labels" name="widget-labels" type="checkbox" role="switch"></label>
         <h4>In the bar</h4><ul id="widget-bar-shown" class="widget-bar-list" aria-label="In the widget bar"></ul>
         <h4>Available</h4><ul id="widget-bar-hidden" class="widget-bar-list" aria-label="Available to add"></ul>
         <div class="setting-row"><span>Saved commands<small>A saved command can have its own button in the bar.</small></span><span class="setting-controls"><button id="widget-bar-command" type="button">New Saved Command…</button><button id="widget-bar-reset" type="button">Reset to Default</button></span></div>

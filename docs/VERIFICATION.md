@@ -384,6 +384,15 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal dock (December 2026)
+
+Slice 9 of `docs/plans/UI-PLAN.md`, checked on Windows 11:
+
+- `npm run check` and `npm test` (367 tests, 362 pass, 5 skipped), with new tests for `dockScale` and the dock markup and Labels switch. One run of `npm test` had a PowerShell test in `tests/terminal.test.cjs` time out; the file passed alone and the next full run passed.
+- `npm run verify:shell` passes its widget bar steps (order, Remove, Available, Add back) and then times out waiting for the video background to play, as `main` does on this machine.
+- The real app, off screen with a temporary profile: a terminal and System Monitor marked Terminal and System; a new tab without System Monitor dropped its mark and switching back restored it; pointing at Processes scaled it 1.32× and its neighbours 1.11× and 1.01×, and leaving cleared every scale; Subtle and Off scaled nothing; Labels off saved `widgetLabels: false` and gave 36 px items; the item list does not overflow at 900 px with labels on; the workspace is 1382 px wide at Full and at Off, so the capsule resizes no block. Dropping a dragged item on More (the block launcher), which did nothing before, now moves it to the end and saves the order (checked with DOM drag events at Full and Off; dropping the last item there keeps the order, and dropping on another item still places it before that item). Captures in `screenshots/ui-signal/`: `dock-graphite.png`, `dock-magnify.png`, `dock-labels-off.png`, `dock-labels-off-magnify.png`, `dock-porcelain.png`, `dock-midnight.png`, `dock-effects-off.png`.
+- Not checked: dragging items to reorder with the mouse in the capsule, a background image behind the capsule, forced colours, reduced motion, macOS and Linux. No benchmark was run.
+
 ## Signal overview (December 2026)
 
 Slice 8 of `docs/plans/UI-PLAN.md`, checked on Windows 11:

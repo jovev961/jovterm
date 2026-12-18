@@ -7,7 +7,7 @@ const platformFonts = { win32: ['Cascadia Mono', 'Consolas', 'Cascadia Code', 'L
   || ['DejaVu Sans Mono', 'Liberation Mono', 'Ubuntu Mono', 'Noto Sans Mono'];
 const defaults = {
   profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block', scrollback: 4000, unicode11: true,
-  showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', effects: 'full', zen: false, appIcon: 'theme', terminalColors: '',
+  showRail: true, widgetLabels: true, showStatus: false, showCwd: true, showGrid: true, accent: '', effects: 'full', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
   editorIntelligence: false, editorMinimap: false,
   notifyDesktop: true, notifyBell: true, longCommand: 10,
@@ -25,6 +25,7 @@ if (!Object.hasOwn(profileNames, settings.profile)) settings.profile = defaults.
 if (!['dark', 'light', 'midnight'].includes(settings.theme)) settings.theme = defaults.theme;
 if (!['', 'teal', 'violet'].includes(settings.accent)) settings.accent = defaults.accent;
 settings.effects = effectLevel(settings.effects);
+settings.widgetLabels = settings.widgetLabels !== false;
 if (!['theme', 'dark', 'light', 'midnight'].includes(settings.appIcon)) settings.appIcon = defaults.appIcon;
 if (!Object.hasOwn(terminalSchemes, settings.terminalColors)) settings.terminalColors = defaults.terminalColors;
 if (!Number.isInteger(settings.font) || settings.font < 10 || settings.font > 32) settings.font = defaults.font;
@@ -1604,7 +1605,7 @@ for (const [id, key] of Object.entries({
   control.onchange = () => { settings[key] = control.value; applySettings(); };
 }
 for (const [id, key] of Object.entries({
-  'show-rail': 'showRail', 'show-status': 'showStatus', 'show-cwd': 'showCwd', 'show-grid': 'showGrid',
+  'show-rail': 'showRail', 'widget-labels': 'widgetLabels', 'show-status': 'showStatus', 'show-cwd': 'showCwd', 'show-grid': 'showGrid',
 })) {
   $(id).onchange = () => updateChromeSetting(key, $(id).checked);
 }
@@ -1910,6 +1911,7 @@ window.addEventListener('keydown', event => {
 
 registerBuiltInWidgets();
 watchTabPills();
+watchDock();
 bindOverview();
 document.addEventListener('visibilitychange', () => {
   if (active) syncWidgets(active);

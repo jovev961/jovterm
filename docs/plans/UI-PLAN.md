@@ -113,6 +113,12 @@ Fifth slice, 2026-12-18 (`overview.js`, its sheet in `index.html` and `style.css
   titles, run state and attention. The draft's shrinking of the window behind it is left out: the sheet's
   backdrop blur does the same job without touching the terminals.
 
+Sixth slice, 2026-12-18 (`motion.js`, a wrapper in `index.html`, the dock part of `style.css`):
+
+- Slice 9, done: the widget bar becomes a glass capsule in the same column, with open marks (every level) and
+  pointer magnification (Full). Labels stay on by default and Settings → Widget bar → Labels turns them off,
+  which answers open question 2. Customize Widget Bar, saved commands, drag order and More are unchanged.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.
@@ -166,7 +172,7 @@ matching update to `docs/DESIGN.md`.
 ## Open questions for the owner
 
 1. Default level: Subtle (recommended) or Full? Full for now, see "Done so far".
-2. Dock without labels (tooltips only), or keep today's labels as an option?
+2. Dock without labels (tooltips only), or keep today's labels as an option? Both: labels by default, a switch to turn them off.
 3. Should a new tab open the launchpad, or stay the default shell?
 4. Which slices first? Recommended: 1, 2, 3, 4, then 6.
 

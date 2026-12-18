@@ -2349,3 +2349,29 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   }
 }
 @keyframes overview-in { from { opacity: 0; transform: translateY(18px) scale(.95); } }
+/* Dock (docs/plans/UI-PLAN.md, slice 9). The open marks are information and show at every Effects level; the
+   floating glass capsule and the magnification are Signal. The bar keeps its width, so no block resizes. */
+.widget-dock { display: contents; }
+.widget-bar li button { position: relative; }
+.widget-bar li button[data-open]::before { content: ""; position: absolute; left: -4px; top: 50%; width: 3px; height: 12px; margin-top: -6px; border-radius: 2px; background: var(--accent); }
+.widget-bar[data-labels="off"] li span { display: none; }
+.widget-bar[data-labels="off"] li button { padding-block: 8px; }
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    .widget-dock { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; margin: 0 5px 0 1px; padding-block: 2px 4px; border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--surface) 60%, transparent); backdrop-filter: blur(20px) saturate(1.4); box-shadow: var(--block-shadow), inset 0 1px 0 color-mix(in srgb, var(--fg) 6%, transparent); }
+    .widget-bar ul { padding-inline: 3px; }
+    .widget-bar li button { border-radius: 10px; }
+    .widget-bar li button[data-open]::before { left: -3px; box-shadow: 0 0 8px var(--accent); }
+    .widget-bar li button[data-open] { color: var(--fg); }
+    .widget-bar-tools { margin-inline: 7px; border-color: color-mix(in srgb, var(--fg) 9%, transparent); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-fx="full"] {
+      .widget-bar li .icon { transform: scale(var(--dock-scale, 1)); transform-origin: 50% 90%; transition: transform 140ms var(--out); }
+      .widget-bar[data-labels="off"] li .icon { transform-origin: 50% 50%; }
+      .widget-bar li button:active .icon { transform: scale(calc(var(--dock-scale, 1) * .86)); }
+      .widget-bar li button[data-open]::before { animation: dock-mark 420ms var(--spring); }
+    }
+  }
+}
+@keyframes dock-mark { from { scale: 1 0; } }
