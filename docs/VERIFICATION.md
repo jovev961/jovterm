@@ -384,6 +384,15 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal layout morph (December 2026)
+
+Slice 5 of `docs/plans/UI-PLAN.md`, checked on Windows 11:
+
+- `npm run check` and `npm test` (362 tests, 357 pass, 5 skipped); new unit tests for the first frame of a morph.
+- `npm run verify:terminal` (3 of 3 runs after the fix below), `npm run verify:widgets`, `npm run verify:browser` and `npm run verify:shell` pass. Two harnesses measured a block right after a layout change and read it mid-glide (terminal: the Ctrl+click point after File Explorer opened; shell: the boxes after restoring a magnified block, 1 px off from the spring's overshoot); both now wait until no `morph` animation runs. One `verify:shell` run timed out waiting for the video background to play, as before this change; the next run passed.
+- The real app, off screen with a temporary profile: right after `splitActive` the new block is in the DOM (the change stays synchronous); split, magnify, restore, swap, split below and close each start one animation per moved block (420 ms, the `--spring` easing) and leave none behind, with every box matching the layout afterwards; Subtle runs 200 ms with `--out`; Off and emulated reduced motion start none. Frames were captured with the animations paused part way: `screenshots/ui-signal/morph-split-graphite.png`, `morph-split-porcelain.png`, `morph-split-midnight.png`, `morph-magnify.png`, `morph-swap.png`, `morph-close.png`.
+- Not checked: a Browser block next to a morphing block by eye (the Browser harness passes, including magnify), dragging a block onto another with the mouse, macOS and Linux. No benchmark was run; the plan lists this slice as one worth a benchmark before Full stays the default.
+
 ## Signal activity island and toasts (December 2026)
 
 Slice 7 of `docs/plans/UI-PLAN.md`, checked on Windows 11:

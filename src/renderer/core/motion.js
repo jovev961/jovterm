@@ -231,4 +231,63 @@ function showAppToast({ symbol, tone = 'accent', title, detail, actions = [] }) 
   return node;
 }
 
-if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel };
+// Layout morph: when a block is split, closed, magnified, moved or swapped, each block glides from where it was.
+// The change happens at once, so code after it sees the new layout and each shell is resized once; only a
+// transform and a clip animate. Along an axis where a block grows it keeps its old edge and its new size is
+// revealed; where it shrinks it slides centre to centre. A Browser block's page is a native view placed from
+// the block's box, so it moves without the glide.
+const morphTiming = { full: [420, '--spring'], subtle: [200, '--out'] };
+let morphing = false;
+
+function morphAllowed() {
+  return settings.effects !== 'off' && !document.hidden
+    && matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches;
+}
+
+// The first frame for a block that was at `from` and is now at `to`, or null when it did not move.
+function morphFrame(from, to) {
+  const axis = (start, size, oldStart, oldSize) => size > oldSize
+    ? { shift: oldStart - start, cut: size - oldSize }
+    : { shift: oldStart + oldSize / 2 - (start + size / 2), cut: 0 };
+  const x = axis(to.left, to.width, from.left, from.width);
+  const y = axis(to.top, to.height, from.top, from.height);
+  if (Math.abs(x.shift) < 1 && Math.abs(y.shift) < 1 && x.cut < 1 && y.cut < 1) return null;
+  return { transform: `translate(${Math.round(x.shift)}px, ${Math.round(y.shift)}px)`, cut: [Math.round(x.cut), Math.round(y.cut)] };
+}
+
+function morphLayout(tab, change) {
+  if (morphing || !tab || tab !== active || !morphAllowed()) return change();
+  const before = new Map();
+  for (const pane of tab.page.querySelectorAll('.pane')) {
+    const box = pane.getBoundingClientRect();
+    if (box.width && box.height) before.set(pane, box);
+  }
+  morphing = true;
+  let result;
+  try { result = change(); } finally { morphing = false; }
+  if (!tabs.includes(tab) || tab !== active || tab.page.hidden) return result;
+  const [duration, token] = morphTiming[settings.effects] || morphTiming.full;
+  const easing = getComputedStyle(document.documentElement).getPropertyValue(token).trim() || 'ease-out';
+  const panes = [...tab.page.querySelectorAll('.pane')].filter(pane => workspaceWidgets.get(pane)?.record.type !== 'browser');
+  // A morph that is still running gives way; the next one starts from where the block is drawn now.
+  for (const pane of panes) for (const animation of pane.getAnimations()) if (animation.id === 'morph') animation.cancel();
+  for (const pane of panes) {
+    const to = pane.getBoundingClientRect();
+    if (!to.width || !to.height) continue;
+    const from = before.get(pane);
+    if (!from) {
+      pane.animate([{ opacity: 0, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }], { duration, easing, id: 'morph' });
+      continue;
+    }
+    const frame = morphFrame(from, to);
+    if (!frame) continue;
+    const round = getComputedStyle(pane).borderRadius;
+    pane.animate([
+      { transform: frame.transform, clipPath: `inset(0 ${frame.cut[0]}px ${frame.cut[1]}px 0 round ${round})` },
+      { transform: 'none', clipPath: `inset(0 0 0 0 round ${round})` },
+    ], { duration, easing, id: 'morph' });
+  }
+  return result;
+}
+
+if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, morphFrame };
