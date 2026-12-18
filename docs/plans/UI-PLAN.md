@@ -85,6 +85,13 @@ First slice, 2026-12-18 (`src/renderer/core/motion.js`, the Signal part of `styl
 - Slice 12, in part: still ambient gradients behind the chrome and gaps when there is no background image. No
   drift animation.
 
+Second slice, 2026-12-18 (`src/renderer/core/palette.js`, the command center and palette part of `style.css`):
+
+- Slice 6, done: the command center in the title bar, palette scopes (All, Blocks, Tabs, Snippets; Tab cycles
+  them), match highlighting, a key and count footer, and with Effects on the glass sheet, gradient edge, icon
+  tiles, gliding selection and spring opening. The draft's Ctrl+K is not used: shells read Ctrl+K, so the palette
+  keeps Ctrl+Shift+P. Not done: group headings in the results, which the listbox would need as `role="group"`.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.

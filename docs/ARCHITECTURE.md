@@ -10,7 +10,7 @@ Code lives under `src/`, split by Electron process; the repository root holds on
 src/main/            privileged main process: app.js (Electron entry, package "main") and one module per service
 src/preload/         preload.js, the only bridge between the page and main
 src/renderer/        the sandboxed page: index.html, style.css
-  core/              app shell shared by every block: widgets.js (registry), chrome.js, motion.js, spaces.js, attention.js,
+  core/              app shell shared by every block: widgets.js (registry), chrome.js, motion.js, palette.js, spaces.js, attention.js,
                      commands.js, projects.js, phone.js, renderer.js
   widgets/           one file per block (monitoring.js, file-widgets.js, docker-widget.js, ...)
     git/ github/ jira/   a folder per block that needs more than one file
@@ -54,6 +54,7 @@ Rules:
 - `widgets.js` owns the trusted registry, workspace version reader, and widget lifecycle.
 - `spaces.js` owns live workspaces, the automatic session, and layout capture.
 - `motion.js` owns the Signal effects (`docs/plans/UI-PLAN.md`): the validated `effects` preference (`full`, `subtle`, `off`) as `data-fx` on the root, the selection pill of the two tab rows (one `MutationObserver` and one `ResizeObserver` on the rows, coalesced to one placement per frame, no polling), and the run light (`setRunState(tab, pane, state)` sets `data-run` on the block and its tab; an ending clears itself after 1.8 s). The terminal block calls it from its existing command tracking, and it holds no state of its own beyond the timers of endings. All drawing is CSS behind `data-fx`; the orbit of a running block stops by itself after twelve turns.
+- `palette.js` holds the palette's scopes (`paletteScopes`, `nextPaletteScope`), query highlighting (`matchRanges`, `markMatches`, text nodes only) and the gliding selection (`placePaletteGlide`). `chrome.js` keeps the action catalog and results (`commandResults`, with `openTabRows` for the Tabs scope), `setPaletteScope` and the keys, and wires the title bar's command center to `openPalette`.
 - `commands.js` owns saved commands, the `command` widget type, snippets, and the shared library dialog. `projects.js` owns projects and how they open workspaces.
 - `chrome.js` defines icons, reusable action rows, the command palette and block launcher, the shared action catalog, tab interaction, widget bar, block metadata, and status bar. It invokes the same renderer actions as the terminal controls.
 - `src/renderer/style.css` defines theme, spacing, and typography tokens and loads a local Nerd Font symbols fallback only for private-use glyphs. Renderer settings map semantic tokens to xterm's options and pass the resolved title colors to the Windows overlay.

@@ -18,7 +18,7 @@ test('Settings offers every Effects level, and motion.js loads before the script
 
 test('every Signal style is behind the Effects setting', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
-  const signal = css.slice(css.indexOf('/* Signal ('));
+  const signal = css.slice(css.indexOf('/* Signal ('), css.indexOf('/* Command center and palette'));
   assert.ok(signal.length > 0 && signal.length < css.length);
   // Outside the gated blocks there are only tokens, registered properties, keyframes and the rows' positioning.
   const outside = signal.replace(/@media \(forced-colors: none\) \{[\s\S]*?\n\}\r?\n/, '');

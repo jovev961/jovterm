@@ -17,7 +17,7 @@ On macOS every **Ctrl+Shift** shortcut below is **⇧⌘** (Cmd+Shift), and Ctrl
 
 - **Ctrl+Shift+T** opens a tab. **Ctrl+Shift+W** closes the focused block.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle tabs. **F2** renames the active tab. Drag tabs to reorder them, use the tab context menu, or press **Alt+Left/Right** while a tab is focused.
-- **Ctrl+Shift+P** opens the command palette. Type to filter, press the arrow keys to select a command, and press **Enter** to run it.
+- **Ctrl+Shift+P**, or the search field in the middle of the title bar, opens the command palette. Type to filter, press the arrow keys to select a command, and press **Enter** to run it. **Tab** switches the scope: All, Blocks, Tabs (jump to any open tab or workspace) and Snippets.
 - **Ctrl+Shift+N** opens the block launcher for shells, widgets, and saved SSH connections. **Ctrl+Shift+D** splits right and **Ctrl+Shift+E** splits below. A block opened from the widget bar splits the roomiest block.
 - **Ctrl+Shift+M** magnifies the focused block over the others and restores it. Clicking the dimmed area also restores it. Shells behind it keep running at their own size.
 - **Ctrl+Shift+B** toggles the widget bar. **Ctrl+Shift+J** toggles distraction-free mode. Drag widget bar items to reorder them, or right-click one to move or remove it. **Settings → Widget bar** (also **Customize Widget Bar…** on right-click) lists every item, with move, Remove and Add, and Reset to Default.

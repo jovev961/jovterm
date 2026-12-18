@@ -13,6 +13,8 @@
     <button id="space-switch" data-icon="chevron" popovertarget="space-menu" title="All workspaces (Ctrl+Shift+O)" aria-label="All workspaces"></button>
   </div>
   <div class="drag-space"></div>
+  <button id="command-center" class="command-center" type="button" data-icon="search" aria-label="Command palette"><span>Search commands, blocks and tabs</span><kbd id="command-center-key"></kbd></button>
+  <div class="drag-space"></div>
 </header>
 <div id="space-menu" class="popup" popover aria-label="Workspaces"></div>
 <div id="launcher" class="popup" popover aria-label="New terminal profile"></div>
@@ -64,9 +66,11 @@
 <div id="chrome-tooltip" popover="manual" aria-hidden="true"></div>
 <dialog id="palette" closedby="any" aria-label="Command palette">
   <div class="palette-input"><span data-icon="command"></span><input id="command-query" name="command" type="search" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-list" aria-label="Search commands" placeholder="Search commands…"><kbd>Esc</kbd></div>
+  <div id="palette-scopes" class="palette-scopes" role="group" aria-label="Search in"></div>
   <div id="command-list" role="listbox" aria-label="Commands"></div>
   <p id="command-empty" class="empty" role="status" hidden>No matching commands.</p>
   <p id="command-hint" class="palette-hint" hidden><kbd>Enter</kbd> or click inserts. <kbd>Ctrl+Enter</kbd> or Ctrl+click inserts and runs.</p>
+  <div class="palette-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> <span id="command-enter">Run</span></span><span><kbd>Tab</kbd> Scope</span><span id="command-count"></span></div>
 </dialog>
 <dialog id="project-dialog" class="sheet library" aria-labelledby="project-heading" aria-describedby="project-description">
   <form id="project-form" autocomplete="off" novalidate>
@@ -385,6 +389,7 @@
 <script src="core/terminal-broadcast.js" defer></script>
 <script src="core/chrome.js" defer></script>
 <script src="core/motion.js" defer></script>
+<script src="core/palette.js" defer></script>
 <script src="core/spaces.js" defer></script>
 <script src="core/attention.js" defer></script>
 <script src="core/commands.js" defer></script>

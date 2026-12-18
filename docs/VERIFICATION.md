@@ -384,6 +384,15 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal command center and palette (December 2026)
+
+Slice 6 of `docs/plans/UI-PLAN.md`, checked on Windows 11:
+
+- `npm run check` and `npm test` (`tests/palette.test.cjs`: match ranges, the Unicode length guard, scope order and wrap, the markup and script order).
+- `npm run verify:widgets` passes. `npm run verify:shell` passed on its second run; the first timed out waiting for the background video to play, a wait that does not touch the palette.
+- The real app, started off screen with a temporary profile by a scratch script: the command center opened the palette (108 results in All); arrow keys moved the selection; "git show" gave 8 results with 16 highlighted parts; Tab twice reached the Tabs scope with three tabs in two workspaces and two workspace rows, and choosing the first row switched to the other workspace and its tab and closed the palette; at 880 px the command center was hidden. Graphite, Porcelain, Midnight and Effects Off were viewed. Captures in `screenshots/ui-signal/`: `command-center.png`, `palette-graphite.png`, `palette-tabs.png`, `palette-porcelain.png`, `palette-midnight.png`, `palette-effects-off.png`.
+- Not checked: the macOS and Linux title bars with the command center, forced colours, reduced motion, a screen reader. No benchmark was run; the blur is drawn only while the palette is open.
+
 ## Signal effects, first slice (December 2026)
 
 Effects setting, block look, sliding tab pill, run light and ambient light (`docs/plans/UI-PLAN.md`, slices 1 to 4 in part and 12 in part). Checked on Windows 11 with Electron's own Node:
