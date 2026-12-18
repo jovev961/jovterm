@@ -332,14 +332,16 @@ async function closePane(tab, pane) {
   if (dirtyFilePanes.has(pane) && !await confirmFileClose()) return;
   if (!tabs.includes(tab) || !tab.page.contains(pane)) return;
   if (draggedWidget === pane) draggedWidget = undefined;
-  if (tab.maximized === pane) setMaximized(tab);
-  workspaceWidgets.get(pane)?.dispose();
-  const sibling = detachPane(pane);
-  if (tab.current === pane) {
-    focusPane(tab, sibling.matches('.pane') ? sibling : sibling.querySelector('.pane'), tab === active);
-  }
-  renderAttention();
-  layoutChanged();
+  morphLayout(tab, () => {
+    if (tab.maximized === pane) setMaximized(tab);
+    workspaceWidgets.get(pane)?.dispose();
+    const sibling = detachPane(pane);
+    if (tab.current === pane) {
+      focusPane(tab, sibling.matches('.pane') ? sibling : sibling.querySelector('.pane'), tab === active);
+    }
+    renderAttention();
+    layoutChanged();
+  });
 }
 
 let confirmingFileClose = false;
@@ -590,26 +592,32 @@ function canMoveWidget(tab, source, target) {
 
 function relocateWidget(tab, source, target, edge) {
   if (!canMoveWidget(tab, source, target)) return;
-  if (edge) {
-    detachPane(source);
-    const split = makeSplit(['above', 'below'].includes(edge) ? 'vertical' : 'horizontal');
-    target.replaceWith(split);
-    const [first, second] = ['left', 'above'].includes(edge) ? [source, target] : [target, source];
-    split.prepend(first);
-    split.append(second);
-  } else {
-    const placeholder = document.createComment('widget placement');
-    source.replaceWith(placeholder);
-    target.replaceWith(source);
-    placeholder.replaceWith(target);
-  }
-  focusPane(tab, source);
-  layoutChanged();
+  morphLayout(tab, () => {
+    if (edge) {
+      detachPane(source);
+      const split = makeSplit(['above', 'below'].includes(edge) ? 'vertical' : 'horizontal');
+      target.replaceWith(split);
+      const [first, second] = ['left', 'above'].includes(edge) ? [source, target] : [target, source];
+      split.prepend(first);
+      split.append(second);
+    } else {
+      const placeholder = document.createComment('widget placement');
+      source.replaceWith(placeholder);
+      target.replaceWith(source);
+      placeholder.replaceWith(target);
+    }
+    focusPane(tab, source);
+    layoutChanged();
+  });
 }
 
 // A magnified block floats over the others. They keep their size, so no shell is resized,
 // and syncWidgets suspends their visual work until the block is restored.
 function setMaximized(tab, pane) {
+  morphLayout(tab, () => setMagnified(tab, pane));
+}
+
+function setMagnified(tab, pane) {
   tab.maximized = pane;
   tab.page.classList.toggle('has-magnified', Boolean(pane));
   for (const item of tab.page.querySelectorAll('.pane, .divider')) {
@@ -701,9 +709,11 @@ function addWidget(tab, record, orientation, mount, initialData) {
   mountWidget(pane, record, { tab, initialData });
   if (mount) mount(pane);
   else {
-    place(tab, pane, orientation);
-    focusPane(tab, pane);
-    layoutChanged();
+    morphLayout(tab, () => {
+      place(tab, pane, orientation);
+      focusPane(tab, pane);
+      layoutChanged();
+    });
   }
   return pane;
 }

@@ -98,6 +98,14 @@ Third slice, 2026-12-18 (`motion.js`, the island and toasts part of `style.css`,
   click to go there) and in-app toasts for a failure in a tab out of view, once a tab until seen. The draft's
   progress percentage is left out: a shell does not report progress, and the island shows no clock.
 
+Fourth slice, 2026-12-18 (`motion.js`, four call sites in `renderer.js`):
+
+- Slice 5, done: split, close, magnify and restore, move and swap glide each block to its new place. Built
+  with Web Animations on each block (transform and clip) after a synchronous change, not View Transitions:
+  a View Transition applies the change a frame later, which every caller of `addWidget` and the harnesses would
+  have to wait for, and it blocks the pointer while it runs. This way also needs no snapshot of a terminal
+  canvas. The Browser block moves without the glide.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.

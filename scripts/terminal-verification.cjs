@@ -54,8 +54,10 @@ const windows = process.platform === 'win32';
       }
     };
     // Ctrl+click (Cmd+click) on the last output row of a terminal that holds `needle`, as a user would:
-    // hover first so xterm finds the link, then click.
+    // hover first so xterm finds the link, then click. A block that is still gliding to its new place
+    // (the layout morph) is measured once it has arrived.
     const ctrlClick = async (pane, needle) => {
+      await until(`!document.getAnimations().some(animation => animation.id === 'morph')`);
       const point = JSON.parse(await js(`JSON.stringify((() => {
         const term = terminals.get(${pane}.dataset.id).term;
         term.scrollToBottom();

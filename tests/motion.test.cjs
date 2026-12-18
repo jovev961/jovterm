@@ -2,11 +2,23 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { effectLevels, effectLevel } = require('../src/renderer/core/motion.js');
+const { effectLevels, effectLevel, morphFrame } = require('../src/renderer/core/motion.js');
 
 test('the Effects level falls back to Full for anything unknown', () => {
   for (const level of effectLevels) assert.equal(effectLevel(level), level);
   for (const value of [undefined, null, '', 'FULL', 'none', 1, {}]) assert.equal(effectLevel(value), 'full');
+});
+
+test('a layout morph keeps the old edge where a block grows and slides centre to centre where it shrinks', () => {
+  const box = (left, top, width, height) => ({ left, top, width, height });
+  assert.equal(morphFrame(box(0, 0, 800, 600), box(0, 0, 800, 600)), null);
+  assert.equal(morphFrame(box(0, 0, 800, 600), box(0.4, 0.3, 800.5, 600)), null);
+  // Split right: the block keeps its left edge and halves; it slides so its centre starts at the old centre.
+  assert.deepEqual(morphFrame(box(0, 0, 800, 600), box(0, 0, 396, 600)), { transform: 'translate(202px, 0px)', cut: [0, 0] });
+  // Its neighbour closes: the block grows to the right from its old left edge, revealed by the clip.
+  assert.deepEqual(morphFrame(box(404, 0, 396, 600), box(0, 0, 800, 600)), { transform: 'translate(404px, 0px)', cut: [404, 0] });
+  // Magnify: it grows on both axes from its old corner.
+  assert.deepEqual(morphFrame(box(404, 300, 396, 300), box(20, 15, 760, 570)), { transform: 'translate(384px, 285px)', cut: [364, 270] });
 });
 
 test('Settings offers every Effects level, and motion.js loads before the scripts that call it', () => {

@@ -299,7 +299,9 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         await js('closeTab(active)');
         await wait(300);
 
-        // Magnify must not resize the shells behind it, whichever side of a split it came from.
+        // Magnify must not resize the shells behind it, whichever side of a split it came from. Boxes are read
+        // once the layout morph has finished gliding the block.
+        const settled = () => until(`!document.getAnimations().some(animation => animation.id === 'morph')`);
         for (const index of [0, 1, 2]) {
           const read = () => js(`[...active.page.querySelectorAll('.pane')].map(pane => {
             const box = pane.getBoundingClientRect(), term = terminals.get(pane.dataset.id)?.term;
@@ -309,12 +311,14 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
           await js(`focusPane(active, active.page.querySelectorAll('.pane')[${index}])`);
           await key('M');
           await wait(250);
+          await settled();
           assert.equal(await js('active.current.matches(".magnified")'), true);
           const during = await read();
           before.forEach((value, position) => { if (position !== index) assert.equal(during[position], value, 'Block ' + position + ' moved behind block ' + index); });
           if (index === 0) await shot('shell-magnified');
           await key('M');
           await wait(250);
+          await settled();
           assert.deepEqual(await read(), before);
         }
         assert.equal(await js(`[...document.querySelectorAll('.pane-title > span:first-child, .pane-title > .icon + span')].every(node => node.scrollWidth <= node.clientWidth + 1)`), true, 'Block titles fit when there is room');
