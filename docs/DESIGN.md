@@ -27,7 +27,7 @@ The app icon is Panes: a rounded tile with a tall pane holding a prompt and two 
 - Use Segoe UI Variable Text with Segoe UI fallback. Controls and navigation use 13 px, dialog headings use 16 px, and pane labels and session status use 12 px. Section labels and dense metadata use 11 px. Use medium or semibold weights only for hierarchy and selection.
 - Use the selected monospace family for terminal text. Default to Cascadia Mono with Consolas as a Windows fallback. Keep the default at 15 px and the supported range at 10–32 px. Paths, dimensions, and shortcut hints use monospace with tabular numerals where applicable.
 - Bundle the upstream [Nerd Fonts v3.4.0 Symbols Only](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.4.0) monospaced face. The local face supplements private-use code points after the chosen and Windows fallback faces. It leaves ordinary text and cell measurement to the selected monospace stack and requires no OS font installation. See the [bundled license](../assets/fonts/LICENSE).
-- Use 4, 8, 12, 16, and 24 px for spacing. The title bar is 40 px, the widget bar is 58 px, block headers are 30 px, gaps are 5 px, and the optional footer is 27 px. Controls use a 5 px radius and blocks use 8 px. Reserve elevation for the magnified block and transient overlays.
+- Use 4, 8, 12, 16, and 24 px for spacing. The title bar is 40 px, the widget bar is 58 px, block headers are 30 px, gaps are 5 px, and the optional footer is 27 px. Controls use a 5 px radius and blocks use 8 px. Reserve elevation for the magnified block and transient overlays. With Effects on (Full or Subtle, see "Signal effects"), gaps are 7 px, blocks use a 10 px radius and each block carries one soft shadow (`--block-shadow`); with Effects off the values above apply unchanged.
 
 ## Chrome and navigation
 
@@ -56,6 +56,18 @@ The app icon is Panes: a rounded tile with a tall pane holding a prompt and two 
 ## Interaction and motion
 
 Use a subdued hover fill and a high-contrast focus indicator. Keep selected text readable on its actual fill and reserve disabled styling for unavailable actions. Menus and the palette share inset rows and the raised surface. A 100 ms opacity and position transition applies only when opening a menu or tooltip, with reduced-motion preferences respected. The terminal viewport and pane resize do not animate.
+
+### Signal effects
+
+Settings › Appearance › Effects has three levels, kept in the `effects` preference and set on the root as `data-fx`: Full (the default), Subtle and Off. `docs/plans/UI-PLAN.md` holds the whole direction and what is still to come. The rules:
+
+- Every effect is written behind `:root:not([data-fx="off"])` in the Signal part of `style.css`. Off is the still interface described in the rest of this document, with nothing added. Motion also sits behind `prefers-reduced-motion: no-preference`, so reduced motion keeps the colours and drops the movement. Forced colours keep the plain styles.
+- Light carries state; it is not decoration. A terminal or command block shows a **run light** while its command runs: under Full a light circles the block's edge (a 2 px ring just inside the border, from `--accent` through `--violet` to `--teal`) for about half a minute and then rests as a steady accent edge; under Subtle it is the steady edge from the start. When the command ends with a known exit code, the edge shows `--ok` (the terminal green) or `--danger` for under two seconds and clears. A shell without command marks reports no exit code, so its light just goes out. The tab of a block that is running shows a small ring in place of its icon, and a failure that ended in another tab leaves a red dot until that tab is opened.
+- The focused block of a split has a gradient edge (`--grad`) and a soft glow in the accent; a lone block has neither. Over a background image the focused block keeps the plain accent border.
+- One pill per tab row sits behind the selected workspace and the selected tab and slides to the new selection with the `--spring` easing (450 ms). `motion.js` gives the row the selected item's place; the item's own fill steps aside.
+- Ambient light: with no background image, the window is lit by still radial gradients of `--accent`, `--violet` and `--teal` behind the title bar, tab row, widget bar and gaps. Blocks stay opaque. The light stays clear of the top right corner, where Windows draws the caption buttons on the plain chrome colour.
+- Header tools of a block that is neither focused nor hovered are dimmed to 45% and keep their layout box.
+- No effect changes the size of a block, and nothing animates the terminal's text grid. Use the motion tokens (`--spring`, `--out`) for new motion; do not add an effect without a state it explains and without an Off path.
 
 ## Workspace widgets
 

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-fx="full" data-color="accent">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JovTerm UI draft: Signal</title>
+<link rel="stylesheet" href="draft.css">
+<body class="boot">
+<div id="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="frame">
+  <header class="titlebar">
+    <div class="brand" role="img" aria-label="JovTerm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 5v9.5a4 4 0 0 1-4 4H7"/><rect x="15.5" y="14" width="3.5" height="5" rx="1"/></svg></div>
+    <div id="spaces" class="strip" role="tablist" aria-label="Workspaces"></div>
+    <button id="space-add" class="tool" type="button" data-icon="plus" title="New workspace" aria-label="New workspace"></button>
+    <button id="cc" class="cc" type="button" data-icon="search" aria-label="Open the command palette"><span>Search, run or jump to anything</span><kbd>Ctrl K</kbd></button>
+    <button id="island" class="island" type="button" data-state="idle" aria-live="polite" aria-label="Running jobs"></button>
+    <div class="captions" aria-hidden="true">
+      <i><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></i>
+      <i><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg></i>
+      <i><svg viewBox="0 0 10 10"><path d="m0 0 10 10M10 0 0 10"/></svg></i>
+    </div>
+  </header>
+  <div class="shell">
+    <div class="canvas">
+      <nav class="tab-strip" aria-label="Tabs">
+        <div id="tabs" class="strip" role="tablist" aria-label="Tabs"></div>
+        <button id="tab-add" class="tool" type="button" data-icon="plus" title="New tab" aria-label="New tab"></button>
+        <span class="spacer"></span>
+        <button id="overview-open" class="tool" type="button" data-icon="grid" title="Overview (Alt+O)" aria-label="Overview"></button>
+        <button id="zen-toggle" class="tool" type="button" data-icon="zen" title="Zen mode (Alt+Z)" aria-label="Zen mode"></button>
+      </nav>
+      <main id="workspace" aria-label="Workspace blocks"></main>
+    </div>
+    <nav id="dock" aria-label="Blocks"><div id="dock-cap" class="dock-cap"></div></nav>
+  </div>
+  <footer class="status">
+    <div id="status-info" style="display: flex; gap: 14px; min-width: 0; overflow: hidden"></div>
+    <div class="tour" aria-label="Draft tour">
+      <span class="tag grad-text">DRAFT TOUR</span>
+      <button id="tour-play" class="play" type="button" data-tour="play" data-icon="command"><span>Play tour</span></button>
+      <button type="button" data-tour="palette"><span>Palette</span><kbd>Ctrl K</kbd></button>
+      <button type="button" data-tour="overview"><span>Overview</span><kbd>Alt O</kbd></button>
+      <button type="button" data-tour="magnify"><span>Magnify</span><kbd>Alt M</kbd></button>
+      <button type="button" data-tour="theme"><span>Theme</span><kbd>Alt T</kbd></button>
+      <button type="button" data-tour="zen"><span>Zen</span><kbd>Alt Z</kbd></button>
+      <button type="button" data-tour="fail"><span>Fail a command</span></button>
+      <button type="button" data-tour="fx"><span>Effects</span><kbd id="tour-fx">Full</kbd></button>
+    </div>
+  </footer>
+</div>
+<div id="scrim"></div>
+<div id="overview" aria-hidden="true">
+  <div class="ov-top"><h1>Workspaces</h1><p>Every workspace and tab at a glance. Pick one to fly in.</p><kbd>Esc</kbd></div>
+  <div id="ov-grid" class="ov-grid"></div>
+</div>
+<dialog id="palette" closedby="any" aria-label="Command palette">
+  <div class="pal-input" data-icon="palette"><input id="pal-query" type="search" spellcheck="false" autocomplete="off" placeholder="Search actions, blocks, tabs and themes…" aria-label="Search commands"><kbd>Esc</kbd></div>
+  <div id="pal-scopes" class="pal-scopes"></div>
+  <div id="pal-list" class="pal-list" role="listbox" aria-label="Commands"></div>
+  <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> run</span><span><kbd>Tab</kbd> scope</span><span id="pal-count" class="count"></span></div>
+</dialog>
+<div id="look" popover aria-label="Look"></div>
+<div id="toasts"></div>
+<div id="zen-hint">Zen mode · Esc to leave</div>
+<div id="caption" popover="manual" role="status"></div>
+<script src="draft-widgets.js"></script>
+<script src="draft.js"></script>

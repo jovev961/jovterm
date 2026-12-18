@@ -304,6 +304,7 @@
       <section data-setting-page="appearance"><h3>Appearance</h3>
         <label>Theme <select id="theme" name="theme"><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></label>
         <label>Accent <select id="accent" name="accent"><option value="">Theme default</option><option value="teal">Teal</option><option value="violet">Violet</option></select></label>
+        <label><span>Effects<small>Full adds motion and a light that runs around a block while its command runs. Subtle keeps the look without moving light. Off is the still interface.</small></span><select id="effects" name="effects"><option value="full">Full</option><option value="subtle">Subtle</option><option value="off">Off</option></select></label>
         <label><span>App icon<small>The taskbar or Dock icon while JovTerm runs. Shortcuts and the installer keep Graphite.</small></span><span class="app-icon-choice"><img id="app-icon-preview" alt="" width="28" height="28" hidden><select id="app-icon" name="app-icon"><option value="theme">Match theme</option><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></span></label>
         <label><span>Show status bar</span><input id="show-status" name="show-status" type="checkbox" role="switch"></label>
         <label><span>Show directory in status bar</span><input id="show-cwd" name="show-cwd" type="checkbox" role="switch"></label>
@@ -383,6 +384,7 @@
 <script src="core/terminal-paste.js" defer></script>
 <script src="core/terminal-broadcast.js" defer></script>
 <script src="core/chrome.js" defer></script>
+<script src="core/motion.js" defer></script>
 <script src="core/spaces.js" defer></script>
 <script src="core/attention.js" defer></script>
 <script src="core/commands.js" defer></script>
