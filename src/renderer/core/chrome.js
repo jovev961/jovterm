@@ -804,7 +804,20 @@ function renderWidgetBar() {
       widgetBarMenu(type, bounds.left, bounds.bottom);
     };
   }
-  entry('grid', 'more', 'Open block launcher (Ctrl+Shift+N)', () => openPalette('blocks'));
+  // The block launcher stays last; an item dropped on it goes to the end of the bar, just before it.
+  const launcher = entry('grid', 'more', 'Open block launcher (Ctrl+Shift+N)', () => openPalette('blocks'));
+  launcher.ondragover = event => {
+    if (!draggedWidgetType) return;
+    event.preventDefault();
+    launcher.setAttribute('data-drag-over', '');
+  };
+  launcher.ondragleave = () => launcher.removeAttribute('data-drag-over');
+  launcher.ondrop = event => {
+    event.preventDefault();
+    launcher.removeAttribute('data-drag-over');
+    if (draggedWidgetType) moveWidgetType(draggedWidgetType);
+  };
+  markDockOpen();
   if ($('preferences').open) renderWidgetBarSettings();
 }
 
@@ -1857,8 +1870,10 @@ function updateChromeSetting(key, value) {
 
 function applyChromeSettings() {
   $('widget-bar').hidden = !settings.showRail || settings.zen;
+  $('widget-bar').dataset.labels = settings.widgetLabels ? 'on' : 'off';
   $('status-bar').hidden = !settings.showStatus || settings.zen;
   $('show-rail').checked = settings.showRail;
+  $('widget-labels').checked = settings.widgetLabels;
   $('show-status').checked = settings.showStatus;
   $('show-cwd').checked = settings.showCwd;
   $('show-grid').checked = settings.showGrid;

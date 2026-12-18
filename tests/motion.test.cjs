@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { effectLevels, effectLevel, morphFrame } = require('../src/renderer/core/motion.js');
+const { effectLevels, effectLevel, morphFrame, dockScale } = require('../src/renderer/core/motion.js');
 
 test('the Effects level falls back to Full for anything unknown', () => {
   for (const level of effectLevels) assert.equal(effectLevel(level), level);
@@ -19,6 +19,20 @@ test('a layout morph keeps the old edge where a block grows and slides centre to
   assert.deepEqual(morphFrame(box(404, 0, 396, 600), box(0, 0, 800, 600)), { transform: 'translate(404px, 0px)', cut: [404, 0] });
   // Magnify: it grows on both axes from its old corner.
   assert.deepEqual(morphFrame(box(404, 300, 396, 300), box(20, 15, 760, 570)), { transform: 'translate(384px, 285px)', cut: [364, 270] });
+});
+
+test('dock magnification is largest under the pointer and fades to nothing at its reach', () => {
+  assert.equal(dockScale(0), 1.32);
+  assert.equal(dockScale(43), dockScale(-43));
+  assert.ok(dockScale(20) > dockScale(43) && dockScale(43) > dockScale(80) && dockScale(80) > 1);
+  assert.ok(dockScale(110) > 1);
+  for (const distance of [120, 160, -400]) assert.equal(dockScale(distance), 1);
+});
+
+test('the widget bar sits in a dock wrapper and Settings has its Labels switch', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  assert.match(html, /<nav id="widget-bar" class="widget-bar" aria-label="Widgets">\s*<div class="widget-dock">\s*<ul id="widget-items"><\/ul>/);
+  assert.match(html, /<input id="widget-labels" name="widget-labels" type="checkbox" role="switch">/);
 });
 
 test('Settings offers every Effects level, and motion.js loads before the scripts that call it', () => {
