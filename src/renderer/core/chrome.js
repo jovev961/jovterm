@@ -1055,6 +1055,7 @@ function commandResults() {
     const rows = linkedEntries(snippets).map(entry => [entry.name, 'snippet', '', run => useSnippet(entry, run), entry.text]);
     return [...matching(rows), ['Manage Snippets…', 'edit', '', () => openSnippets()]];
   }
+  if (paletteMode === 'tabs') return matching(openTabRows(''));
   const saved = linkedEntries(savedCommands).map(entry => [(blocks ? '' : 'Run: ') + entry.name, entry.icon, '', () => launchCommand(entry), entry.command]);
   const widgets = [...widgetRegistry].filter(([type, definition]) => (!blocks || type !== 'terminal') && definition.available?.() !== false).map(([type, definition]) =>
     [(blocks ? '' : 'Add Widget: ') + definition.label, definition.icon, '', () => launchWidget(type)]);
@@ -1081,7 +1082,23 @@ function commandResults() {
   ] : [];
   const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
   const shells = shownProfiles().map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]);
-  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts]);
+  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts, ...openTabRows('Go to ')]);
+}
+
+// The open tabs of every live workspace, then the workspaces themselves, to jump to. A workspace that has
+// not been entered since the session was restored has no tabs yet, so only its own row reaches it.
+function openTabRows(prefix) {
+  const rows = [];
+  for (const item of spaces) {
+    for (const tab of item === space ? tabs : item.tabs) {
+      rows.push([(prefix ? prefix + 'Tab: ' : '') + tab.title, tab.symbol, '', () => {
+        enterSpace(item, undefined, false);
+        activate(tab);
+      }, item.name]);
+    }
+  }
+  for (const item of spaces) rows.push([prefix + 'Workspace: ' + item.name, item.icon, '', () => enterSpace(item)]);
+  return rows;
 }
 
 function executeCommand(command, alternate = false) {
@@ -1100,15 +1117,18 @@ function highlightCommand() {
   } else {
     $('command-query').removeAttribute('aria-activedescendant');
   }
+  placePaletteGlide(selected);
 }
 
 function renderCommands() {
   const list = $('command-list');
   list.replaceChildren();
   commandIndex = 0;
+  const words = $('command-query').value.toLowerCase().trim().split(/\s+/);
   for (const command of commandResults()) {
     const [title, symbol, shortcut, , detail] = command;
     const row = actionRow(symbol, title, event => executeCommand(command, primaryKey(event)), detail?.slice(0, 200).replaceAll('\n', ' ⏎ '));
+    markMatches(row.querySelector('span'), title, words);
     row.className = 'command-row';
     row.id = 'command-' + list.childElementCount;
     row.setAttribute('role', 'option');
@@ -1122,18 +1142,27 @@ function renderCommands() {
     list.append(row);
   }
   $('command-empty').hidden = Boolean(list.childElementCount);
+  $('command-count').textContent = list.childElementCount === 1 ? '1 result' : list.childElementCount + ' results';
   highlightCommand();
 }
 
-function openPalette(mode = 'all') {
-  paletteMode = mode;
-  $('command-query').value = '';
-  const label = { blocks: 'Add a block…', snippets: 'Search snippets…' }[mode] || 'Search commands…';
+// The scopes (palette.js) narrow one palette: everything, blocks to add, open tabs and workspaces, snippets.
+function setPaletteScope(mode) {
+  paletteMode = paletteScopes.some(([scope]) => scope === mode) ? mode : 'all';
+  const label = { blocks: 'Add a block…', tabs: 'Go to a tab or workspace…', snippets: 'Search snippets…' }[paletteMode] || 'Search commands, blocks and tabs…';
   $('command-query').placeholder = label;
   $('command-query').setAttribute('aria-label', label.slice(0, -1));
-  $('command-hint').hidden = mode !== 'snippets';
-  $('palette').showModal();
+  $('command-hint').hidden = paletteMode !== 'snippets';
+  $('command-enter').textContent = { blocks: 'Add', tabs: 'Go', snippets: 'Insert' }[paletteMode] || 'Run';
+  renderPaletteScopes(paletteMode, setPaletteScope);
   renderCommands();
+}
+
+function openPalette(mode = 'all') {
+  $('command-query').value = '';
+  $('command-list').removeAttribute('data-glide');
+  $('palette').showModal();
+  setPaletteScope(mode);
   $('command-query').focus();
 }
 
@@ -1862,10 +1891,18 @@ function initChrome() {
   for (const node of document.querySelectorAll('button[data-icon][title]')) enableTooltip(node);
   initTooltips();
   $('commands').onclick = () => openPalette();
+  $('command-center').onclick = () => openPalette();
+  $('command-center-key').textContent = shortcutLabel('Ctrl+Shift+P');
   $('space-add').onclick = () => newSpace();
   renderWidgetBar();
   $('command-query').oninput = renderCommands;
   $('palette').onkeydown = event => {
+    // Tab in the search field moves between the scopes instead of leaving the field.
+    if (event.key === 'Tab' && event.target === $('command-query') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      setPaletteScope(nextPaletteScope(paletteMode, event.shiftKey));
+      return;
+    }
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
     const results = commandResults();
     if (event.key === 'Enter' && event.target !== $('command-query')) return;
