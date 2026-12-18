@@ -90,7 +90,7 @@ vm\installs22.x`; prepend it to PATH when the shell's default Node is older.
 - `docs/ARCHITECTURE.md` describes application architecture and technical decisions.
 - `docs/PERFORMANCE.md` records the benchmark methodology, baseline, and regression budgets.
 - `docs/ROADMAP.md` records implementation priorities and acceptance criteria.
-- `docs/plans/GIT-PLAN.md` tracks the Git integration slices and phases; `docs/plans/GITHUB-PLAN.md` the GitHub block; `docs/plans/JIRA-PLAN.md` the Jira block; `docs/plans/MACOS-PLAN.md` the macOS port; `docs/plans/LINUX-PLAN.md` the Linux port; `docs/plans/TERMINAL-PLAN.md` terminal features, custom shortcuts and the File Viewer editor.
+- `docs/plans/GIT-PLAN.md` tracks the Git integration slices and phases; `docs/plans/GITHUB-PLAN.md` the GitHub block; `docs/plans/JIRA-PLAN.md` the Jira block; `docs/plans/MACOS-PLAN.md` the macOS port; `docs/plans/LINUX-PLAN.md` the Linux port; `docs/plans/TERMINAL-PLAN.md` terminal features, custom shortcuts and the File Viewer editor; `docs/plans/UI-PLAN.md` the proposed Signal interface overhaul, with its draft in `docs/drafts/ui/`.
 - `docs/VERIFICATION.md` records verification runs, harnesses and screenshots.
 
 Keep these documents synchronized with the implementation. Clearly label planned functionality and describe it as complete only after it is implemented.
