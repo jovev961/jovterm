@@ -384,6 +384,15 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal activity island and toasts (December 2026)
+
+Slice 7 of `docs/plans/UI-PLAN.md`, checked on Windows 11:
+
+- `npm run check` and `npm test`; `npm run verify:attention` passes.
+- `npm run verify:terminal` failed in 2 of 4 runs on this branch and passed in 1 of 1 on `main`. Both failures timed out at the Ctrl+click path step: `src/app.js` was looked up in the shell's previous folder. A copy of the harness that logs each command's recorded folder passed, with the right folder, and the last two runs passed. The likely cause is a race in the harness, which types the next command as soon as the previous one is marked finished, possibly before the shell has reported its new folder. It is not proven unrelated to this change.
+- The real app, started off screen with a temporary profile by a scratch script: `echo quick` never showed the island; `ping -n 6` in a hidden tab showed it after a second with the command and tab, then "passed · 5.1 s", then it left; a failing command (`cmd /c exit 4`) in the hidden tab while the window was in front showed "failed · exit 4" in the island, a red dot on the tab and one in-app toast, and no Windows notification; Show brought the block forward and removed the toast and the dot; with Effects Off the island still named a run; clicking it brought the block forward. Graphite, Porcelain and Midnight were viewed. Captures in `screenshots/ui-signal/`: `island-running.png`, `island-passed.png`, `island-effects-off.png`, `toast-failed-graphite.png`, `toast-failed-porcelain.png`, `toast-failed-midnight.png`.
+- Not checked: macOS and Linux title bars with the island, forced colours, reduced motion, a screen reader with the toasts' live region. No benchmark was run.
+
 ## Signal command center and palette (December 2026)
 
 Slice 6 of `docs/plans/UI-PLAN.md`, checked on Windows 11:

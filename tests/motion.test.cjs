@@ -16,6 +16,12 @@ test('Settings offers every Effects level, and motion.js loads before the script
   assert.ok(html.indexOf('core/motion.js') > 0 && html.indexOf('core/motion.js') < html.indexOf('core/renderer.js'));
 });
 
+test('the title bar has the activity island and the page a polite region for toasts', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'index.html'), 'utf8');
+  assert.match(html, /<button id="island" class="island" type="button" hidden><\/button>/);
+  assert.match(html, /<div id="toasts" class="app-toasts" aria-live="polite"><\/div>/);
+});
+
 test('every Signal style is behind the Effects setting', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
   const signal = css.slice(css.indexOf('/* Signal ('), css.indexOf('/* Command center and palette'));

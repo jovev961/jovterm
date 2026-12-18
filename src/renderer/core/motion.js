@@ -49,8 +49,9 @@ function watchTabPills() {
 }
 
 // Run light. `state` is 'running', 'ok', 'fail' or nothing. An ending shows for a moment, then clears.
+// `info` names the run: `label` (the command) when it starts, `exit` (the code, if known) when it ends.
 const runEndings = new WeakMap();
-function setRunState(tab, pane, state) {
+function setRunState(tab, pane, state, info = {}) {
   clearTimeout(runEndings.get(pane));
   runEndings.delete(pane);
   if (state) pane.dataset.run = state;
@@ -62,6 +63,7 @@ function setRunState(tab, pane, state) {
     }, 1800));
   }
   refreshTabRun(tab, state);
+  trackRun(tab, pane, state, info);
 }
 
 // A tab shows that one of its blocks is running, and keeps a failure that ended out of sight until the
@@ -69,9 +71,164 @@ function setRunState(tab, pane, state) {
 function refreshTabRun(tab, ended) {
   const item = tab?.label?.parentElement;
   if (!item) return;
+  if (tab === active) seenTabToasts(tab);
   if (tab.page.querySelector('.pane[data-run="running"]')) item.dataset.run = 'running';
   else if (ended === 'fail' && tab !== active) item.dataset.run = 'fail';
   else if (item.dataset.run !== 'fail' || tab === active) delete item.dataset.run;
+}
+
+// Activity island: one pill in the title bar names the command running anywhere, where it runs and how many
+// others run, and shows for a moment how it ended. A command shows only once it has run for a second, so
+// quick commands never flicker. Clicking it brings the block forward. There is no clock: the island changes
+// only when a run starts, ends or passes its first second.
+const runs = new Map();
+const islandDelay = 1000;
+const islandEnding = 2800;
+let islandShown;
+let islandTimer = 0;
+
+function trackRun(tab, pane, state, info) {
+  const entry = runs.get(pane);
+  if (state === 'running') {
+    runs.set(pane, { tab, pane, label: String(info.label || tab.title).slice(0, 80), since: performance.now() });
+    clearTimeout(islandTimer);
+    islandTimer = setTimeout(paintIsland, islandDelay);
+    return;
+  }
+  if (!entry) return;
+  runs.delete(pane);
+  const duration = performance.now() - entry.since;
+  if ((state === 'ok' || state === 'fail') && duration >= islandDelay) {
+    paintIsland({ ...entry, state, exit: info.exit, duration });
+    if (state === 'fail') failureToast(entry, info.exit, duration);
+  } else if (islandShown?.pane === pane) paintIsland();
+}
+
+// The run to name: the newest that has passed its first second.
+function islandRun() {
+  const now = performance.now();
+  let shown;
+  for (const entry of runs.values()) if (now - entry.since >= islandDelay && entry.pane.isConnected && (!shown || entry.since > shown.since)) shown = entry;
+  return shown;
+}
+
+function runPlace(tab) {
+  const home = workspaceOf(tab);
+  return (spaces.length > 1 && home ? home.name + ' › ' : '') + tab.title;
+}
+
+function paintIsland(ending) {
+  clearTimeout(islandTimer);
+  islandTimer = 0;
+  const node = $('island');
+  const shown = ending || islandRun();
+  islandShown = shown;
+  if (!shown) {
+    node.hidden = true;
+    delete node.dataset.state;
+    node.replaceChildren();
+    node.removeAttribute('aria-label');
+    // A run that has not passed its first second yet shows when it does.
+    const waiting = [...runs.values()].reduce((first, entry) => Math.min(first, entry.since), Infinity);
+    if (waiting < Infinity) islandTimer = setTimeout(paintIsland, Math.max(0, waiting + islandDelay - performance.now()));
+    return;
+  }
+  const others = [...runs.values()].filter(entry => entry !== shown && entry.pane.isConnected).length;
+  const state = shown.state || 'running';
+  const detail = state === 'running' ? runPlace(shown.tab) + (others ? ' · +' + others : '')
+    : (state === 'ok' ? 'passed' : 'failed' + (shown.exit !== undefined ? ' · exit ' + shown.exit : '')) + ' · ' + formatDuration(shown.duration);
+  const mark = state === 'running' ? document.createElement('span') : icon(state === 'ok' ? 'check' : 'cross');
+  if (state === 'running') mark.className = 'island-spinner';
+  const name = document.createElement('b');
+  name.textContent = shown.label;
+  const place = document.createElement('span');
+  place.textContent = detail;
+  node.replaceChildren(mark, name, place);
+  node.dataset.state = state;
+  node.hidden = false;
+  node.setAttribute('aria-label', shown.label + ', ' + (state === 'running' ? 'running in ' + runPlace(shown.tab) + (others ? ', and ' + others + ' more' : '') : detail) + '. Show it.');
+  if (ending) islandTimer = setTimeout(() => paintIsland(), islandEnding);
+}
+
+function revealIsland() {
+  const pane = islandShown?.pane;
+  if (pane?.isConnected) revealPane(pane);
+}
+
+// Toasts: an in-app notice when a command fails in a tab that is not in view while JovTerm has focus, once
+// a tab until it is seen. They follow Settings › Terminal › Windows notifications. When the window is in the
+// background, the Windows notification (attention.js) is the one that shows, so the same failure is not told twice.
+const toastedTabs = new WeakSet();
+const recentInAppToasts = new WeakMap();
+const toastLife = 6000;
+
+function failureToast(entry, exit, duration) {
+  const { tab, pane, label } = entry;
+  if (!settings.notifyDesktop || !document.hasFocus() || document.visibilityState !== 'visible') return;
+  if (tab === active || toastedTabs.has(tab)) return;
+  toastedTabs.add(tab);
+  recentInAppToasts.set(pane, Date.now());
+  showAppToast({
+    symbol: 'warning', tone: 'danger', title: label + ' failed',
+    detail: runPlace(tab) + (exit !== undefined ? ' · exit ' + exit : '') + ' · ' + formatDuration(duration),
+    actions: [['Show', () => { if (pane.isConnected) revealPane(pane); }, true], ['Dismiss']],
+  });
+}
+
+// True when an in-app toast told of this block a moment ago, so a Windows notification would repeat it.
+function toastedInApp(pane) {
+  return document.hasFocus() && Date.now() - (recentInAppToasts.get(pane) || 0) < 2000;
+}
+
+function seenTabToasts(tab) {
+  toastedTabs.delete(tab);
+}
+
+function showAppToast({ symbol, tone = 'accent', title, detail, actions = [] }) {
+  const holder = $('toasts');
+  while (holder.childElementCount >= 3) holder.lastElementChild.remove();
+  const node = document.createElement('div');
+  node.className = 'app-toast';
+  node.setAttribute('role', 'status');
+  node.dataset.tone = tone;
+  const heading = document.createElement('b');
+  heading.textContent = title;
+  const text = document.createElement('small');
+  text.textContent = detail;
+  node.append(icon(symbol), heading, text);
+  let timer;
+  const dismiss = () => {
+    clearTimeout(timer);
+    if (!node.isConnected || node.classList.contains('leaving')) return;
+    node.classList.add('leaving');
+    // Without motion there is no leaving animation, and the node goes at once.
+    const motion = settings.effects !== 'off' && matchMedia('(prefers-reduced-motion: no-preference)').matches;
+    if (motion) setTimeout(() => node.remove(), 220);
+    else node.remove();
+  };
+  if (actions.length) {
+    const row = document.createElement('div');
+    row.className = 'app-toast-actions';
+    for (const [label, action, primary] of actions) {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.textContent = label;
+      if (primary) control.className = 'primary';
+      control.onclick = () => { action?.(); dismiss(); };
+      row.append(control);
+    }
+    node.append(row);
+  }
+  // Pointing at a toast or focusing it keeps it; it leaves a few seconds after.
+  const hold = () => clearTimeout(timer);
+  const release = () => { clearTimeout(timer); timer = setTimeout(dismiss, toastLife / 2); };
+  node.addEventListener('pointerenter', hold);
+  node.addEventListener('pointerleave', release);
+  node.addEventListener('focusin', hold);
+  node.addEventListener('focusout', release);
+  holder.prepend(node);
+  timer = setTimeout(dismiss, toastLife);
+  return node;
 }
 
 if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel };

@@ -942,14 +942,15 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   // `exit` comes from the shell's command mark (OSC 133;D) when it reports one.
   function promptShown(exit) {
     const elapsed = commandStarted === undefined ? 0 : performance.now() - commandStarted;
+    // The run light ends green or red when the shell reported an exit code, and just goes out when it did not.
+    // It goes first, so an in-app toast of a failure can stand in for the Windows notification below.
+    if (commandStarted !== undefined) setRunState(tab, pane, exit === undefined ? undefined : exit ? 'fail' : 'ok', { exit });
     if (commandStarted !== undefined && settings.longCommand && elapsed >= settings.longCommand * 1000) {
       const seconds = Math.round(elapsed / 1000);
       const duration = seconds < 120 ? seconds + ' s' : Math.round(seconds / 60) + ' min';
       const ending = exit ? ' failed (exit ' + exit + ') after ' : ' finished after ';
       raiseAttention(tab, pane, 'done', (commandText || 'Command') + ending + duration + '.');
     }
-    // The run light ends green or red when the shell reported an exit code, and just goes out when it did not.
-    if (commandStarted !== undefined) setRunState(tab, pane, exit === undefined ? undefined : exit ? 'fail' : 'ok');
     commandStarted = undefined;
     promptEnd = undefined;
     atPrompt = true;
@@ -984,7 +985,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     atPrompt = false;
     promptEnd = undefined;
     commandStarted = commandText ? performance.now() : undefined;
-    if (commandStarted !== undefined) setRunState(tab, pane, 'running');
+    if (commandStarted !== undefined) setRunState(tab, pane, 'running', { label: commandText });
   });
   term.parser.registerOscHandler(7, value => {
     try {
@@ -1068,7 +1069,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       updateDirectory(session.directory || directory || '');
       if (!away && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
       if (session.state === 'Starting') session.state = 'running';
-      if (command && session.state === 'running') setRunState(tab, pane, 'running');
+      if (command && session.state === 'running') setRunState(tab, pane, 'running', { label: options.name });
       describe();
     }).catch(error => {
       if (terminals.has(id)) {
@@ -1101,7 +1102,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     const stopped = performance.now() - interrupted < 10000;
     session.state = !command ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
     commandStarted = undefined;
-    setRunState(tab, pane, !command || stopped ? undefined : code === 0 ? 'ok' : 'fail');
+    setRunState(tab, pane, !command || stopped ? undefined : code === 0 ? 'ok' : 'fail', { exit: code });
     describe();
     const summary = !command ? 'Shell exited (' + code + ').' :
       options.name + (stopped ? ' stopped.' : code === 0 ? ' finished.' : ' ended with exit code ' + code + '.');

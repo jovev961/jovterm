@@ -2255,3 +2255,48 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
   }
 }
 @keyframes palette-in { from { opacity: 0; transform: translateY(-12px) scale(.97); } }
+/* Activity island and toasts (docs/plans/UI-PLAN.md, slice 7). Both are information, so they show at every
+   Effects level; the glass, the glow, the spinning ring and the entrances are Signal effects. */
+.titlebar > .island { flex: 0 1 auto; min-width: 0; max-width: min(420px, 34vw); align-self: center; height: 28px; margin-right: var(--s2); display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3) 0 var(--s2); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); white-space: nowrap; font-size: var(--text-section); }
+.titlebar > .island[hidden] { display: none; }
+.island > b { flex: none; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-family: var(--mono); }
+.island > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.island > .icon { flex: none; width: 14px; height: 14px; }
+.island[data-state="ok"] > .icon { color: var(--ansi-green); }
+.island[data-state="fail"] > .icon { color: var(--danger); }
+.island-spinner { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent); border-top-color: var(--accent); }
+@media (max-width: 760px) { .titlebar > .island { display: none; } }
+.app-toasts { position: fixed; right: calc(var(--bar-width) + var(--s3)); bottom: 40px; z-index: 40; display: flex; flex-direction: column; gap: var(--s2); pointer-events: none; }
+.app-toast { --tone: var(--accent); width: 330px; max-width: calc(100vw - var(--bar-width) - 40px); display: grid; grid-template-columns: auto 1fr; gap: 2px var(--s2); padding: var(--s3); border: 1px solid var(--edge); border-radius: var(--dialog-radius); background: var(--surface); box-shadow: var(--shadow); pointer-events: auto; }
+.app-toast[data-tone="danger"] { --tone: var(--danger); }
+.app-toast > .icon { grid-row: span 3; margin-top: 1px; color: var(--tone); }
+.app-toast > b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-toast > small { color: var(--muted); font-size: var(--text-section); overflow-wrap: anywhere; }
+.app-toast-actions { display: flex; gap: var(--s1); margin-top: var(--s2); }
+.app-toast-actions button { min-height: 24px; padding: 0 var(--s2); }
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    .titlebar > .island { border-color: color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--panel) 70%, transparent); backdrop-filter: blur(14px); }
+    .titlebar > .island[data-state="running"] { box-shadow: 0 0 18px -6px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .titlebar > .island[data-state="ok"] { border-color: color-mix(in srgb, var(--ansi-green) 55%, transparent); box-shadow: 0 0 22px -4px color-mix(in srgb, var(--ansi-green) 35%, transparent); }
+    .titlebar > .island[data-state="fail"] { border-color: color-mix(in srgb, var(--danger) 60%, transparent); box-shadow: 0 0 22px -4px color-mix(in srgb, var(--danger) 40%, transparent); }
+    .app-toast { overflow: hidden; position: relative; border-color: color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--surface) 84%, transparent); backdrop-filter: blur(24px) saturate(1.5); box-shadow: 0 20px 50px -16px #000b; }
+    .app-toast::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--tone); transform-origin: 0 50%; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-fx="off"]) {
+      .titlebar > .island:not([hidden]) { animation: island-in 450ms var(--spring); }
+      .island > .icon { animation: island-mark 400ms var(--spring); }
+      .island-spinner { animation: run-spin 800ms linear infinite; }
+      .app-toast { animation: toast-in 500ms var(--spring) both; }
+      .app-toast::after { animation: toast-life 6000ms linear forwards; }
+      .app-toast:is(:hover, :focus-within)::after { animation-play-state: paused; }
+      .app-toast.leaving { animation: toast-out 220ms ease-in forwards; }
+    }
+  }
+}
+@keyframes island-in { from { opacity: 0; scale: .7; } }
+@keyframes island-mark { from { scale: 0; } }
+@keyframes toast-in { from { opacity: 0; translate: 40px 0; scale: .96; } }
+@keyframes toast-out { to { opacity: 0; translate: 30px 0; } }
+@keyframes toast-life { to { scale: 0 1; } }
