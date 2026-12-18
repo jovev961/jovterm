@@ -7,7 +7,7 @@ const platformFonts = { win32: ['Cascadia Mono', 'Consolas', 'Cascadia Code', 'L
   || ['DejaVu Sans Mono', 'Liberation Mono', 'Ubuntu Mono', 'Noto Sans Mono'];
 const defaults = {
   profile: defaultShellProfile, theme: 'dark', font: 15, fontFamily: platformFonts[0], cursor: 'block', scrollback: 4000, unicode11: true,
-  showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', zen: false, appIcon: 'theme', terminalColors: '',
+  showRail: true, showStatus: false, showCwd: true, showGrid: true, accent: '', effects: 'full', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
   editorIntelligence: false, editorMinimap: false,
   notifyDesktop: true, notifyBell: true, longCommand: 10,
@@ -24,6 +24,7 @@ for (const key of ['widgetOrder', 'widgetHidden']) {
 if (!Object.hasOwn(profileNames, settings.profile)) settings.profile = defaults.profile;
 if (!['dark', 'light', 'midnight'].includes(settings.theme)) settings.theme = defaults.theme;
 if (!['', 'teal', 'violet'].includes(settings.accent)) settings.accent = defaults.accent;
+settings.effects = effectLevel(settings.effects);
 if (!['theme', 'dark', 'light', 'midnight'].includes(settings.appIcon)) settings.appIcon = defaults.appIcon;
 if (!Object.hasOwn(terminalSchemes, settings.terminalColors)) settings.terminalColors = defaults.terminalColors;
 if (!Number.isInteger(settings.font) || settings.font < 10 || settings.font > 32) settings.font = defaults.font;
@@ -221,6 +222,7 @@ function applySettings() {
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
   root.dataset.accent = settings.accent;
+  applyEffects();
   const styles = getComputedStyle(root);
   const token = name => styles.getPropertyValue('--' + name).trim();
   const backdrop = root.hasAttribute('data-backdrop');
@@ -306,6 +308,7 @@ function activate(tab, focus = true) {
   }
   if (previous && previous !== tab) syncWidgets(previous);
   syncWidgets(tab, true);
+  refreshTabRun(tab);
   if (tab.current && focus) focusPane(tab, tab.current);
   tab.label.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   updateBackdrop();
@@ -945,6 +948,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       const ending = exit ? ' failed (exit ' + exit + ') after ' : ' finished after ';
       raiseAttention(tab, pane, 'done', (commandText || 'Command') + ending + duration + '.');
     }
+    // The run light ends green or red when the shell reported an exit code, and just goes out when it did not.
+    if (commandStarted !== undefined) setRunState(tab, pane, exit === undefined ? undefined : exit ? 'fail' : 'ok');
     commandStarted = undefined;
     promptEnd = undefined;
     atPrompt = true;
@@ -979,6 +984,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     atPrompt = false;
     promptEnd = undefined;
     commandStarted = commandText ? performance.now() : undefined;
+    if (commandStarted !== undefined) setRunState(tab, pane, 'running');
   });
   term.parser.registerOscHandler(7, value => {
     try {
@@ -1062,10 +1068,12 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       updateDirectory(session.directory || directory || '');
       if (!away && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
       if (session.state === 'Starting') session.state = 'running';
+      if (command && session.state === 'running') setRunState(tab, pane, 'running');
       describe();
     }).catch(error => {
       if (terminals.has(id)) {
         session.state = 'Failed';
+        setRunState(tab, pane, command ? 'fail' : undefined);
         describe();
         term.writeln((command ? 'Could not run ' + options.name + '. ' : 'Could not start shell. ') + error.message);
         offerStart();
@@ -1092,6 +1100,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   session.onExit = code => {
     const stopped = performance.now() - interrupted < 10000;
     session.state = !command ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
+    commandStarted = undefined;
+    setRunState(tab, pane, !command || stopped ? undefined : code === 0 ? 'ok' : 'fail');
     describe();
     const summary = !command ? 'Shell exited (' + code + ').' :
       options.name + (stopped ? ' stopped.' : code === 0 ? ' finished.' : ' ended with exit code ' + code + '.');
@@ -1124,6 +1134,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     dispose() {
       if (searchSession === session) searchSession = undefined;
       if (tab.primarySession === session) tab.primarySession = undefined;
+      setRunState(tab, pane);
       terminals.delete(id);
       leaveBroadcast(tab, id);
       observer.disconnect();
@@ -1574,7 +1585,7 @@ fillProfileSelect($('profile'));
 $('font-family').replaceChildren(...platformFonts.map(name => new Option(name, name)));
 $('terminal-colors').replaceChildren(new Option('Match theme', ''), ...Object.entries(terminalSchemes).map(([id, { name }]) => new Option(name, id)));
 for (const [id, key] of Object.entries({
-  profile: 'profile', theme: 'theme', accent: 'accent', 'font-family': 'fontFamily', cursor: 'cursor', 'app-icon': 'appIcon', 'terminal-colors': 'terminalColors',
+  profile: 'profile', theme: 'theme', accent: 'accent', effects: 'effects', 'font-family': 'fontFamily', cursor: 'cursor', 'app-icon': 'appIcon', 'terminal-colors': 'terminalColors',
 })) {
   const control = $(id);
   control.value = settings[key];
@@ -1887,6 +1898,7 @@ window.addEventListener('keydown', event => {
 }, true);
 
 registerBuiltInWidgets();
+watchTabPills();
 document.addEventListener('visibilitychange', () => {
   if (active) syncWidgets(active);
 });

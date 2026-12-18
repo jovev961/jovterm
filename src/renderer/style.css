@@ -2141,3 +2141,66 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .terminal-colors-cursor { display: inline-block; width: 1ch; }
 .terminal-colors-swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; margin-top: 8px; }
 .terminal-colors-swatches span { height: 10px; border-radius: 2px; }
+/* Signal (docs/plans/UI-PLAN.md). Everything here is behind the Effects setting: the root carries
+   `data-fx` "full", "subtle" or "off", and Off keeps the still interface. Motion also needs the system to
+   allow it, and forced colours keep the plain styles. Light carries state: a block's edge runs while its
+   command runs, then shows green or red for a moment. Nothing here changes the size of a block. */
+@property --orbit { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+:root {
+  --spring: linear(0, .006, .025 2.8%, .101 6.1%, .539 18.9%, .721 25.3%, .849 31.5%, .937 38.1%, .968 41.8%, .991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);
+  --out: cubic-bezier(.2, .8, .2, 1);
+  --grad: linear-gradient(115deg, var(--accent), var(--violet) 55%, var(--teal));
+  --block-shadow: 0 1px 2px #0005, 0 12px 28px -16px #000d;
+  --ok: var(--ansi-green);
+}
+:root[data-theme="light"] { --block-shadow: 0 1px 2px #2529371a, 0 12px 28px -16px #25293759; }
+#space-tabs, #tabs { position: relative; }
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    --gap: 7px; --block-radius: 10px;
+    .pane { --glow: 0 0 0 0 transparent; box-shadow: var(--block-shadow), var(--glow); }
+    .pane:not(.active, :hover, :focus-within) > .pane-bar > .pane-actions { opacity: .45; }
+    .divider:is(:hover, :focus-visible, :active)::after { box-shadow: 0 0 10px var(--accent); }
+    /* One pill per tab row, placed by motion.js behind the selected item; the item's own fill steps aside. */
+    :is(#space-tabs, #tabs)::before { content: ""; position: absolute; left: 0; top: 50%; width: var(--pill-w, 0); height: 28px; margin-top: -14px; translate: var(--pill-x, 0) 0; border-radius: 7px; pointer-events: none; background: color-mix(in srgb, var(--pill-rule, var(--accent)) 15%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill-rule, var(--accent)) 26%, transparent), inset 0 1px 0 color-mix(in srgb, var(--fg) 8%, transparent); }
+    :is(.space-tab, .tab-label):has([aria-selected="true"])::before { background: transparent; }
+    /* A tab with a running block shows a ring in place of its icon; a failure that ended out of sight, a red dot. */
+    .tab-label[data-run] > [role="tab"] > .icon { opacity: 0; }
+    .tab-label[data-run] > [role="tab"]::after { content: ""; position: absolute; left: calc(var(--s3) + 2px); top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; }
+    .tab-label[data-run="running"] > [role="tab"]::after { border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent); border-top-color: var(--accent); }
+    .tab-label[data-run="fail"] > [role="tab"]::after { scale: .67; background: var(--danger); }
+    /* The run light is a 2 px ring just inside the block's border. */
+    .pane::before { content: ""; position: absolute; inset: 0; z-index: 4; padding: 2px; border-radius: calc(var(--block-radius) - 1px); pointer-events: none; opacity: 0; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+    .pane[data-run="running"] { border-color: color-mix(in srgb, var(--accent) 60%, var(--edge)); --glow: 0 0 30px -10px color-mix(in srgb, var(--accent) 70%, transparent); }
+    .pane[data-run="running"]::before { opacity: .5; background: var(--accent); }
+    .pane[data-run="ok"] { border-color: var(--ok); --glow: 0 0 34px -8px color-mix(in srgb, var(--ok) 60%, transparent); }
+    .pane[data-run="ok"]::before { opacity: 1; background: var(--ok); }
+    .pane[data-run="fail"] { border-color: var(--danger); --glow: 0 0 34px -8px color-mix(in srgb, var(--danger) 65%, transparent); }
+    .pane[data-run="fail"]::before { opacity: 1; background: var(--danger); }
+  }
+  /* The focused block of a split: a gradient edge and a soft glow. Over a background image the block is
+     translucent, so it keeps the plain accent border. */
+  :where(:root:not([data-fx="off"], [data-backdrop]) .split) .pane.active:not(.magnified) { border-color: transparent; background: linear-gradient(var(--bg), var(--bg)) padding-box, var(--grad) border-box; --glow: 0 0 26px -10px color-mix(in srgb, var(--accent) 65%, transparent); }
+  /* Ambient light behind the gaps and the chrome. It is a still gradient, and it stays clear of the top
+     right corner, where Windows paints the caption buttons in the plain chrome colour. */
+  :root:not([data-fx="off"], [data-backdrop]) {
+    body { background: radial-gradient(52% 78% at 4% 12%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 72%), radial-gradient(46% 64% at 98% 104%, color-mix(in srgb, var(--violet) 24%, transparent), transparent 72%), radial-gradient(40% 50% at 40% 108%, color-mix(in srgb, var(--teal) 14%, transparent), transparent 72%), var(--chrome); }
+    .titlebar, .tab-strip, .widget-bar, .page:is(:not([data-background]), [data-background=""]) { background: transparent; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-fx="off"]) {
+      .pane { transition: border-color 200ms, box-shadow 300ms; }
+      .pane::before { transition: opacity 300ms; }
+      .pane-actions { transition: opacity 160ms; }
+      :is(#space-tabs, #tabs)[data-pill]::before { transition: translate 450ms var(--spring), width 450ms var(--spring); }
+      .pane:is([data-run="ok"], [data-run="fail"])::before { animation: run-end 1800ms var(--out) both; }
+      .tab-label[data-run="running"] > [role="tab"]::after { animation: run-spin 800ms linear infinite; }
+    }
+    /* Full: the light circles the block for about half a minute, then rests as the steady edge above. */
+    :root[data-fx="full"] .pane[data-run="running"]::before { opacity: 1; background: conic-gradient(from var(--orbit), transparent 0 55%, var(--accent) 76%, var(--violet) 88%, #fff 95%, var(--teal) 98%, transparent 100%); animation: run-orbit 2600ms linear 12, run-rest 600ms ease 31200ms forwards; }
+  }
+}
+@keyframes run-orbit { to { --orbit: 360deg; } }
+@keyframes run-rest { to { opacity: 0; } }
+@keyframes run-end { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes run-spin { to { rotate: 1turn; } }

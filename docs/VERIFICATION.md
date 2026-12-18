@@ -384,6 +384,15 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal effects, first slice (December 2026)
+
+Effects setting, block look, sliding tab pill, run light and ambient light (`docs/plans/UI-PLAN.md`, slices 1 to 4 in part and 12 in part). Checked on Windows 11 with Electron's own Node:
+
+- `npm run check` and `npm test` (`tests/motion.test.cjs` covers the level fallback, the Settings options and that every Signal style is behind the Effects setting).
+- The real app, started off screen with a temporary profile by a scratch script on the model of `scripts/ui-captures.cjs`: a split tab with two shells and System Monitor; `ping` in one shell gave `data-run="running"` on the block and its tab with the orbit animation running; opening a second tab kept the first tab's ring and moved the pill; `cmd /c exit 3` gave `data-run="fail"`; Effects Off and Subtle were set through the Settings control. Graphite, Porcelain and Midnight were viewed. Captures are in `screenshots/ui-signal/`: `running-graphite.png`, `running-porcelain.png`, `running-midnight.png`, `failed-graphite.png`, `subtle-running.png`, `effects-off.png`, `settings-effects.png`.
+- `npm run verify:shell`, `npm run verify:terminal` and `npm run verify:attention` pass with Effects at its default (Full). They rewrote their captures in `screenshots/wave/` and `screenshots/ui/` with the new look; the compact window (`shell-dark-compact.png`), the magnified block (`shell-magnified.png`), a background image (`backdrop-dark.png`) and a running command block (`command-running-dark.png`) were viewed.
+- Not checked: macOS and Linux title bars with the ambient light, forced colours and reduced motion (the rules are written, not viewed). The other harnesses were not run. No benchmark was run for this slice; the run light's cost is not measured.
+
 ## macOS port (December 2026)
 
 On an Apple silicon Mac (macOS 26, Node.js 24, Electron 45.5.0), with the owner's zsh (oh-my-zsh and powerlevel10k):
