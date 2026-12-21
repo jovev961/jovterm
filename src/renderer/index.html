@@ -381,6 +381,9 @@
         <div id="phone-code" class="phone-code" hidden><canvas id="phone-qr" role="img" aria-label="Pairing code"></canvas><div><p id="phone-code-note"></p><code id="phone-url"></code><small id="phone-expiry"></small></div></div>
         <h4>Paired devices</h4><ul id="phone-devices" class="phone-list"></ul>
         <h4>Recent activity</h4><ul id="phone-activity" class="phone-list phone-log"></ul>
+        <h4>Dockly</h4>
+        <label><span>Show terminals in Dockly<small>Dockly, a desk dashboard on this computer, lists your terminals with their folder and whether a command is running, passed, failed or needs attention, and a tap brings one to the front. It never sees terminal output and cannot type. The link listens on this computer only.</small></span><input id="dockly-link" name="dockly-link" type="checkbox" role="switch"></label>
+        <div class="setting-row"><span>Status<small id="dockly-status" aria-live="polite">Off.</small></span></div>
       </section>
       <section data-setting-page="shortcuts" hidden><h3>Keyboard</h3>
         <div class="shortcut-tools"><input id="shortcut-query" name="shortcut-query" type="search" autocomplete="off" spellcheck="false" maxlength="100" placeholder="Search actions or keys…" aria-label="Search actions or keys"><button id="shortcut-reset-all" type="button">Reset All</button></div>
@@ -445,5 +448,6 @@
 <script src="widgets/jira/jira-board.js" defer></script>
 <script src="widgets/jira/jira-widget.js" defer></script>
 <script src="core/phone.js" defer></script>
+<script src="core/dockly.js" defer></script>
 <script src="core/renderer.js" defer></script>
 </html>

@@ -34,6 +34,20 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('share:activity', listener);
     return () => ipcRenderer.removeListener('share:activity', listener);
   },
+  // Dockly link: Dockly lists terminals and focuses one; the renderer answers with plain metadata only.
+  docklyStatus: () => ipcRenderer.invoke('dockly:status'),
+  docklyEnable: on => ipcRenderer.invoke('dockly:enable', on),
+  docklyCollectReply: (requestId, state) => ipcRenderer.invoke('dockly:collect-reply', requestId, state),
+  onDocklyCollect: callback => {
+    const listener = (_, requestId) => callback(requestId);
+    ipcRenderer.on('dockly:collect', listener);
+    return () => ipcRenderer.removeListener('dockly:collect', listener);
+  },
+  onDocklyFocus: callback => {
+    const listener = (_, id) => callback(id);
+    ipcRenderer.on('dockly:focus', listener);
+    return () => ipcRenderer.removeListener('dockly:focus', listener);
+  },
   input: (...args) => ipcRenderer.invoke('term:input', ...args),
   resize: (...args) => ipcRenderer.invoke('term:resize', ...args),
   close: id => ipcRenderer.invoke('term:close', id),

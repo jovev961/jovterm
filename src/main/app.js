@@ -26,6 +26,7 @@ const registerNetwork = require('./network');
 const registerGithub = require('./github');
 const registerJira = require('./jira');
 const registerShare = require('./share');
+const registerDocklyLink = require('./dockly-link');
 const { registerAppIcon, iconFile } = require('./app-icon');
 
 // Background media is served from the app's own copies over a scheme that supports range requests for video.
@@ -177,6 +178,10 @@ const share = registerShare({
   ...(process.env.JOVTERM_SHARE_TAILSCALE === 'off' ? { locate: async () => null } : {}),
 });
 terminals.setTap(share.tap);
+// Dockly link: off until turned on in Settings → Phone; lets Dockly on this computer list terminals and focus one.
+const docklyLink = registerDocklyLink({
+  handle, send, confirm, getWindow: () => win, directory: app.getPath('userData'), version: app.getVersion(),
+});
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
 const serial = registerSerial({ handle, send, helper: monitoringHelper });
@@ -295,9 +300,12 @@ app.whenReady().then(async () => {
     terminals.stopAll();
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Starts again only when the user turned it on in an earlier run.
+  docklyLink.restore();
 });
 app.on('window-all-closed', async () => {
   await share.stop();
+  await docklyLink.stop();
   await terminals.settled();
   app.quit();
 });

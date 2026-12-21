@@ -1885,6 +1885,7 @@ initPaste();
 initBroadcast();
 initShortcuts();
 initPhone();
+initDockly();
 initBackgroundSettings();
 initUpdates();
 restoreSession();

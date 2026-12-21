@@ -15,6 +15,13 @@ const kinds = {
     title: 'Close workspace', message: 'Close ' + name + '?',
     detail: count === 1 ? 'Its running terminal will stop.' : 'Its ' + count + ' running terminals will stop.', action: 'Close Workspace',
   }),
+  'dockly-link': () => ({
+    title: 'Dockly', message: 'Let Dockly show your terminals?',
+    detail: 'JovTerm starts a server on this computer only and writes its address and a key to its data folder, where Dockly reads them. ' +
+      'Dockly then sees each terminal\'s name, folder and whether a command is running, passed, failed or needs attention, and can bring one to the front. ' +
+      'It never sees terminal output and cannot type.',
+    action: 'Turn On',
+  }),
   'share-enable': () => ({
     title: 'Phone access', message: 'Turn on phone access to shared terminals?',
     detail: 'JovTerm starts a server on this computer and, when Tailscale is running, publishes it to your own tailnet only. ' +
