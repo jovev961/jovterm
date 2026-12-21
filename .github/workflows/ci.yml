@@ -21,29 +21,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows
-            runs-on: windows-latest
-            cache: npm
-          - name: ubuntu
-            runs-on: ubuntu-latest
-            cache: npm
-          # The self-hosted Mac, as in release.yml: GitHub-hosted macOS runners did not pick up jobs.
-          # Only branches of this repository run there, never pull requests from forks.
-          - name: macos
-            runs-on: '["self-hosted","macOS"]'
-            cache: ''
+        # The repository variable MACOS_CI set to "off" leaves macOS out while the self-hosted Mac is offline,
+        # so runs do not wait for it. Delete the variable to test on macOS again.
+        name: ${{ fromJSON(vars.MACOS_CI == 'off' && '["windows","ubuntu"]' || '["windows","ubuntu","macos"]') }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ startsWith(matrix.runs-on, '[') && fromJSON(matrix.runs-on) || matrix.runs-on }}
+    # macOS runs on the self-hosted Mac, as in release.yml: GitHub-hosted macOS runners did not pick up jobs.
+    # Only branches of this repository run there, never pull requests from forks.
+    runs-on: ${{ matrix.name == 'macos' && fromJSON('["self-hosted","macOS"]') || format('{0}-latest', matrix.name) }}
     timeout-minutes: 20
     steps:
+      - name: Note that macOS is off
+        if: vars.MACOS_CI == 'off' && matrix.name == 'ubuntu'
+        run: echo "::warning title=macOS not tested::The repository variable MACOS_CI is off, so this run did not test macOS."
+
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           # No cache on the self-hosted Mac: it would upload the owner's whole ~/.npm.
-          cache: ${{ matrix.cache }}
+          cache: ${{ matrix.name != 'macos' && 'npm' || '' }}
 
       - name: Install
         run: npm ci
