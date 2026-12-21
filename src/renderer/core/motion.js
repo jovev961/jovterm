@@ -9,6 +9,7 @@ function effectLevel(value) {
 
 function applyEffects() {
   document.documentElement.dataset.fx = settings.effects;
+  for (const { cards } of terminals.values()) cards?.refresh();
   queueTabPills();
 }
 

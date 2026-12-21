@@ -875,6 +875,13 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     decorate: command => decorateCommand(term, session, command, signal),
   });
   term.parser.registerOscHandler(133, value => session.marks.handle(value));
+  session.cards = createCommandCards(term, session.marks, {
+    enabled: () => settings.effects !== 'off',
+    quiet: () => searchSession === session,
+    ready: command => canPutAtPrompt(session, command),
+    copy: command => copyCommand(session, command),
+    put: command => putAtPrompt(session, command),
+  });
   // File paths in the output open in File Viewer or File Explorer on Ctrl+click. Container shells have no
   // file provider yet.
   if (!container) {
@@ -1175,6 +1182,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       terminals.delete(id);
       leaveBroadcast(tab, id);
       observer.disconnect();
+      session.cards.dispose();
       session.marks.dispose();
       term.dispose();
       forgetPhoneTool(id);
@@ -1210,16 +1218,34 @@ function decorateCommand(term, session, command, signal) {
   return decoration;
 }
 
+// Put at Prompt types a command at the shell's prompt and leaves Enter to the user. Any program can print
+// command marks, so a mark's text is never run from here, and text with a line break is refused.
+function canPutAtPrompt(session, command) {
+  return session.state === 'running' && session.marks.atPrompt && Boolean(promptText(command));
+}
+
+function putAtPrompt(session, command) {
+  if (session.signal.aborted || !canPutAtPrompt(session, command)) return;
+  session.term.focus();
+  pasteIntoSession(session, promptText(command), session.signal);
+}
+
+function copyCommand(session, command) {
+  return window.jov.writeClipboard([command.text || '', session.marks.output(command)].filter(Boolean).join('\n')).catch(report);
+}
+
 function commandMenu(session, command, x, y) {
   const copy = text => window.jov.writeClipboard(text).catch(report);
   const output = () => session.marks.output(command);
   const rows = [
     actionRow('copy', 'Copy Command', () => copy(command.text || '')),
     actionRow('copy', 'Copy Output', () => copy(output())),
-    actionRow('copy', 'Copy Command and Output', () => copy([command.text || '', output()].filter(Boolean).join('\n'))),
+    actionRow('copy', 'Copy Command and Output', () => copyCommand(session, command)),
     actionRow('select', 'Select Output', () => { session.marks.select(command); session.term.focus(); }),
+    actionRow('terminal', 'Put at Prompt', () => putAtPrompt(session, command)),
   ];
   rows[0].disabled = !command.text;
+  rows.at(-1).disabled = !canPutAtPrompt(session, command);
   showMenu($('widget-menu'), rows, x, y);
 }
 

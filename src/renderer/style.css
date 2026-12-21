@@ -2414,3 +2414,43 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   }
 }
 @keyframes launchpad-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+/* Command cards (docs/plans/UI-PLAN.md, slice 11): an overlay on the terminal's rows, drawn by
+   terminal-cards.js. At Off and in forced colours it is not shown and the short command marks stay. The
+   colours come from the terminal's own scheme, set on the layer. Only its buttons take the pointer. */
+.command-cards { display: none; }
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    .command-cards { --card-tone: color-mix(in srgb, var(--card-foreground) 40%, transparent); position: absolute; inset: 0; z-index: 6; display: block; pointer-events: none; color: var(--card-foreground); font: var(--text-section)/1 var(--ui); font-variant-numeric: tabular-nums; }
+    .command-cards [data-state="running"] { --card-tone: var(--accent); }
+    .command-cards [data-state="ok"] { --card-tone: var(--card-ok); }
+    .command-cards [data-state="fail"] { --card-tone: var(--card-danger); }
+    .command-card { position: absolute; left: 0; right: 0; }
+    .command-card:not([data-open], [data-state="running"]) { box-shadow: inset 0 -1px color-mix(in srgb, var(--card-foreground) 10%, transparent); }
+    .command-card[data-state="fail"] { background: color-mix(in srgb, var(--card-danger) 6%, transparent); }
+    .command-card::before { content: ""; position: absolute; left: -7px; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--card-tone); opacity: .75; }
+    .command-card:is([data-state="running"], [data-state="fail"])::before { opacity: 1; box-shadow: 0 0 8px color-mix(in srgb, var(--card-tone) 60%, transparent); }
+    .command-head { position: absolute; top: 0; right: var(--s3); display: flex; align-items: center; gap: 2px; }
+    .command-head[hidden] { display: none; }
+    .command-status { display: inline-flex; align-items: center; gap: var(--s1); margin-left: var(--s1); color: color-mix(in srgb, var(--card-tone) 82%, var(--card-foreground)); white-space: nowrap; }
+    .command-status .icon { width: 12px; height: 12px; stroke-width: 2.2; }
+    .terminal .command-tool { width: 22px; height: 18px; min-height: 0; display: none; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: color-mix(in srgb, var(--card-foreground) 75%, transparent); pointer-events: auto; cursor: pointer; }
+    .terminal .command-card[data-hover] .command-tool { display: grid; }
+    .terminal .command-tool:hover:not(:disabled) { background: color-mix(in srgb, var(--card-foreground) 14%, transparent); color: var(--card-foreground); }
+    .terminal .command-tool:disabled { opacity: .4; cursor: default; }
+    .command-tool .icon { width: 13px; height: 13px; }
+    .terminal .command-sticky { position: absolute; inset: 0 0 auto; z-index: 1; min-height: 0; display: flex; align-items: center; gap: 1ch; padding: 0 var(--s3) 0 0; border: 0; border-radius: 0; background: color-mix(in srgb, var(--card-tone) 9%, var(--card-background)); box-shadow: 0 1px color-mix(in srgb, var(--card-foreground) 14%, transparent), 0 6px 10px -6px #0008; color: var(--card-foreground); line-height: 1; text-align: left; pointer-events: auto; cursor: pointer; }
+    .terminal .command-sticky[hidden] { display: none; }
+    .terminal .command-sticky:hover { background: color-mix(in srgb, var(--card-tone) 18%, var(--card-background)); }
+    .command-sigil { flex: none; color: var(--card-tone); }
+    .command-sticky-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; line-height: 1.2; }
+    .command-sticky .command-status { flex: none; font: var(--text-section)/1 var(--ui); }
+    /* The rail takes the place of the short mark, which stays under it as the button for the card's menu. */
+    .terminal .command-mark > button:not(:hover)::before { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-fx="off"]) {
+      .command-card::before { transition: background 250ms, opacity 250ms; }
+      .command-card[data-ended] .command-status > .icon { animation: island-mark 400ms var(--spring); }
+    }
+  }
+}

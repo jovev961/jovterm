@@ -125,6 +125,18 @@ function createCommandMarks(term, hooks = {}) {
     return command.end.line - (command.endColumn > 0 ? 0 : 1);
   }
 
+  // The buffer rows a command takes, prompt to last output row, or undefined once a part of it is gone. A
+  // command that is still running reaches to the cursor.
+  function range(command) {
+    if (!command.prompt || command.prompt.isDisposed) return undefined;
+    const first = command.prompt.line;
+    const input = command.input && !command.input.isDisposed ? command.input.line : first;
+    const last = command === current ? buffer().baseY + buffer().cursorY : outputEnd(command);
+    // Above its own prompt: the screen was cleared under it.
+    if (last === undefined || last < first) return undefined;
+    return { first, last: Math.max(last, lineEnd(input)) };
+  }
+
   function finish(exit) {
     const command = current;
     current = undefined;
@@ -154,6 +166,12 @@ function createCommandMarks(term, hooks = {}) {
     hooks.finished?.(command);
   }
 
+  // A new prompt is always below the commands before it. Any that sit at or below it were on rows since
+  // cleared: ConPTY clears a screen by blanking each row, which leaves xterm's markers behind.
+  function forgetFrom(line) {
+    for (let index = commands.length - 1; index >= 0 && commands[index].prompt.line >= line; index--) drop(commands[index]);
+  }
+
   function handle(value) {
     if (disposed) return true;
     const mark = parseCommandMark(value);
@@ -165,6 +183,7 @@ function createCommandMarks(term, hooks = {}) {
       if (current?.output) finish(undefined);
       else if (current) drop(current);
       const prompt = marker();
+      if (prompt) forgetFrom(prompt.line);
       current = prompt ? { prompt, directory: hooks.directory?.() } : undefined;
     } else if (mark.kind === 'B') {
       if (current && !current.output) {
@@ -260,6 +279,10 @@ function createCommandMarks(term, hooks = {}) {
     jump,
     get active() { return seen; },
     get running() { return Boolean(current?.output); },
+    // A prompt is drawn and waits for a command.
+    get atPrompt() { return Boolean(current && !current.output && inNormal()); },
+    current: () => (current?.output ? current : undefined),
+    range,
     last: () => commands.at(-1),
     // The folder the shell was in at the prompt before buffer row `row`, for paths that command printed.
     directoryAt(row) {

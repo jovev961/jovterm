@@ -384,6 +384,16 @@ Not checked:
 
 No benchmarks were run; heights are unchanged (40 px title, 34 px strip).
 
+## Signal command cards (December 2026)
+
+Slice 11 of `docs/plans/UI-PLAN.md`, checked on Windows 11 with Windows PowerShell 5.1 and Command Prompt:
+
+- `npm run check` and the unit tests (378 tests, 373 pass, 5 skipped; `git.test.cjs` run in four parts at once), with new tests for command ranges, the cards in view, the sticky line, labels over text, refusing line breaks for Put at Prompt, release on dispose, and forgetting commands after a clear.
+- `npm run verify:terminal` (extended; passed): four cards read ok, fail, fail, ok and "exit 3"; labels sit only over blank cells; the sticky line shows ten rows into an 80-line output, goes to the prompt on click and leaves at the bottom; Put at Prompt leaves `echo alpha; echo beta` at the prompt with nothing run, and refuses a command with a line break; Effects Off draws no cards and keeps the marks; the alternate screen has none; `clear` forgets the commands above it.
+- Found on the way: after `clear` or `cls` on Windows, the marks of the cleared commands stayed on their old rows. This was there before the cards; `terminal-marks.js` now forgets them.
+- The real app, off screen with a temporary profile: Graphite, Porcelain, Midnight, a light terminal scheme, a background image, a narrow split and Effects Off were viewed. Captures in `screenshots/ui-signal/`: `cards-*.png`; `screenshots/ui/terminal-cards-sticky-dark.png` comes from the harness, which also rewrote its other captures.
+- Not checked: forced colours, reduced motion, a screen reader, WSL, bash, zsh and fish, macOS and Linux. No benchmark was run, so the cost of the overlay during heavy output is not measured.
+
 ## Signal launchpad (December 2026)
 
 Slice 10 of `docs/plans/UI-PLAN.md`, checked on Windows 11:

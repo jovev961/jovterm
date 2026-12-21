@@ -106,6 +106,64 @@ test('a command keeps its text, output and exit code', () => {
   assert.deepEqual(term.selection, [1, 2]);
 });
 
+test('a command spans its prompt to its last output row, and to the cursor while it runs', () => {
+  const term = fakeTerm();
+  const marks = createCommandMarks(term);
+  prompt(term, marks, 0);
+  assert.equal(marks.atPrompt, true);
+  assert.equal(marks.current(), undefined, 'a waiting prompt is no command');
+  term.print('build a very long');
+  term.newline(true);
+  term.print(' line');
+  marks.enter('');
+  assert.equal(marks.atPrompt, false);
+  const running = marks.current();
+  assert.deepEqual(marks.range(running), { first: 0, last: 1 });
+  term.newline();
+  term.print('one');
+  term.newline();
+  term.print('two');
+  assert.deepEqual(marks.range(running), { first: 0, last: 3 });
+  prompt(term, marks, 0);
+  assert.equal(marks.current(), undefined);
+  assert.deepEqual(marks.range(marks.last()), { first: 0, last: 3 });
+  // No output: the rows of the command line alone.
+  term.print('cd ..');
+  marks.enter('');
+  prompt(term, marks, 0);
+  assert.deepEqual(marks.range(marks.last()), { first: 4, last: 4 });
+  // Rows that were cleared take the range with them.
+  marks.last().end.dispose();
+  assert.equal(marks.range(marks.last()), undefined);
+});
+
+test('a prompt drawn above earlier commands forgets them: the screen was cleared row by row', () => {
+  const term = fakeTerm();
+  const finished = [];
+  const marks = createCommandMarks(term, { finished: command => finished.push(command) });
+  for (const text of ['one', 'two', 'clear']) {
+    prompt(term, marks, 0);
+    term.print(text);
+    marks.enter('');
+    term.newline();
+    if (text !== 'clear') term.print('out');
+  }
+  // ConPTY blanks each row and goes home; xterm keeps every marker where it was.
+  term.rows.splice(0, term.rows.length, { text: '', wrapped: false });
+  assert.equal(marks.range(marks.current()), undefined, 'the running command is below the cursor');
+  prompt(term, marks, 0);
+  assert.deepEqual(finished.map(command => command.text), ['one', 'two', 'clear'], 'clear still ends');
+  assert.deepEqual(marks.commands(), []);
+  assert.equal(term.markers.size, 2, 'only the new prompt and its input');
+  term.print('next');
+  marks.enter('');
+  term.newline();
+  term.print('out');
+  prompt(term, marks, 0);
+  assert.deepEqual(marks.commands().map(command => command.text), ['next']);
+  assert.deepEqual(marks.range(marks.last()), { first: 0, last: 1 });
+});
+
 test('text typed with Enter in one keystroke (a paste) counts, and wrapped rows join', () => {
   const term = fakeTerm();
   const marks = createCommandMarks(term);
