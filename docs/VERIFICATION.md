@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Resizing one block in a grid (2026-12-21)
+
+- Before: in a 2 × 2 tab the line between the rows was one divider, so a drag resized all four blocks, and its hover bar ran over 76% of the full width.
+- `npm run check` (149 files) and `npm test` (394 passed, 5 skipped for other systems) on Windows 11. `tests/splits.test.cjs` covers 2 × 2, three-column and three-row layouts and both directions: no block moves when the tree is regrouped, Shift joins the pieces again, edges that are not level stay together, and ratios and depth stay within the limits.
+- `npm run verify:shell` (extended; passed) with real mouse input on four PowerShell blocks: a drag changes only the two blocks beside the pointer and all four shells keep running; the edge snaps level again; Shift+drag moves all four; a click changes nothing; the arrow keys move the piece beside the active block; the handle covers exactly the piece that moves; the layout passes `normalizeWorkspace`.
+- `npm run verify:widgets` passed (it also moves a divider with the keyboard).
+- Captures: `screenshots/wave/split-piece-{dark,light,midnight}-{hover,drag}.png`, `split-line-dark-{hover,drag}.png`.
+- Not checked: macOS and Linux in the running app, forced colours, a Browser block in the grid, and a full restart with a regrouped layout. No benchmark was run.
+
 ## Custom keyboard shortcuts (2026-12-21)
 
 - `npm run check` (147 files) and `npm test` (388 passed, 5 skipped for other systems) on Windows 11. `tests/shortcuts.test.cjs` runs the table, chords, labels, refusals and saved values with `platform` set to `win32`, `linux` and `darwin`.
