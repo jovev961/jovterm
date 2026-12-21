@@ -172,7 +172,8 @@ button .icon { pointer-events: none; }
 .vertical > .divider { cursor: row-resize; }
 .page { position: relative; padding: 0 0 var(--gap) var(--gap); background: color-mix(in srgb, var(--tint, transparent) 26%, var(--chrome)); }
 .page:not([data-background]), .page[data-background=""] { background: var(--chrome); }
-.pane { position: relative; flex-direction: column; overflow: hidden; background: var(--bg); border: 1px solid var(--edge); border-radius: var(--block-radius); container-type: inline-size; }
+/* Isolated, so layers inside a block (run light, command cards, xterm) never rise over a magnified one. */
+.pane { position: relative; isolation: isolate; flex-direction: column; overflow: hidden; background: var(--bg); border: 1px solid var(--edge); border-radius: var(--block-radius); container-type: inline-size; }
 .pane.active { border-color: color-mix(in srgb, var(--accent) 62%, var(--edge)); }
 .page > .pane.active { border-color: var(--edge); }
 .page[data-background]:not([data-background=""]) .pane-bar { background: color-mix(in srgb, var(--tint) 9%, var(--bg)); }
@@ -772,17 +773,18 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 :root[data-backdrop] body { background: transparent; }
 :root[data-backdrop] .page, :root[data-backdrop] .page:not([data-background]) { background: color-mix(in srgb, var(--tint, transparent) 20%, transparent); }
 :root[data-backdrop] :is(.widget-bar, #status-bar, .tab-strip) { background: color-mix(in srgb, var(--chrome) 62%, transparent); }
-:root[data-backdrop] { --theme-bg: var(--bg); --pane-fill: color-mix(in srgb, var(--bg) var(--pane-alpha), transparent); --pane-fill-raised: color-mix(in srgb, var(--bg) max(var(--pane-alpha), 92%), transparent); }
+:root[data-backdrop] { --theme-bg: var(--bg); --pane-fill: color-mix(in srgb, var(--bg) var(--pane-alpha), transparent); }
 :root[data-backdrop] .pane { --bg: transparent; --panel: color-mix(in srgb, var(--fg) 4%, transparent); background: var(--pane-fill); }
 :root[data-backdrop][data-blur] .pane { backdrop-filter: blur(18px) saturate(1.15); }
-:root[data-backdrop] .page .pane.magnified { background: var(--pane-fill-raised); }
+/* A magnified block is opaque: the blocks behind it must not show through its text. */
+:root[data-backdrop] .page .pane.magnified { background: var(--theme-bg); }
 /* A terminal block has one fill under its text: the scheme's background (or the theme's) at the terminal's
    own alpha, which is raised separately when the scheme's text needs it. Its header keeps the theme fill. */
-:root[data-backdrop] .page .pane:has(> .terminal) { background: transparent; }
+:root[data-backdrop] .page .pane:not(.magnified):has(> .terminal) { background: transparent; }
 :root[data-backdrop] .pane:has(> .terminal) > .pane-bar { background: linear-gradient(color-mix(in srgb, var(--tint, transparent) 9%, transparent), color-mix(in srgb, var(--tint, transparent) 9%, transparent)), var(--pane-fill); }
-:root[data-backdrop] .page .pane.magnified:has(> .terminal) > .pane-bar { background: var(--pane-fill-raised); }
+:root[data-backdrop] .page .pane.magnified:has(> .terminal) > .pane-bar { background: var(--theme-bg); }
 :root[data-backdrop] .pane > .terminal { background: color-mix(in srgb, var(--terminal-bg, var(--theme-bg)) var(--terminal-alpha), transparent); }
-:root[data-backdrop] .pane.magnified > .terminal { background: color-mix(in srgb, var(--terminal-bg, var(--theme-bg)) max(var(--terminal-alpha), 92%), transparent); }
+:root[data-backdrop] .pane.magnified > .terminal { background: var(--terminal-bg, var(--theme-bg)); }
 :root[data-backdrop] .terminal .xterm .xterm-viewport { background: transparent; }
 
 /* A quiet notice for a downloaded update. It never blocks input and stays until acted on or dismissed. */
