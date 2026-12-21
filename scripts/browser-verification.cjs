@@ -258,6 +258,17 @@ require.cache[modulePath].exports = Object.assign(options => {
         await until(() => js(`$('palette').open`));
         await js(`$('palette').close()`);
         await until(() => page().shown);
+        // So does a chord chosen in Settings → Keyboard, and the default it replaced goes back to the page.
+        await js(`setShortcut('palette.open', 'Mod+Shift+KeyY'); focusPane(active, browserPane)`);
+        await until(() => page().webContents.isFocused());
+        const appKey = keyCode => page().webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [process.platform === 'darwin' ? 'meta' : 'control', 'shift'] });
+        appKey('P');
+        await wait(300);
+        assert.equal(await js(`$('palette').open`), false);
+        appKey('Y');
+        await until(() => js(`$('palette').open`));
+        await js(`$('palette').close(); setShortcut('palette.open', 'Mod+Shift+KeyP')`);
+        await until(() => page().shown);
 
         // Saved config is the address and zoom only.
         const saved = await js('workspaceWidgets.get(browserPane).serialize().config');

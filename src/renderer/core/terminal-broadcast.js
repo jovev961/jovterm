@@ -62,7 +62,7 @@ function setBroadcast(tab, ids) {
   const started = !broadcastGroup(tab);
   tab.broadcast = chosen;
   renderBroadcast(tab);
-  report('Typing in ' + chosen.size + ' blocks' + (started ? '. Stop from a block header or press ' + shortcutLabel('Ctrl+Shift+I') + '.' : '.'), true);
+  report('Typing in ' + chosen.size + ' blocks' + (started ? withShortcut('. Stop from a block header', 'terminal.broadcast') + '.' : '.'), true);
 }
 
 // `quiet` when the group ends because its blocks closed, rather than by the user's choice.
@@ -110,7 +110,7 @@ function renderBroadcastStatus() {
   status.hidden = !group;
   if (!group) return;
   status.replaceChildren(icon('broadcast'), document.createTextNode('Typing in ' + group.size + ' blocks'));
-  status.title = 'Choose blocks or stop (' + shortcutLabel('Ctrl+Shift+I') + ')';
+  status.title = withShortcut('Choose blocks or stop', 'terminal.broadcast');
 }
 
 // Called from each terminal's input handler. Keys and pastes in a member go to every other member through

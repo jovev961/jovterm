@@ -83,7 +83,8 @@ function initializeSerial({ pane, record, signal }) {
   const controls = uiElement('div', 'serial-controls');
   controls.append(portSelect, baudSelect);
   pane.querySelector('.pane-title').after(controls);
-  const connectButton = button('Connect', () => connect(), 'Connect (Ctrl+Shift+R)');
+  const connectButton = button('Connect', () => connect(), 'Connect to the port');
+  connectButton.dataset.shortcut = 'block.run';
   connectButton.className = 'pane-restart';
   const disconnectButton = toolButton('unplug', 'Disconnect', () => disconnect());
   disconnectButton.hidden = true;

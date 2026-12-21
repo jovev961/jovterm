@@ -15,6 +15,8 @@ The shells follow the system. On Windows, choose PowerShell, Command Prompt, or 
 
 On macOS every **Ctrl+Shift** shortcut below is **⇧⌘** (Cmd+Shift), and Ctrl stays with the terminal; **⌘C**, **⌘V** and **⌘K** copy, paste and clear, and **⌘-click** opens links. Tooltips and the palette show the Mac keys.
 
+The keys below are the defaults. **Settings → Keyboard** changes them: search for an action or a key, click its keys and press new ones (Escape cancels, Backspace removes the shortcut). JovTerm tells you when another action, a block, a terminal program or the system uses those keys. Reset brings one default back, and Reset All brings back every one. Actions without a default, such as Settings or New workspace, can get a key too.
+
 - **Ctrl+Shift+T** opens a tab. **Ctrl+Shift+W** closes the focused block.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle tabs. **F2** renames the active tab. Drag tabs to reorder them, use the tab context menu, or press **Alt+Left/Right** while a tab is focused.
 - **Ctrl+Shift+P**, or the search field in the middle of the title bar, opens the command palette. Type to filter, press the arrow keys to select a command, and press **Enter** to run it. **Tab** switches the scope: All, Blocks, Tabs (jump to any open tab or workspace) and Snippets.
