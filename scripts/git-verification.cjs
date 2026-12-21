@@ -328,9 +328,13 @@ let gitService;
         await until(`gitPane.querySelector('[aria-label="Changes, 1 file"]')?.getAttribute('aria-checked') === 'false'`, 'remembered exclusion ' + JSON.stringify(await rowLabels()));
         await clickBox('webui/src/package-lock.json');
         await typeMessage('Bump the web UI version');
+        // The run light as it changes; an ending clears itself, so it is recorded rather than read.
+        await js(`window.gitRuns = []; new MutationObserver(() => gitRuns.push(gitPane.dataset.run || '')).observe(gitPane, { attributes: true, attributeFilter: ['data-run'] }); 0`);
+        const runs = async () => (await js('gitRuns.splice(0)')).filter(Boolean);
         await button('Commit and Push');
         // The commit is made first; Push Commits then shows where it goes and what will be sent.
         await until('document.querySelector("dialog.git-push[open] .git-push-commit")', 'push dialog');
+        assert.deepEqual(await runs(), ['running', 'ok']);
         assert.equal(git('log', '-1', '--format=%s').trim(), 'Bump the web UI version');
         assert.equal(await js('document.querySelector("dialog.git-push .git-push-target").textContent'), 'develop→origin/develop');
         const pushing = await js('[...document.querySelectorAll("dialog.git-push .git-push-subject")].map(node => node.textContent)');
@@ -344,6 +348,7 @@ let gitService;
         assert.equal(execFileSync('git', ['-C', remote, 'log', '-1', '--format=%s', 'develop'], { encoding: 'utf8' }).trim() === 'Bump the web UI version', false, 'nothing pushed before confirming');
         await js('document.querySelector("dialog.git-push button.primary").click()');
         await until('gitPane.querySelector(".widget-status").textContent.includes("Pushed to origin/develop")', 'push result');
+        assert.deepEqual(await runs(), ['running', 'ok']);
         assert.equal(execFileSync('git', ['-C', remote, 'log', '-1', '--format=%s', 'develop'], { encoding: 'utf8' }).trim(), 'Bump the web UI version');
         assert.equal(git('show', 'HEAD:src/app.js'), changed.join('\n') + '\n');
         await until('gitPane.querySelector(".widget-state:not([hidden])") || gitPane.querySelectorAll(".git-row").length === 0', 'clean tree');
@@ -363,6 +368,7 @@ let gitService;
         await js(`gitPane.querySelector('[aria-label="Fetch"]').click()`);
         await until('gitPane.querySelector(".widget-status").textContent.startsWith("Fetched")', 'fetch result');
         assert.equal(await status(), 'Fetched · 1 reference updated.');
+        assert.deepEqual(await runs(), ['running', 'ok']);
         await until('gitPane.querySelector(".git-sync").textContent === "↓1"', 'behind count');
         await write('application-dev.properties', 'server.port=9091\n');
         await until(`gitPane.querySelector('[aria-label="application-dev.properties, Modified"]')`, 'local change');
@@ -390,6 +396,16 @@ let gitService;
         await js(`[...gitPane.querySelectorAll('.git-update-panel button')].find(item => item.textContent === 'Update').click()`);
         await until('!gitPane.querySelector(".git-banner").hidden', 'conflict banner');
         assert.match(await js('gitPane.querySelector(".git-banner-text").textContent'), /^Merge in progress · 1 conflict\./);
+        // The update before this one ended well; this one needs the user, so it ends as a failure.
+        assert.equal((await runs()).at(-1), 'fail');
+        assert.deepEqual(await js(`(() => {
+          const view = gitPane.querySelector('.git-tree');
+          const highlight = view.querySelector('.file-canvas');
+          view.dispatchEvent(new PointerEvent('pointermove', { clientY: highlight.getBoundingClientRect().top + 24 + 12 }));
+          const shown = [highlight.style.getPropertyValue('--glide-y'), highlight.style.getPropertyValue('--glide-h')];
+          view.dispatchEvent(new PointerEvent('pointerleave'));
+          return [...shown, highlight.style.getPropertyValue('--glide-h')];
+        })()`), ['24px', '24px', '0px']);
         assert.equal(await js(`[...gitPane.querySelectorAll('.git-banner button')].find(item => item.textContent === 'Continue').disabled`), true);
         assert.match(await status(), /Merge stopped on conflicts/);
         assert.equal(await js('gitPane.querySelector(\'[aria-label="Update Project… (Ctrl+T)"]\').disabled'), true);

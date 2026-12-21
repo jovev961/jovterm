@@ -46,6 +46,7 @@ function gitStashView(host) {
   viewport.setAttribute('aria-label', 'Stashes');
   const canvas = uiElement('div', 'file-canvas');
   viewport.append(canvas);
+  const hover = glideHover(viewport, canvas, gitStashRow, () => stashes.length);
   const listState = widgetState();
   listColumn.append(viewport, listState.element);
 
@@ -176,6 +177,7 @@ function gitStashView(host) {
   // At most 500 entries, so every row is drawn.
   function draw() {
     canvas.style.height = stashes.length * gitStashRow + 'px';
+    hover.refresh();
     const fragment = document.createDocumentFragment();
     stashes.forEach((entry, index) => {
       const node = uiElement('div', 'file-row git-log-row git-stash-row');
@@ -437,6 +439,7 @@ function gitStashView(host) {
   function stop() {
     observer.disconnect();
     changed.suspend();
+    hover.clear();
     clearTimeout(detailTimer);
     ticket++;
     detailTicket++;

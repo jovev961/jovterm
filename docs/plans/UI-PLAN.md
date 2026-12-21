@@ -146,6 +146,16 @@ Ninth slice, 2026-12-21 (`widgets/monitoring.js`, the monitoring parts of `style
   measured between two samples' range; the dot is whole instead of cut by the edge. Not yet: the gliding hover in
   Explorer, Git, Docker and Network, and the Git graph.
 
+Tenth slice, 2026-12-21 (`motion.js`, `git-widget.js`, `docker-widget.js`, the lists' files, the row hover part of `style.css`):
+
+- Slice 4, now done for Git and Docker: fetch, update, push, clone and commit, and image pulls, builds and Compose Up,
+  show in the run light, the tab, the island and the failure toast. A block with several jobs stays lit until the last
+  one ends. GitHub has no long local job, so it has no light. Not done: a Windows notification when such a job ends
+  while JovTerm is in the background, and pausing the orbit by code for blocks out of sight.
+- Slice 13, further: the gliding hover is shared (`glideHover`) and used by Process Manager, Network, Docker, File
+  Explorer and Git's changes, Log and Stashes. Not yet: the Git graph. The interactive rebase list, popups and
+  pickers keep the plain hover.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.

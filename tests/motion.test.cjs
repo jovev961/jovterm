@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { effectLevels, effectLevel, morphFrame, dockScale } = require('../src/renderer/core/motion.js');
+const { effectLevels, effectLevel, morphFrame, dockScale, setRunState, startRun, glideRow } = require('../src/renderer/core/motion.js');
 
 test('the Effects level falls back to Full for anything unknown', () => {
   for (const level of effectLevels) assert.equal(effectLevel(level), level);
@@ -27,6 +27,109 @@ test('dock magnification is largest under the pointer and fades to nothing at it
   assert.ok(dockScale(20) > dockScale(43) && dockScale(43) > dockScale(80) && dockScale(80) > 1);
   assert.ok(dockScale(110) > 1);
   for (const distance of [120, 160, -400]) assert.equal(dockScale(distance), 1);
+});
+
+test('the row highlight goes behind the row under the pointer and nowhere else', () => {
+  assert.equal(glideRow(0, 24, 3), 0);
+  assert.equal(glideRow(23.9, 24, 3), 0);
+  assert.equal(glideRow(24, 24, 3), 1);
+  assert.equal(glideRow(71, 24, 3), 2);
+  for (const offset of [-1, 72, 500]) assert.equal(glideRow(offset, 24, 3), -1);
+  assert.equal(glideRow(0, 24, 0), -1);
+});
+
+// The page as far as the run light and the island use it, with a clock the test moves.
+function runPage(t) {
+  let now = 0;
+  const element = () => ({
+    dataset: {}, hidden: true, children: [], attributes: {},
+    append(...nodes) { this.children.push(...nodes); }, prepend(node) { this.children.unshift(node); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; },
+    addEventListener() {}, get childElementCount() { return this.children.length; },
+  });
+  const nodes = { island: element(), toasts: element() };
+  const globals = {
+    document: { createElement: element, hasFocus: () => true, visibilityState: 'visible' },
+    $: id => nodes[id], icon: element, spaces: [], workspaceOf: () => undefined, active: {},
+    settings: { notifyDesktop: true, effects: 'full' }, formatDuration: value => value / 1000 + ' s',
+  };
+  const previous = Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  Object.assign(globalThis, globals);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(performance, 'now', () => now);
+  t.after(() => {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  const pane = { dataset: {}, isConnected: true };
+  const item = { dataset: {} };
+  const tab = { title: 'Docker', label: { parentElement: item }, page: { querySelector: () => (pane.dataset.run === 'running' ? pane : null) } };
+  return {
+    pane, tab, item, toasts: nodes.toasts,
+    pass(time) { now += time; t.mock.timers.tick(time); },
+    island: () => (nodes.island.hidden ? undefined : [nodes.island.dataset.state, ...nodes.island.children.slice(1).map(node => node.textContent)]),
+  };
+}
+
+test('a block with two jobs stays lit until the last one ends, whichever ends first', t => {
+  const page = runPage(t);
+  for (const [first, second] of [[0, 1], [1, 0]]) {
+    const ends = ['Pulling redis:8', 'Building shop:dev'].map(label => startRun(page.tab, page.pane, label));
+    page.pass(1500);
+    assert.equal(page.island()[0], 'running');
+    ends[first]('ok');
+    assert.equal(page.pane.dataset.run, 'running');
+    assert.equal(page.item.dataset.run, 'running');
+    assert.deepEqual(page.island(), ['ok', ['Pulling redis:8', 'Building shop:dev'][first], 'done · 1.5 s']);
+    // Its ending shows for a moment, then the island names the job that is left.
+    page.pass(3000);
+    assert.deepEqual(page.island().slice(0, 2), ['running', ['Pulling redis:8', 'Building shop:dev'][second]]);
+    ends[second]('ok');
+    assert.equal(page.pane.dataset.run, 'ok');
+    assert.equal(page.item.dataset.run, undefined);
+    page.pass(3000);
+    assert.equal(page.pane.dataset.run, undefined);
+    assert.equal(page.island(), undefined);
+  }
+});
+
+test('a cancelled job leaves no ending, and only the first end of a job counts', t => {
+  const page = runPage(t);
+  const cancel = startRun(page.tab, page.pane, 'Fetching');
+  page.pass(1500);
+  cancel();
+  assert.equal(page.pane.dataset.run, undefined);
+  assert.equal(page.item.dataset.run, undefined);
+  assert.equal(page.island(), undefined);
+  const next = startRun(page.tab, page.pane, 'Pushing');
+  cancel('fail');
+  assert.equal(page.pane.dataset.run, 'running');
+  next('ok');
+  next('fail');
+  assert.equal(page.pane.dataset.run, 'ok');
+  assert.equal(page.toasts.children.length, 0);
+});
+
+test('a failed job in another tab marks the tab and says how it ended', t => {
+  const page = runPage(t);
+  const end = startRun(page.tab, page.pane, 'Updating');
+  page.pass(2000);
+  end('fail', { outcome: 'stopped on conflicts' });
+  assert.equal(page.item.dataset.run, 'fail');
+  assert.deepEqual(page.island(), ['fail', 'Updating', 'stopped on conflicts · 2 s']);
+  assert.equal(page.toasts.children[0].children[1].textContent, 'Updating stopped on conflicts');
+  // A terminal command keeps its exit code.
+  setRunState(page.tab, page.pane, 'running', { label: 'npm test' });
+  page.pass(2000);
+  setRunState(page.tab, page.pane, 'fail', { exit: 1 });
+  assert.deepEqual(page.island(), ['fail', 'npm test', 'failed · exit 1 · 2 s']);
+  setRunState(page.tab, page.pane, 'running', { label: 'npm test' });
+  page.pass(2000);
+  setRunState(page.tab, page.pane, 'ok', { exit: 0 });
+  assert.deepEqual(page.island(), ['ok', 'npm test', 'passed · 2 s']);
 });
 
 test('the widget bar sits in a dock wrapper and Settings has its Labels switch', () => {

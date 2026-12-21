@@ -50,9 +50,32 @@ function watchTabPills() {
 }
 
 // Run light. `state` is 'running', 'ok', 'fail' or nothing. An ending shows for a moment, then clears.
-// `info` names the run: `label` (the command) when it starts, `exit` (the code, if known) when it ends.
+// `info` names the run: `label` (the command) when it starts, and when it ends `exit` (the code, if known) or
+// `outcome` (other words than "passed" or "failed", such as "stopped on conflicts").
 const runEndings = new WeakMap();
 function setRunState(tab, pane, state, info = {}) {
+  paintRun(tab, pane, state);
+  trackRun(pane, tab, pane, state, info);
+}
+
+// A job a block runs beside its other work: a Git push, an image pull. A block can have several at once, so
+// each has its own entry in the island, and the block stays lit until the last one ends. Returns the function
+// that ends the job: 'ok', 'fail', or nothing when it was cancelled or its block closed. Only the first call counts.
+const paneJobs = new WeakMap();
+function startRun(tab, pane, label) {
+  const job = {};
+  const jobs = paneJobs.get(pane) || new Set();
+  paneJobs.set(pane, jobs.add(job));
+  paintRun(tab, pane, 'running');
+  trackRun(job, tab, pane, 'running', { label });
+  return (state, info = {}) => {
+    if (!jobs.delete(job)) return;
+    paintRun(tab, pane, jobs.size ? 'running' : state);
+    trackRun(job, tab, pane, state, state === 'ok' ? { outcome: 'done', ...info } : info);
+  };
+}
+
+function paintRun(tab, pane, state) {
   clearTimeout(runEndings.get(pane));
   runEndings.delete(pane);
   if (state) pane.dataset.run = state;
@@ -64,7 +87,6 @@ function setRunState(tab, pane, state, info = {}) {
     }, 1800));
   }
   refreshTabRun(tab, state);
-  trackRun(tab, pane, state, info);
 }
 
 // A tab shows that one of its blocks is running, and keeps a failure that ended out of sight until the
@@ -78,31 +100,37 @@ function refreshTabRun(tab, ended) {
   else if (item.dataset.run !== 'fail' || tab === active) delete item.dataset.run;
 }
 
-// Activity island: one pill in the title bar names the command running anywhere, where it runs and how many
+// Activity island: one pill in the title bar names the command or job running anywhere, where it runs and how many
 // others run, and shows for a moment how it ended. A command shows only once it has run for a second, so
 // quick commands never flicker. Clicking it brings the block forward. There is no clock: the island changes
-// only when a run starts, ends or passes its first second.
+// only when a run starts, ends or passes its first second. `runs` is keyed by the block for its own command
+// and by the job for each job of a block.
 const runs = new Map();
 const islandDelay = 1000;
 const islandEnding = 2800;
 let islandShown;
 let islandTimer = 0;
 
-function trackRun(tab, pane, state, info) {
-  const entry = runs.get(pane);
+function trackRun(key, tab, pane, state, info) {
+  const entry = runs.get(key);
   if (state === 'running') {
-    runs.set(pane, { tab, pane, label: String(info.label || tab.title).slice(0, 80), since: performance.now() });
+    runs.set(key, { key, tab, pane, label: String(info.label || tab.title).slice(0, 80), since: performance.now() });
     clearTimeout(islandTimer);
     islandTimer = setTimeout(paintIsland, islandDelay);
     return;
   }
   if (!entry) return;
-  runs.delete(pane);
+  runs.delete(key);
   const duration = performance.now() - entry.since;
   if ((state === 'ok' || state === 'fail') && duration >= islandDelay) {
-    paintIsland({ ...entry, state, exit: info.exit, duration });
-    if (state === 'fail') failureToast(entry, info.exit, duration);
-  } else if (islandShown?.pane === pane) paintIsland();
+    paintIsland({ ...entry, state, ending: runEnding(state, info), duration });
+    if (state === 'fail') failureToast(entry, info, duration);
+  } else if (islandShown?.key === key) paintIsland();
+}
+
+// How a run ended, in words.
+function runEnding(state, { exit, outcome }) {
+  return outcome || (state === 'ok' ? 'passed' : 'failed' + (exit !== undefined ? ' · exit ' + exit : ''));
 }
 
 // The run to name: the newest that has passed its first second.
@@ -137,7 +165,7 @@ function paintIsland(ending) {
   const others = [...runs.values()].filter(entry => entry !== shown && entry.pane.isConnected).length;
   const state = shown.state || 'running';
   const detail = state === 'running' ? runPlace(shown.tab) + (others ? ' · +' + others : '')
-    : (state === 'ok' ? 'passed' : 'failed' + (shown.exit !== undefined ? ' · exit ' + shown.exit : '')) + ' · ' + formatDuration(shown.duration);
+    : shown.ending + ' · ' + formatDuration(shown.duration);
   const mark = state === 'running' ? document.createElement('span') : icon(state === 'ok' ? 'check' : 'cross');
   if (state === 'running') mark.className = 'island-spinner';
   const name = document.createElement('b');
@@ -156,21 +184,21 @@ function revealIsland() {
   if (pane?.isConnected) revealPane(pane);
 }
 
-// Toasts: an in-app notice when a command fails in a tab that is not in view while JovTerm has focus, once
+// Toasts: an in-app notice when a command or job fails in a tab that is not in view while JovTerm has focus, once
 // a tab until it is seen. They follow Settings › Terminal › Windows notifications. When the window is in the
 // background, the Windows notification (attention.js) is the one that shows, so the same failure is not told twice.
 const toastedTabs = new WeakSet();
 const recentInAppToasts = new WeakMap();
 const toastLife = 6000;
 
-function failureToast(entry, exit, duration) {
+function failureToast(entry, { exit, outcome }, duration) {
   const { tab, pane, label } = entry;
   if (!settings.notifyDesktop || !document.hasFocus() || document.visibilityState !== 'visible') return;
   if (tab === active || toastedTabs.has(tab)) return;
   toastedTabs.add(tab);
   recentInAppToasts.set(pane, Date.now());
   showAppToast({
-    symbol: 'warning', tone: 'danger', title: label + ' failed',
+    symbol: 'warning', tone: 'danger', title: label + ' ' + (outcome || 'failed'),
     detail: runPlace(tab) + (exit !== undefined ? ' · exit ' + exit : '') + ' · ' + formatDuration(duration),
     actions: [['Show', () => { if (pane.isConnected) revealPane(pane); }, true], ['Dismiss']],
   });
@@ -276,6 +304,42 @@ function watchDock() {
   markDockOpen();
 }
 
+// Row hover: one highlight behind the row under the pointer, which glides to the next row (style.css, behind
+// Effects). It is placed from the pointer, not from a row, because lists reuse or rebuild their rows while they
+// scroll. The highlight belongs to `canvas`, the element as tall as all rows; `count()` is the number of rows.
+// `refresh` follows a change of the rows; `clear` takes the highlight away when the list is hidden.
+function glideRow(offset, rowHeight, count) {
+  const index = Math.floor(offset / rowHeight);
+  return index >= 0 && index < count ? index : -1;
+}
+
+function glideHover(viewport, canvas, rowHeight, count) {
+  let pointerY;
+  function place(glide) {
+    const index = pointerY === undefined ? -1 : glideRow(pointerY - canvas.getBoundingClientRect().top, rowHeight, count());
+    canvas.toggleAttribute('data-glide', glide && index >= 0);
+    canvas.style.setProperty('--glide-h', index < 0 ? '0px' : rowHeight + 'px');
+    if (index >= 0) canvas.style.setProperty('--glide-y', index * rowHeight + 'px');
+  }
+  // Rows that move under a still pointer take the highlight along without a glide.
+  const refresh = () => { if (pointerY !== undefined) place(false); };
+  const clear = () => {
+    pointerY = undefined;
+    place(false);
+  };
+  viewport.setAttribute('data-glide-list', '');
+  canvas.setAttribute('data-glide-row', '');
+  viewport.addEventListener('pointermove', event => {
+    const entered = pointerY === undefined;
+    pointerY = event.clientY;
+    place(!entered);
+  });
+  viewport.addEventListener('pointerleave', clear);
+  viewport.addEventListener('pointercancel', clear);
+  viewport.addEventListener('scroll', refresh, { passive: true });
+  return { refresh, clear };
+}
+
 // Layout morph: when a block is split, closed, magnified, moved or swapped, each block glides from where it was.
 // The change happens at once, so code after it sees the new layout and each shell is resized once; only a
 // transform and a clip animate. Along an axis where a block grows it keeps its old edge and its new size is
@@ -335,4 +399,4 @@ function morphLayout(tab, change) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, morphFrame, dockScale };
+if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, morphFrame, dockScale, setRunState, startRun, glideRow };

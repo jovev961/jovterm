@@ -106,8 +106,9 @@ require.cache[modulePath].exports = options => {
         // Process Manager: one highlight follows the pointer from row to row and leaves with it.
         const hover = async (type, row) => js(`(() => {
           const view = processPane.querySelector('.process-viewport');
-          view.dispatchEvent(new PointerEvent('${type}', { clientY: view.getBoundingClientRect().top + ${row} * 28 + 14 }));
-          return [view.style.getPropertyValue('--glide-y'), view.style.getPropertyValue('--glide-h'), view.hasAttribute('data-glide')];
+          const highlight = processPane.querySelector('.process-spacer');
+          view.dispatchEvent(new PointerEvent('${type}', { clientY: highlight.getBoundingClientRect().top + ${row} * 28 + 14 }));
+          return [highlight.style.getPropertyValue('--glide-y'), highlight.style.getPropertyValue('--glide-h'), highlight.hasAttribute('data-glide')];
         })()`);
         assert.deepEqual(await hover('pointermove', 1), ['28px', '28px', false]);
         assert.deepEqual(await hover('pointermove', 3), ['84px', '28px', true]);

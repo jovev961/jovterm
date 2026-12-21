@@ -156,6 +156,7 @@ function initializeNetwork(environment) {
   let visible = false;
   let pending;
   let viewportHeight = 0;
+  const hover = glideHover(viewport, canvas, networkRowHeight, () => ordered.length);
   let sockets = [];
   let interfaces = [];
   let ordered = [];
@@ -238,6 +239,7 @@ function initializeNetwork(environment) {
     ordered = rows;
     if (resetScroll) viewport.scrollTop = 0;
     canvas.style.height = ordered.length * networkRowHeight + 'px';
+    hover.refresh();
     table.setAttribute('aria-rowcount', ordered.length + 1);
     for (const [name, { cell, button: control, label }] of headers) {
       const on = name === field;
@@ -627,6 +629,7 @@ function initializeNetwork(environment) {
       visible = false;
       frame.panel.close();
       observer.disconnect();
+      hover.clear();
       cancelAnimationFrame(pending);
       pending = undefined;
       lease.suspend();

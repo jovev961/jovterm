@@ -93,6 +93,17 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         assert.ok(rowCount < 60);
         await js(`fileExplorerPane.querySelector('.file-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }))`);
         await until('fileExplorerPane.textContent.includes("entry-2499.txt")');
+        // Scrolled to the end, the row highlight still sits exactly on the row under the pointer.
+        const highlight = await js(`(() => {
+          const view = fileExplorerPane.querySelector('.file-scroll');
+          const canvas = view.querySelector('.file-canvas');
+          const row = [...canvas.children].find(node => node.textContent.includes('entry-2495.txt'));
+          view.dispatchEvent(new PointerEvent('pointermove', { clientY: row.getBoundingClientRect().top + 12 }));
+          const shown = [canvas.style.getPropertyValue('--glide-y') === row.style.top, canvas.style.getPropertyValue('--glide-h')];
+          view.dispatchEvent(new PointerEvent('pointerleave'));
+          return [...shown, canvas.style.getPropertyValue('--glide-h')];
+        })()`);
+        assert.deepEqual(highlight, [true, '24px', '0px']);
         await js(`fileExplorerPane.querySelector('.file-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace' }))`);
         await until('fileExplorerPane.textContent.includes("example.txt")');
 

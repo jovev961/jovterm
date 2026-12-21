@@ -180,6 +180,15 @@ for (const [name, set] of [['../src/main/metrics', value => { monitoring = value
         await js(`launchWidget('network'); window.netPane = active.page.querySelector('.pane.network-block'); 0`);
         await until(async () => (await rows('netPane')).length > 0, 'listening ports');
         assert.match(await js('netPane.querySelector(".pane-meta").textContent'), /^\d+ listening$/);
+        // The row highlight goes behind the row under the pointer and leaves with it.
+        assert.deepEqual(await js(`(() => {
+          const view = netPane.querySelector('.process-viewport');
+          const highlight = view.querySelector('.process-spacer');
+          view.dispatchEvent(new PointerEvent('pointermove', { clientY: highlight.getBoundingClientRect().top + 14 }));
+          const shown = [highlight.style.getPropertyValue('--glide-y'), highlight.style.getPropertyValue('--glide-h')];
+          view.dispatchEvent(new PointerEvent('pointerleave'));
+          return [...shown, highlight.style.getPropertyValue('--glide-h')];
+        })()`), ['0px', '28px', '0px']);
         await search('netPane', String(fixturePort));
         // Rows repaint a frame after the search filters them; click only once the filtered rows are drawn.
         await until(async () => {

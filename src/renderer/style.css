@@ -2477,17 +2477,29 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
 }
 @keyframes launchpad-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
 /* Monitoring (docs/plans/UI-PLAN.md, slice 13): the trace glows, the newest sample has a halo, and under Full
-   monitoring.js glides the chart to each new sample. Process Manager's row highlight glides under the pointer. */
+   monitoring.js glides the chart to each new sample. */
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
     .monitor-plot svg { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--tone) 55%, transparent)); }
     .monitor-head i { left: -4px; top: -4px; width: 8px; height: 8px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 25%, transparent), 0 0 14px var(--tone); }
-    .process-block .process-viewport::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--glide-h, 0); translate: 0 var(--glide-y, 0); pointer-events: none; background: var(--hover); }
-    .process-block .process-row:hover:not([aria-selected="true"]) { background: transparent; }
   }
   @media (prefers-reduced-motion: no-preference) {
     :root[data-fx="full"] .monitor-bars i { transition: transform 600ms var(--out); }
-    :root:not([data-fx="off"]) .process-viewport[data-glide]::before { transition: translate 220ms var(--spring); }
+  }
+}
+/* Row hover (docs/plans/UI-PLAN.md, slice 13): one highlight on the element as tall as all rows, placed by
+   glideHover in motion.js behind the row under the pointer; the rows' own hover fill steps aside. Off and
+   forced colours keep the rows' fill. */
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    [data-glide-row] { position: relative; }
+    [data-glide-row]::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--glide-h, 0); translate: 0 var(--glide-y, 0); pointer-events: none; background: var(--hover); }
+    .file-canvas[data-glide-row]::before { border-radius: 4px; }
+    [data-glide-list] :is(.process-row, .docker-row, .file-row):hover:not([aria-selected="true"], .selected, .odd) { background: transparent; }
+    [data-glide-list] .file-row.odd:hover:not(.selected) { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-fx="off"]) [data-glide-row][data-glide]::before { transition: translate 220ms var(--spring); }
   }
 }
 /* Command cards (docs/plans/UI-PLAN.md, slice 11): an overlay on the terminal's rows, drawn by
