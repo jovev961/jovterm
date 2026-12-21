@@ -10,7 +10,7 @@ JovTerm is a Windows, macOS and Linux app (Ubuntu, Debian, Fedora and other desk
 - Build and compare paths with `path`, `path.join` and the helpers (`isLocalPath`, `pathKey`, `pathSeparator`). Never assume drive letters, backslashes, case-insensitive file systems, `.exe` suffixes, `\r\n` line endings, PowerShell, cmd, `/bin/zsh`, Homebrew or `/proc`.
 - Tests must pass on every platform. Use `os.tmpdir()` and `path.join` for fixture paths, compare paths with the helpers, and exercise each helper with `platform` set to `win32`, `darwin` and `linux`. A test that only makes sense on one system skips itself elsewhere with a reason (`{ skip: … }`); it never fails there.
 - A feature that cannot work on a platform says so in a clear unavailable state; it never crashes, throws in a hidden path or disappears silently.
-- Pull requests run `npm run check` and `npm test` on Windows, macOS and Ubuntu (`.github/workflows/ci.yml`). A red platform blocks the merge, even when the change was written on another one.
+- Pull requests run `npm run check` and `npm test` on Windows, macOS and Ubuntu (`.github/workflows/ci.yml`). A red platform blocks the merge, even when the change was written on another one. While the self-hosted Mac is offline, the owner can set the repository variable `MACOS_CI` to `off` (`gh variable set MACOS_CI --body off`): runs then skip macOS and carry a warning that it was not tested. Turn it back on with `gh variable delete MACOS_CI`, then run CI on `main` (`gh workflow run ci.yml`) to cover what was merged meanwhile. Releases always need the Mac.
 
 ## Skills
 
