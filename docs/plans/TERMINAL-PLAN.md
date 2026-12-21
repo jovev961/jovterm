@@ -46,11 +46,12 @@ Renderer (`src/renderer/core/terminal-marks.js`, pure parsing in exported functi
 
 - Each command keeps an xterm marker for its prompt, its output and its end, its exit code, start time, duration, folder (read at Enter, after the shell's folder report) and command text. At most 1000 commands per terminal; a command whose markers leave the scrollback is dropped. Nothing is saved with the layout.
 - A resize rewraps lines and xterm can leave a marker on a continuation row; on Windows ConPTY then repaints and can move it again. `realign` puts prompts and ends back on the first row of their line, at the resize and 300 ms later.
-- A 3 px bar in the left padding beside each finished prompt (xterm decoration, `allowProposedApi`): muted for success or unknown, `--danger` for a non-zero exit. Its tooltip gives the exit code and duration; clicking it opens a menu with Copy Command, Copy Output, Copy Command and Output and Select Output.
+- A 3 px bar in the left padding beside each finished prompt (xterm decoration, `allowProposedApi`): muted for success or unknown, `--danger` for a non-zero exit. Its tooltip gives the exit code and duration; clicking it opens a menu with Copy Command, Copy Output, Copy Command and Output, Select Output and Put at Prompt. With Effects on, command cards (`UI-PLAN.md`, slice 11) draw the whole command instead of the bar.
 - Ctrl+↑ / Ctrl+↓ (⌘↑ / ⌘↓ on macOS) scroll to the previous or next prompt, only in the normal screen buffer and only in a shell that marks its commands, so full-screen programs (vim, htop, tmux) and unmarked shells keep those keys.
 - Palette actions: Go to Previous Command, Go to Next Command, Copy Last Command Output.
 - The long-command alert uses `D` for the end of a command, and says "failed (exit 2)" when the exit code is non-zero.
-- Security: any program can print these sequences. Marks only move the view and copy text the terminal already shows; they never run anything. Exit codes are parsed as bounded integers and other fields are ignored.
+- A prompt drawn at or above an earlier command forgets that command: ConPTY clears a screen by blanking each row, so xterm keeps the markers of the cleared rows.
+- Security: any program can print these sequences. Marks only move the view, copy text the terminal already shows and, with Put at Prompt, type one line at the prompt without Enter; they never run anything. Exit codes are parsed as bounded integers and other fields are ignored.
 
 ## T2 · File paths in output
 

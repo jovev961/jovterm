@@ -128,6 +128,15 @@ Seventh slice, 2026-12-18 (`widgets/launchpad-widget.js`, `place` in `renderer.j
   answers open question 3; the palette also has New tab page (launchpad). The draft's empty sections are left
   out rather than filled with examples.
 
+Eighth slice, 2026-12-21 (`core/terminal-cards.js`, `terminal-marks.js`, the command cards part of `style.css`):
+
+- Slice 11, done: each command with marks is a card with a rail in its state's colour, a hairline under it, a faint
+  red wash when it failed, its status and duration at the right of the prompt row, and Copy and Put at Prompt under
+  the pointer. Scrolled back into long output, its command stays in the top row. The cards are one overlay per
+  terminal, not xterm decorations as planned: xterm hides a decoration once its first row leaves the view. The
+  draft's Run again became Put at Prompt, which types the command and leaves Enter to the user, because any program
+  can print command marks. Left out: a running clock, the smooth caret and ghost suggestions.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.
@@ -148,7 +157,7 @@ Each slice is one pull request, works alone, and leaves the app usable. Order is
 | 8 | **Overview.** | `spaces.js`, `chrome.js` | Schematics from layout trees only; no live thumbnails, no extra renderers |
 | 9 | **Dock.** | `chrome.js` (`renderWidgetBar`) | Keep Customize Widget Bar, saved commands, overflow into More, and a labels option |
 | 10 | **Launchpad.** | registry, new block file under `widgets/` | Opt-in: New tab opens the default shell unless the owner chooses the launchpad |
-| 11 | **Command cards.** | `terminal-marks.js` | Decorations, not DOM rows; the smooth caret and ghost suggestions in the draft need a feasibility check and are not promised |
+| 11 | **Command cards.** | `terminal-cards.js`, `terminal-marks.js` | Built as an overlay, not decorations (see "Done so far"); the smooth caret and ghost suggestions in the draft need a feasibility check and are not promised |
 | 12 | **Ambient light.** | backgrounds in `chrome.js`, `style.css` | Blocks stay opaque, so terminals keep their normal canvas; pauses when the window is hidden |
 | 13 | **Block polish.** Monitor traces, gliding hover, Git graph | block files | Small, block by block |
 | 14 | **Theme reveal and Zen motion.** | `renderer.js`, `chrome.js` | Zen keeps the title bar on Windows, where the caption buttons live |

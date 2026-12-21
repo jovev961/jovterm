@@ -2,7 +2,8 @@
 // prompts, each command keeps its text, output and exit code, marks show beside prompts (failed ones in the
 // error colour), the mark menu copies output, Ctrl+Up / Ctrl+Down move between prompts, and Ctrl+click on a
 // printed path opens File Viewer at the line (asking first outside granted folders) or File Explorer, and
-// a paste with line breaks into a shell without bracketed paste asks first. Also checks the scrollback
+// a paste with line breaks into a shell without bracketed paste asks first. Also checks the command cards
+// (states, sticky line, Put at Prompt, the alternate screen, clearing and Effects off), the scrollback
 // setting, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths, and typing in several blocks.
 // Uses an isolated profile and writes captures to screenshots/ui/ (screenshots/macos/ on macOS).
 // Run with `npm run verify:terminal`.
@@ -113,7 +114,7 @@ const windows = process.platform === 'win32';
         await js('shellPane.querySelector(".command-mark button").click()');
         await until('$("widget-menu").matches(":popover-open")');
         assert.deepEqual(JSON.parse(await js('JSON.stringify([...$("widget-menu").querySelectorAll("button")].map(row => row.textContent))')),
-          ['Copy Command', 'Copy Output', 'Copy Command and Output', 'Select Output']);
+          ['Copy Command', 'Copy Output', 'Copy Command and Output', 'Select Output', 'Put at Prompt']);
         await shot('terminal-mark-menu-dark');
         // Electron 45 reads and writes the clipboard asynchronously in the main process.
         const readClipboard = async () => String(await clipboard.readText());
@@ -137,6 +138,73 @@ const windows = process.platform === 'win32';
         key('Down');
         await until(`activeSession().term.buffer.active.viewportY === ${lines.at(-1)}`, 40);
         await shot('terminal-marks-jump-dark');
+        // Command cards. Scrolled into the long output, its command is in the top row; a click goes to it.
+        // Cards are read from the top of the screen down; the overlay appends them as they come into view.
+        await js('window.cardsIn = pane => [...pane.querySelectorAll(".command-card")].sort((a, b) => a.offsetTop - b.offsetTop); void 0');
+        const cards = () => js('JSON.stringify(cardsIn(shellPane).map(card => card.dataset.state))').then(JSON.parse);
+        const stickyShown = '!shellPane.querySelector(".command-sticky").hidden';
+        const viewport = 'activeSession().term.buffer.active.viewportY';
+        assert.equal(await js(stickyShown), false, 'the prompt itself is the top row');
+        await js(`activeSession().term.scrollToLine(${lines.at(-1) + 10})`);
+        await until(stickyShown, 40);
+        assert.match(await js('shellPane.querySelector(".command-sticky-text").textContent'), windows ? /ForEach-Object/ : /seq 1 80/);
+        assert.deepEqual(await cards(), ['ok']);
+        await shot('terminal-cards-sticky-dark');
+        await js('shellPane.querySelector(".command-sticky").click()');
+        await until(`${viewport} === ${lines.at(-1)} && !(${stickyShown})`, 40);
+        await js('activeSession().term.scrollToTop()');
+        await until('shellPane.querySelectorAll(".command-card").length === 4', 40);
+        assert.deepEqual(await cards(), ['ok', 'fail', 'fail', 'ok']);
+        assert.match(await js('cardsIn(shellPane)[1].querySelector(".command-status").textContent'), /^exit 3 · /);
+        // No label lies over text: each one shown has only blank cells under it.
+        const covered = await js(`(() => { const term = activeSession().term, screen = shellPane.querySelector('.xterm-screen').getBoundingClientRect();
+          return [...shellPane.querySelectorAll('.command-head:not([hidden])')].filter(head => { const box = head.getBoundingClientRect();
+            const row = term.buffer.active.viewportY + Math.round((box.top - screen.top) / (screen.height / term.rows));
+            return term.buffer.active.getLine(row).translateToString(true, Math.floor((box.left - screen.left) / (screen.width / term.cols))); }).length; })()`);
+        assert.equal(covered, 0, 'labels only over blank cells');
+        await js('activeSession().term.scrollToBottom()');
+        await until(`!(${stickyShown})`, 40);
+        // Put at Prompt types the command and never runs it.
+        const promptRow = `(() => { const b = activeSession().term.buffer.active; return b.getLine(b.baseY + b.cursorY).translateToString(true); })()`;
+        const ran = await js('activeSession().marks.commands().length');
+        await js('putAtPrompt(activeSession(), activeSession().marks.commands()[0]); void 0');
+        await until(`${promptRow}.includes('echo alpha; echo beta')`, 100);
+        await wait(400);
+        assert.equal(await js('activeSession().marks.commands().length'), ran, 'nothing ran');
+        assert.equal(await js('activeSession().marks.running'), false);
+        await js('activeSession().term.input("\\x03")');
+        await until(`!${promptRow}.includes('echo alpha')`, 100);
+        await until('activeSession().marks.atPrompt', 100);
+        // A command with a line break is refused.
+        await js('putAtPrompt(activeSession(), { text: "echo no-a\\necho no-b" }); void 0');
+        await wait(300);
+        assert.ok(!(await js(promptRow)).includes('no-a'));
+        // Effects off draws nothing and keeps the marks.
+        const effects = value => js(`$('effects').value = '${value}'; $('effects').dispatchEvent(new Event('change')); void 0`);
+        await effects('off');
+        assert.deepEqual(await cards(), []);
+        assert.ok(await js('shellPane.querySelectorAll(".command-mark").length') > 0);
+        await effects('full');
+        await js('activeSession().term.scrollToTop()');
+        await until('shellPane.querySelectorAll(".command-card").length > 0', 40);
+        // The alternate screen has no cards. A second terminal keeps the commands above for the later checks.
+        await js(`addTerminal(active, 'horizontal'); window.cardPane = active.current; void 0`);
+        await until('activeSession()?.state === "running" && activeSession().marks.active');
+        await wait(1000);
+        await run('cardPane', 'echo delta');
+        await until('cardPane.querySelectorAll(".command-card").length === 1', 40);
+        await js('new Promise(done => activeSession().term.write("\\x1b[?1049h", done))');
+        await until('cardPane.querySelectorAll(".command-card").length === 0', 40);
+        await js('new Promise(done => activeSession().term.write("\\x1b[?1049l", done))');
+        await until('cardPane.querySelectorAll(".command-card").length === 1', 40);
+        // Clearing the screen takes the cards of the cleared commands with it.
+        await js(`activeSession().term.input("clear\\r")`);
+        await until(`activeSession().marks.atPrompt && ![...activeSession().marks.commands()].some(command => command.text === 'echo delta')`, 200);
+        await wait(300);
+        assert.ok(!(await js('[...cardPane.querySelectorAll(".command-card")].some(card => card.dataset.state === "fail")')));
+        assert.ok(await js('cardPane.querySelectorAll(".command-card").length') <= 1, 'at most the clear command itself');
+        await js('closePane(active, cardPane); focusPane(active, shellPane); void 0');
+        await wait(300);
         await js('activeSession().term.scrollToBottom()');
         // 5. Command Prompt marks its prompts without exit codes.
         if (windows) {
