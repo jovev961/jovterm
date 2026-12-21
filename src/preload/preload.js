@@ -273,6 +273,7 @@ contextBridge.exposeInMainWorld('jov', {
   browserNavigate: (id, url) => ipcRenderer.invoke('browser:navigate', id, url),
   browserBounds: (id, bounds) => ipcRenderer.invoke('browser:bounds', id, bounds),
   browserShow: (id, visible) => ipcRenderer.invoke('browser:show', id, visible),
+  browserFullscreen: (id, on) => ipcRenderer.invoke('browser:fullscreen', id, on),
   browserZoom: (id, factor) => ipcRenderer.invoke('browser:zoom', id, factor),
   browserCommand: (id, command) => ipcRenderer.invoke('browser:command', id, command),
   browserSnapshot: id => ipcRenderer.invoke('browser:snapshot', id),

@@ -30,6 +30,8 @@ function fakeContents() {
     close: () => { destroyed = true; contents.closed = true; },
     setZoomFactor: factor => { contents.zoom = factor; },
     reload() {}, stop() {}, focus() { contents.focused = true; },
+    isolated: [],
+    executeJavaScriptInIsolatedWorld: async (world, scripts) => { contents.isolated.push([world, scripts[0].code]); },
     openDevTools: options => { contents.devtools = options; },
     setWindowOpenHandler: handler => { contents.openHandler = handler; },
     navigationHistory: { canGoBack: () => false, canGoForward: () => false, goBack() {}, goForward() {} },
@@ -85,6 +87,7 @@ function service({ confirmed = true } = {}) {
   let sessionName;
   const session = fakeSession();
   const win = {
+    full: false, isFullScreen: () => win.full, setFullScreen: value => { win.full = value; },
     getContentSize: () => [1000, 700],
     webContents: { focus() { win.focused = true; } },
     contentView: { addChildView: view => children.add(view), removeChildView: view => children.delete(view) },
@@ -208,8 +211,9 @@ test('a page opens isolated, without a preload, in the browser partition', async
   assert.equal(view.visible, false, 'hidden until the block places it');
   assert.ok(children.has(view));
   assert.deepEqual(view.webContents.loaded, ['https://example.com/']);
-  // Permissions: only clipboard writes.
-  for (const permission of ['media', 'geolocation', 'notifications', 'fullscreen', 'hid', 'serial', 'usb', 'openExternal']) {
+  assert.equal(preferences.disableHtmlFullscreenWindowResize, true, 'a page\'s full screen stays in its block');
+  // Permissions: only clipboard writes, and full screen for the block's own page.
+  for (const permission of ['media', 'geolocation', 'notifications', 'automatic-fullscreen', 'hid', 'serial', 'usb', 'openExternal']) {
     let answer;
     session.request(view.webContents, permission, value => { answer = value; });
     assert.equal(answer, false, permission);
@@ -217,6 +221,92 @@ test('a page opens isolated, without a preload, in the browser partition', async
   }
   assert.equal(session.check(view.webContents, 'clipboard-sanitized-write'), true);
   assert.equal(session.device(), false);
+  let answer;
+  session.request(view.webContents, 'fullscreen', value => { answer = value; });
+  assert.equal(answer, true);
+  assert.equal(session.check(view.webContents, 'fullscreen'), true);
+  for (const other of [fakeContents(), null]) {
+    session.request(other, 'fullscreen', value => { answer = value; });
+    assert.equal(answer, false);
+    assert.equal(session.check(other, 'fullscreen'), false);
+  }
+});
+
+// Presses a key in a page and says whether the page lost it.
+function press(contents, code, extra) {
+  let prevented = false;
+  contents.emit('before-input-event', { preventDefault: () => { prevented = true; } }, { type: 'keyDown', code, ...extra });
+  return prevented;
+}
+
+test('a page\'s own full screen stays in its block, and Escape leaves it before the monitor', async () => {
+  const { call, views, sent, win } = service();
+  await call('browser:enable', true);
+  await call('browser:open', id(1), 'https://example.com/');
+  const contents = views[0].webContents;
+  assert.equal(press(contents, 'Escape'), false, 'the page keeps Escape');
+  contents.emit('enter-html-full-screen');
+  assert.equal(sent.at(-1)[2].video, true);
+  assert.equal(win.full, false);
+  await call('browser:fullscreen', id(1), true);
+  assert.equal(win.full, true);
+  assert.equal(sent.at(-1)[2].full, true);
+  assert.equal(press(contents, 'Escape', { shift: true }), false);
+  assert.equal(press(contents, 'Escape'), true);
+  assert.deepEqual(contents.isolated, [[1000, 'document.exitFullscreen()']]);
+  assert.equal(win.full, true, 'the first Escape only leaves the video');
+  contents.emit('leave-html-full-screen');
+  assert.equal(sent.at(-1)[2].video, false);
+  assert.equal(press(contents, 'Escape'), true);
+  assert.equal(win.full, false);
+  assert.equal(sent.at(-1)[2].full, false);
+  assert.equal(press(contents, 'Escape'), false);
+});
+
+test('one block has the monitor, and the window goes back to how it was', async () => {
+  const { call, views, sent, win, browser } = service();
+  await call('browser:enable', true);
+  await call('browser:open', id(1), 'https://example.com/');
+  await call('browser:open', id(2), 'https://example.org/');
+  const fulls = () => sent.filter(([, , value]) => typeof value.full === 'boolean').map(([, block, value]) => [block, value.full]);
+  await call('browser:fullscreen', id(9), true);
+  await call('browser:fullscreen', id(1), 'yes');
+  assert.equal(win.full, false);
+  await call('browser:fullscreen', id(1), true);
+  await call('browser:fullscreen', id(2), true);
+  await call('browser:fullscreen', id(1), false);
+  assert.deepEqual(fulls(), [[id(1), true], [id(1), false], [id(2), true]]);
+  assert.equal(win.full, true);
+  await call('browser:close', id(2));
+  assert.equal(win.full, false, 'closing the block gives the window back');
+  browser.windowFullscreen(false);
+
+  // A window that was already full screen stays so.
+  win.full = true;
+  await call('browser:fullscreen', id(1), true);
+  await call('browser:fullscreen', id(1), false);
+  assert.equal(win.full, true);
+  win.full = false;
+
+  // The system ends it.
+  await call('browser:fullscreen', id(1), true);
+  win.full = false;
+  browser.windowFullscreen(false);
+  assert.deepEqual(fulls().at(-1), [id(1), false]);
+
+  // An exit that macOS ignored while the window was still entering is done once it has entered.
+  await call('browser:fullscreen', id(1), true);
+  await call('browser:fullscreen', id(1), false);
+  win.full = true;
+  browser.windowFullscreen(true);
+  assert.equal(win.full, false);
+  browser.windowFullscreen(false);
+
+  // Turning Browser blocks off ends it too.
+  await call('browser:fullscreen', id(1), true);
+  await call('browser:enable', false);
+  assert.equal(win.full, false);
+  assert.ok(views.every(view => view.webContents.closed));
 });
 
 test('bad requests are refused', async () => {
@@ -372,7 +462,7 @@ test('downloads ask where to save, report by id and show only their own file', a
 });
 
 test('sign-in pop-ups open isolated, show their host and close with the block', async () => {
-  const { call, views, sent, browser, win } = service();
+  const { call, views, sent, browser, win, session } = service();
   await call('browser:enable', true);
   await call('browser:open', id(1), 'https://app.example.com/', { background: '#101010' });
   const contents = views[0].webContents;
@@ -397,6 +487,7 @@ test('sign-in pop-ups open isolated, show their host and close with the block', 
   prevented = false;
   popup.webContents.emit('will-navigate', { url: 'file:///C:/', preventDefault: () => { prevented = true; } });
   assert.ok(prevented);
+  assert.equal(session.check(popup.webContents, 'fullscreen'), false, 'a pop-up cannot go full screen');
   // A pop-up opens no windows of its own.
   assert.deepEqual(popup.webContents.openHandler({ url: 'https://x.example/', disposition: 'new-window' }), { action: 'deny' });
   const second = fakePopup();

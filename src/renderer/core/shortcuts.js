@@ -11,8 +11,9 @@ const chordCodes = /^(?:Key[A-Z]|Digit\d|F(?:[1-9]|1\d|2[0-4])|Numpad(?:\d|Add|S
 const shortcutGroups = ['Tabs and workspaces', 'Blocks', 'Terminal', 'Window and library'];
 
 // Fields: id (saved, never renamed), group, title, default chord (null: none until the user sets one).
-// `scope` is `app` (anywhere, the default) or `terminal` (only while a terminal has focus). `darwin` is a
-// different default on macOS. `also` lists extra chords that work while the default is in place and give way to
+// `scope` is `app` (anywhere, the default), `terminal` (only while a terminal has focus) or `browser` (only while
+// a Browser block is the current block, so other blocks and programs keep the key). `darwin` is a different default
+// on macOS. `also` lists extra chords that work while the default is in place and give way to
 // any other action. `passes` marks an action that leaves the key to the program when it has nothing to do.
 const shortcutActions = [
   { id: 'tab.new', group: 0, title: 'New tab', chord: 'Mod+Shift+KeyT' },
@@ -40,6 +41,8 @@ const shortcutActions = [
   { id: 'block.focus-down', group: 1, title: 'Focus block below', chord: 'Mod+Shift+ArrowDown' },
   ...Array.from({ length: 9 }, (_, index) => (
     { id: 'block.focus-' + (index + 1), group: 1, title: 'Focus block ' + (index + 1), chord: 'Mod+Shift+Digit' + (index + 1) })),
+  // macOS uses F11 to show the desktop.
+  { id: 'browser.fullscreen', group: 1, title: 'Browser: Full Screen', chord: 'F11', darwin: 'Mod+Shift+Enter', scope: 'browser' },
 
   { id: 'terminal.find', group: 2, title: 'Find in terminal', chord: 'Mod+Shift+KeyF' },
   { id: 'terminal.copy', group: 2, title: 'Copy terminal selection', chord: 'Mod+Shift+KeyC', passes: true },
@@ -227,11 +230,12 @@ function checkShortcut(id, chord, { bindings }, fixed, platform, layout) {
   const taken = [...bindings].find(([other, binding]) => other !== id && binding.chord === chord && !binding.clash)?.[0];
   const warnings = [];
   const action = shortcutById.get(id);
-  if (terminalChord(chord, platform)) {
+  if (action.scope !== 'browser' && terminalChord(chord, platform)) {
     if (action.passes) warnings.push('Programs in the terminal get ' + label + ' only while nothing is selected.');
     else warnings.push('Programs in the terminal will no longer get ' + label + '.');
   }
-  const blocks = action.scope === 'terminal' ? [] : [...new Set(fixed.filter(([, , key]) => key === chord).map(([, block]) => block))];
+  const reaches = block => action.scope === 'browser' ? block === 'Browser' : action.scope !== 'terminal';
+  const blocks = [...new Set(fixed.filter(([, block, key]) => key === chord && reaches(block)).map(([, block]) => block))];
   if (blocks.length) {
     const names = blocks.length > 1 ? blocks.slice(0, -1).join(', ') + ' and ' + blocks.at(-1) : blocks[0];
     warnings.push(names + (blocks.length > 1 ? ' use ' : names === 'Tabs' ? ' use ' : ' uses ') + label + ' too and will no longer get it.');

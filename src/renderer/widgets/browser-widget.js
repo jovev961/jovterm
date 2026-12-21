@@ -91,6 +91,11 @@ function registerBrowserWidget() {
       if (browserBlocks.size && (event.target instanceof HTMLSelectElement || document.querySelector('select:open'))) requestAnimationFrame(checkBrowserCovers);
     }, true);
   }
+  // Escape leaves the monitor also when the app has focus instead of the page, such as over an error. A dialog, a
+  // menu, the find row and the address field take their own Escape first.
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open], :popover-open')) for (const block of browserAdapters) block.leaveFull();
+  });
   document.addEventListener('dragstart', () => { browserDragging = true; checkBrowserCovers(); }, true);
   document.addEventListener('dragend', () => { browserDragging = false; checkBrowserCovers(); }, true);
   document.addEventListener('drop', () => { browserDragging = false; requestAnimationFrame(checkBrowserCovers); }, true);
@@ -153,7 +158,8 @@ function initializeBrowser({ pane, record, tab }) {
     if (url) window.jov.openLink(url).catch(report);
   });
   const toolsButton = toolButton('source', 'Developer tools', () => command('devtools'));
-  paneTools(pane).append(externalButton, toolsButton, panel.button);
+  const fullButton = toolButton('fullscreen', 'Full screen', () => toggleFull());
+  paneTools(pane).append(externalButton, toolsButton, fullButton, panel.button);
 
   const zoomSelect = uiSelect('Zoom', browserZooms.map(zoom => [String(zoom), Math.round(zoom * 100) + '%']), String(config.zoom), value => {
     config.zoom = Number(value);
@@ -203,6 +209,11 @@ function initializeBrowser({ pane, record, tab }) {
     }
   });
 
+  // Full screen: a row above the page names the site and the way out for a few seconds, then the page takes its place.
+  const fullHint = uiElement('div', 'browser-full-hint');
+  fullHint.setAttribute('role', 'status');
+  fullHint.hidden = true;
+
   const surface = uiElement('div', 'browser-surface');
   const snapshot = uiElement('img', 'browser-snapshot');
   snapshot.alt = '';
@@ -210,7 +221,7 @@ function initializeBrowser({ pane, record, tab }) {
   surface.append(snapshot);
   const body = uiElement('div', 'browser-body');
   body.append(surface, state.element);
-  host.append(panel.element, findRow, body, status.element);
+  host.append(fullHint, panel.element, findRow, body, status.element);
   pane.append(host);
 
   let viewId;
@@ -223,6 +234,11 @@ function initializeBrowser({ pane, record, tab }) {
   let notice = '';
   let disposed = false;
   let lastBounds = '';
+  // `full`: this block has the whole monitor. `video`: the page's own full screen, which fills the block's page area.
+  let full = false;
+  let video = false;
+  let videoHint = '';
+  let hintTimer;
   let page = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: '' };
   // The text the page was last searched for; a changed text starts a new search.
   let findText = '';
@@ -233,6 +249,7 @@ function initializeBrowser({ pane, record, tab }) {
   const controller = {
     state(next) {
       const moved = Boolean(next.url) && next.url !== page.url;
+      const newSite = moved && hostName(next.url) !== hostName(page.url);
       page = { ...page, ...next };
       if (next.notice) notice = next.notice;
       if (moved) {
@@ -245,8 +262,15 @@ function initializeBrowser({ pane, record, tab }) {
         layoutChanged();
       }
       if (document.activeElement !== address) address.value = page.url || config.url;
+      if (typeof next.full === 'boolean') showFull(next.full);
+      else if (full && newSite) hint();
+      if (typeof next.video === 'boolean' && next.video !== video) {
+        video = next.video;
+        hint();
+      }
       describe();
     },
+    leaveFull,
     focused() {
       if (tabs.includes(tab) && tab === active && tab.current !== pane) focusPane(tab, pane, false);
     },
@@ -260,7 +284,7 @@ function initializeBrowser({ pane, record, tab }) {
         altKey: held.includes('Alt'), shiftKey: held.includes('Shift'), bubbles: true, cancelable: true });
       const action = shortcutFor(event);
       if (action === 'terminal.find' || (!action && chord === 'Mod+KeyF')) return showFindRow();
-      if (!action && chord === 'Mod+KeyL') return address.focus();
+      if (!action && chord === 'Mod+KeyL') return focusAddress();
       window.dispatchEvent(event);
     },
     gate() {
@@ -283,6 +307,50 @@ function initializeBrowser({ pane, record, tab }) {
     place,
     cover,
   };
+
+  function toggleFull() {
+    if (full) leaveFull();
+    else if (viewId && phase === 'open') window.jov.browserFullscreen(viewId, true).catch(report);
+  }
+
+  // The block takes its old place at once; main then gives the window back.
+  function leaveFull() {
+    if (!full) return;
+    showFull(false);
+    if (viewId) window.jov.browserFullscreen(viewId, false).catch(report);
+  }
+
+  // The block covers the window, and main makes the window cover the monitor. The page follows its surface.
+  function showFull(on) {
+    if (full === on) return;
+    full = on;
+    pane.classList.toggle('page-full', on);
+    document.documentElement.toggleAttribute('data-page-full', on);
+    hint();
+    if (on && !document.querySelector('dialog:modal')) focusPage();
+  }
+
+  // Names the site that is full screen and how to leave, for a few seconds. On the monitor the header and its
+  // address are hidden, so the hint has a row of its own; inside the block it uses the status line.
+  function hint() {
+    clearTimeout(hintTimer);
+    const site = hostName(page.url || config.url) || 'This page';
+    const keys = full && !video && shortcutText('browser.fullscreen');
+    fullHint.textContent = full ? site + ' is full screen. Press Esc' + (keys ? ' or ' + keys : '') + ' to exit.' : '';
+    fullHint.hidden = !full;
+    videoHint = video && !full ? site + ' is full screen in this block. Press Esc to exit.' : '';
+    if (!full && !video) return;
+    hintTimer = setTimeout(() => {
+      fullHint.hidden = true;
+      videoHint = '';
+      describe();
+    }, 4000);
+  }
+
+  function focusAddress() {
+    leaveFull();
+    address.focus();
+  }
 
   function showFindRow() {
     if (phase !== 'open' || !state.element.hidden) return;
@@ -404,6 +472,9 @@ function initializeBrowser({ pane, record, tab }) {
 
   function closeView() {
     if (!viewId) return;
+    showFull(false);
+    video = false;
+    hint();
     findRow.hidden = true;
     findText = '';
     findResult.textContent = '';
@@ -486,6 +557,8 @@ function initializeBrowser({ pane, record, tab }) {
     address.disabled = !on;
     externalButton.disabled = !(page.url || config.url);
     toolsButton.disabled = !ready;
+    fullButton.disabled = !ready;
+    fullButton.dataset.tooltip = withShortcut('Full screen', 'browser.fullscreen');
     const label = page.title || hostName(page.url || config.url) || 'Browser';
     title.textContent = label;
     pane.querySelector('.pane-title').setAttribute('aria-label', label + ' widget actions');
@@ -517,9 +590,11 @@ function initializeBrowser({ pane, record, tab }) {
       if (notice) status.set(notice, 'notice');
       else status.set(page.loading ? 'Loading ' + hostName(page.url || config.url) + '…' : '', 'info');
     }
-    // Downloads keep the status line while the page loads, fails or shows a notice.
+    // Downloads keep the status line while the page loads, fails or shows a notice. The way out of the page's full
+    // screen comes before them for its few seconds.
     const line = on && viewId && downloadLine();
-    if (line) status.set(...line);
+    if (videoHint) status.set(videoHint, 'notice');
+    else if (line) status.set(...line);
     if (!state.element.hidden) findRow.hidden = true;
     cover();
   }
@@ -529,7 +604,8 @@ function initializeBrowser({ pane, record, tab }) {
   }
 
   pane.addEventListener('browser-command', event => {
-    if (event.detail === 'address') address.focus();
+    if (event.detail === 'address') focusAddress();
+    else if (event.detail === 'fullscreen') toggleFull();
     else if (event.detail === 'find') showFindRow();
     else if (event.detail === 'reload') reload();
   });
@@ -559,8 +635,13 @@ function initializeBrowser({ pane, record, tab }) {
         describe();
       }
     },
+    // Another block or tab takes the monitor back; another app in front of JovTerm does not.
+    deactivate() {
+      if (!document.hidden) leaveFull();
+    },
     suspend() {
       shown = false;
+      if (!document.hidden) leaveFull();
       panel.close();
       observer.disconnect();
       apply();

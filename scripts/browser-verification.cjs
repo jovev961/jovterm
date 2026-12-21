@@ -3,7 +3,8 @@
 // placement over the block, hiding under menus and dialogs and in hidden tabs, keys sent back to the app,
 // restore only when shown, setting off, and no leaked web contents after repeated open and close. Also
 // find in page, a download saved to a temporary folder (the save dialog is answered by the harness), and a
-// sign-in pop-up that reaches its opener and closes with the setting.
+// sign-in pop-up that reaches its opener and closes with the setting. Full screen: a page's own stays inside its
+// block, F11 gives the page the monitor, and Escape, F11, another tab and closing the block take it back.
 // Captures go to screenshots/browser in all three themes.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -24,6 +25,7 @@ const pages = {
     <button id="popup" onclick="window.open('/two')">window.open</button>
     <button id="signin" onclick="window.open('/signin', 'signin', 'width=480,height=560')">Sign in</button>
     <a id="download" href="/file.txt">Download</a><p>needle, needle and needle</p>
+    <div id="video" style="background:#123;color:#fff;padding:12px">Video <button id="full" onclick="this.parentNode.requestFullscreen()">Full screen</button></div>
     <script>addEventListener('message', event => { window.got = event.data; });</script>`,
   '/signin': `<!doctype html><title>Sign in</title><body style="font:16px system-ui;margin:24px"><h1>Sign in</h1>
     <script>window.opener.postMessage('signed-in', '*');</script></body>`,
@@ -207,6 +209,85 @@ require.cache[modulePath].exports = Object.assign(options => {
         await fs.writeFile(path.join(shots, 'browser-popup.png'), (await popup.capturePage()).toPNG());
         win.focus();
 
+        // The page's own full screen fills the block's page area. The window and the block's header stay.
+        const press = (keyCode, target = page().webContents) => target.sendInputEvent({ type: 'keyDown', keyCode });
+        const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+        const videoOn = () => pageJs('Boolean(document.fullscreenElement)');
+        const isFull = () => js(`document.documentElement.hasAttribute('data-page-full') && browserPane.matches('.page-full')`);
+        const windowBounds = () => { const [width, height] = win.getContentSize(); return { x: 0, y: 0, width, height }; };
+        await js(`browserPane.querySelector('.browser-find [data-icon="close"]').click(); focusPane(active, browserPane)`);
+        await until(async () => same(page().getBounds(), await surfaceBounds('browserPane')));
+        await pageJs(`document.getElementById('full').click()`);
+        await until(videoOn);
+        assert.equal(win.isFullScreen(), false);
+        await until(() => js(`browserPane.querySelector('.widget-status').textContent === '127.0.0.1:${server.address().port} is full screen in this block. Press Esc to exit.'`));
+        assert.equal(await isFull(), false);
+        await until(async () => same(page().getBounds(), await surfaceBounds('browserPane')));
+        assert.ok(await pageJs('(() => { const box = document.getElementById("video").getBoundingClientRect(); return Math.abs(box.width - innerWidth) < 1 && Math.abs(box.height - innerHeight) < 1; })()'));
+        await shot('browser-video-full');
+        await js(`focusPane(active, browserPane)`);
+        press('Escape');
+        await until(async () => !(await videoOn()));
+
+        // F11 gives the page the monitor: first under the hint, then all of it.
+        const inBlock = await (async () => { await wait(300); return page().getBounds(); })();
+        const windowed = win.getBounds();
+        press('F11');
+        await until(() => win.isFullScreen());
+        await until(isFull);
+        assert.match(await js(`browserPane.querySelector('.browser-full-hint').textContent`), /^127\.0\.0\.1:\d+ is full screen\. Press Esc or .+ to exit\.$/);
+        for (const name of ['light', 'midnight', 'dark']) {
+          await theme(name);
+          await js(`{ const hint = browserPane.querySelector('.browser-full-hint'); hint.hidden = false; }`);
+          await shot('browser-full-hint-' + name);
+        }
+        await js(`browserPane.querySelector('.browser-full-hint').hidden = true`);
+        await until(() => same(page().getBounds(), windowBounds()));
+        const { screen } = require('electron');
+        const display = screen.getDisplayMatching(win.getBounds()).bounds;
+        assert.deepEqual([win.getContentSize()[0], win.getContentSize()[1]], [display.width, display.height]);
+        // The palette still opens over it; the page's video and the monitor are left one Escape at a time.
+        await js('openPalette()');
+        await until(() => !page().shown);
+        await shot('browser-full-palette');
+        await js(`$('palette').close()`);
+        await until(() => page().shown);
+        await js('focusPane(active, browserPane)');
+        await pageJs(`document.getElementById('full').click()`);
+        await until(videoOn);
+        press('Escape');
+        await until(async () => !(await videoOn()));
+        assert.equal(win.isFullScreen(), true);
+        press('Escape');
+        await until(() => !win.isFullScreen());
+        await until(async () => !(await isFull()));
+        await until(() => same(page().getBounds(), inBlock));
+        assert.deepEqual(win.getBounds(), windowed);
+        // F11 leaves too, and so does another tab. The hint goes by itself.
+        press('F11');
+        await until(() => win.isFullScreen());
+        await until(isFull);
+        assert.equal(await js(`browserPane.querySelector('.browser-full-hint').hidden`), false);
+        await until(() => js(`browserPane.querySelector('.browser-full-hint').hidden`));
+        await until(() => same(page().getBounds(), windowBounds()));
+        press('F11');
+        await until(() => !win.isFullScreen());
+        press('F11');
+        await until(() => win.isFullScreen());
+        await until(isFull);
+        await js('window.beforeFull = active; addTab(); 0');
+        await until(() => !win.isFullScreen());
+        assert.equal(await isFull(), false);
+        // In a terminal F11 belongs to the program.
+        await until(() => js('activeSession()?.state === "running"'));
+        win.webContents.focus();
+        press('F11', win.webContents);
+        await wait(400);
+        assert.equal(win.isFullScreen(), false);
+        await js('closeTab(active); activate(beforeFull); 0');
+        await until(() => page().shown);
+        await until(() => same(page().getBounds(), inBlock));
+
         // Menus and dialogs cover the page with its picture.
         await js('openPalette()');
         await until(() => !page().shown);
@@ -314,11 +395,18 @@ require.cache[modulePath].exports = Object.assign(options => {
         for (let round = 0; round < 20; round++) {
           await js(`window.cyclePane = addWidget(active, widgetRecord('browser', browserConfig({ url: '${origin}/' }), executionContext('local'))); 0`);
           if (round % 2) await until(() => open() === 1);
+          // Closing a block that has the monitor gives the window back.
+          if (round === 1) {
+            await until(() => js(`!cyclePane.querySelector('[data-icon="fullscreen"]').disabled`));
+            await js(`cyclePane.querySelector('[data-icon="fullscreen"]').click()`);
+            await until(() => win.isFullScreen());
+          }
           await js('closePane(active, cyclePane)');
           await until(() => open() === 0);
+          if (round === 1) await until(() => !win.isFullScreen());
         }
         await until(() => webContents.getAllWebContents().length === baseline, 15000);
-        console.log('PASS browser off by default, turn on, isolation, address and history, blocked file links, window.open, denied permissions, placement, covering, hidden tabs, magnify, app keys, restore when shown, setting off, 20 open/close cycles, themes, find in page, download, sign-in pop-up');
+        console.log('PASS browser off by default, turn on, isolation, address and history, blocked file links, window.open, denied permissions, placement, covering, hidden tabs, magnify, app keys, restore when shown, setting off, 20 open/close cycles, themes, find in page, download, sign-in pop-up, full screen in the block and on the monitor');
         win.close();
         server.close();
       } catch (error) {

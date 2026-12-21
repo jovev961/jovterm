@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## Browser block: full screen (2026-12-21)
+
+- `npm run check` (150 files) and `npm test` (407 passed, 5 skipped for other systems) on Windows 11. `tests/browser.test.cjs` covers which contents may go full screen, the order Escape leaves in, one block at a time, a window that was already full screen, an exit by the system, an exit asked for during the macOS animation, closing the block and turning the setting off. `tests/shortcuts.test.cjs` covers the `browser` scope and both defaults.
+- `npm run verify:browser` (extended; passed) in real Electron: a page's own full screen fills the block's page area while the window and the page's bounds stay; F11 covers the display and the hint goes by itself; the palette opens over it; Escape leaves the page's own full screen, then the monitor; F11, another tab and closing the block leave; the old bounds come back; F11 in a terminal does not touch the window.
+- Windows takes its caption buttons away in full screen: seen in screen pixels with a small test window that has the same title bar and a view over it, not with JovTerm itself. `navigator.windowControlsOverlay.visible` stays true there, so it cannot be used to check this.
+- The check found two faults that were fixed: a finished download's line hid the exit hint, and stayed under the page on the monitor.
+- `npm run verify:shortcuts` passed.
+- Captures: `screenshots/browser/browser-video-full.png`, `browser-full-hint-{dark,light,midnight}.png` and `browser-full-palette.png`.
+- Not checked: macOS and Linux in the running app, a real video site, a second monitor, forced colours. No benchmark was run. `design-taste-frontend` is not available on this machine; `docs/DESIGN.md` was used.
+
 ## Git and Docker jobs in the run light, gliding row hover (2026-12-21)
 
 - `npm run check` (150 files) and `npm test` (404 passed, 5 skipped for other systems) on Windows 11. `tests/motion.test.cjs` covers two jobs in one block with either ending first, a cancelled job, ending a job twice, how an ending is worded, and the row under the pointer.

@@ -104,6 +104,7 @@ K1 and K2 are implemented in `src/renderer/core/shortcuts.js`; each block's own 
 - In a text field outside the terminal, keys that edit text (Ctrl+A/C/V/X/Z, word movement) keep editing even when an app shortcut uses them.
 - Key names follow the keyboard layout (`navigator.keyboard.getLayoutMap`), because chords are matched on the physical key.
 - Browser blocks forward the current app chords from the page (`browser:shortcuts`).
+- The scope `browser` (2026-12-21, for Browser: Full Screen on F11) is the first block scope in the table: the action runs only while a Browser block is the current block, so terminals and other blocks keep the key. The other block shortcuts are still K3.
 
 **K1 · Registry.** One table in `chrome.js` gives each action an id (`tab.new`, `block.split-right`, `terminal.previous-command`, …), a title, a default chord and a scope: `app` (anywhere), `terminal` (a focused terminal) or a block type (`git`, `docker`, `browser`, …). The global handler, palette hints, tooltips and the shortcut list read from it, so a rebound key shows everywhere. Chords are stored platform-neutral, with `Mod` for Ctrl on Windows and ⌘ on macOS, and matched on the physical key (`event.code`), as `chordKey` does today.
 
