@@ -201,6 +201,7 @@ function gitLogView(host) {
   viewport.setAttribute('aria-label', 'Commits');
   const canvas = uiElement('div', 'file-canvas');
   viewport.append(canvas);
+  const hover = glideHover(viewport, canvas, gitLogRow, () => commits.length);
   const listState = widgetState();
   listColumn.append(viewport, listState.element);
 
@@ -322,6 +323,7 @@ function gitLogView(host) {
       loaded = true;
       stale = false;
       canvas.style.height = commits.length * gitLogRow + 'px';
+      hover.refresh();
       if (reset) {
         const keep = compareName ? -1 : commits.findIndex(commit => commit.hash === selectedHash);
         if (keep >= 0) pinned = false;
@@ -346,6 +348,7 @@ function gitLogView(host) {
       commits = [];
       graph = [];
       canvas.style.height = '0px';
+      hover.refresh();
       canvas.replaceChildren();
       listState.show({ symbol: 'warning', tone: 'error', title: 'Could not read history', detail: problem, actions: [button('Try Again', () => load(true))] });
       showDetailState({ symbol: 'branch', title: 'No commit selected' });
@@ -866,6 +869,7 @@ function gitLogView(host) {
   function stop() {
     observer.disconnect();
     changed.suspend();
+    hover.clear();
     clearTimeout(loadTimer);
     clearTimeout(detailTimer);
     ticket++;

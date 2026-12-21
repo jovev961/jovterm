@@ -385,6 +385,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   const collapsed = new Set();
   const busy = new Set();
   let viewportHeight = 0;
+  const hover = glideHover(viewport, spacer, dockerRowHeight, () => items.length);
   let focusIndex = -1;
   let frame;
   const pool = [];
@@ -490,6 +491,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (resetScroll) viewport.scrollTop = 0;
     focusIndex = items.findIndex(item => keyOf(item) === selected[config.view]);
     spacer.style.height = items.length * dockerRowHeight + 'px';
+    hover.refresh();
     table.setAttribute('aria-rowcount', items.length + 1);
     describe(query);
     updateDetails();
@@ -757,6 +759,14 @@ function initializeDocker({ tab, pane, record, signal }) {
     window.jov.writeClipboard(value).then(() => { if (live()) status.set('Copied the ' + label + '.'); }).catch(error => status.set(errorText(error), 'error'));
   }
 
+  // A pull, build or Compose Up in the run light, the tab and the activity island. Closing the block ends it.
+  const blockRuns = new Set();
+  function blockRun(label) {
+    const end = startRun(tab, pane, label);
+    blockRuns.add(end);
+    return state => { blockRuns.delete(end); end(state); };
+  }
+
   // Runs one container, image or Compose project action. `id` keys the busy state; a removal or Down
   // asks in main first and reports false when cancelled.
   async function act(action, id, name, call = () => service.action(action, id)) {
@@ -765,19 +775,25 @@ function initializeDocker({ tab, pane, record, signal }) {
     const done = { start: 'Started', stop: 'Stopped', restart: 'Restarted', pause: 'Paused', unpause: 'Resumed', up: 'Brought up', remove: 'Removed', 'remove-image': 'Removed', 'remove-volume': 'Removed', 'remove-network': 'Removed', down: 'Took down' };
     busy.add(id);
     updateDetails();
+    // Up can pull and build, so it shows as a run; the other actions take a moment.
+    const endRun = action === 'up' ? blockRun('Starting ' + name) : undefined;
+    let ended;
     if (!action.startsWith('remove') && action !== 'down') status.set(verbs[action] + ' ' + name + '…');
     try {
       const applied = await call();
+      if (applied) ended = 'ok';
       if (signal.aborted) return;
       if (applied) {
         status.set(done[action] + ' ' + name + '.');
         await load(false);
       } else status.set('');
     } catch (error) {
+      ended ||= 'fail';
       const problem = dockerProblem(error);
       if (problem.code === 'NOCOMPOSE') composeMissing = true;
       if (!signal.aborted) status.set(problem.text, 'error');
     } finally {
+      endRun?.(ended);
       busy.delete(id);
       if (!signal.aborted) updateDetails();
     }
@@ -1170,8 +1186,11 @@ function initializeDocker({ tab, pane, record, signal }) {
     buildClose.disabled = buildTool.disabled = true;
     buildNote.textContent = 'Building ' + tag + (remote ? ' on ' + remote.name : '') + '…';
     status.set('');
+    const endRun = blockRun('Building ' + tag);
+    let ended;
     try {
       const result = await service.build(current.lease, { dir, tag, file: buildFile.value.trim(), args });
+      ended = result.built ? 'ok' : result.failed ? 'fail' : undefined;
       if (signal.aborted) return;
       showBuildLog(result.log);
       buildNote.textContent = result.built ? 'Built ' + tag + '.' : result.failed ? 'The build failed: ' + result.message : 'Cancelled.';
@@ -1189,8 +1208,10 @@ function initializeDocker({ tab, pane, record, signal }) {
         }
       }
     } catch (error) {
+      ended ||= 'fail';
       if (!signal.aborted) buildNote.textContent = dockerProblem(error).text;
     } finally {
+      endRun(ended);
       if (building === current) building = undefined;
       if (!signal.aborted) {
         for (const node of [buildDir, buildTag, buildFile, buildArgs, browse]) node.disabled = false;
@@ -1254,8 +1275,11 @@ function initializeDocker({ tab, pane, record, signal }) {
     setPulling(current);
     pullNote.textContent = 'Pulling ' + ref + (remote ? ' on ' + remote.name : '') + '…';
     status.set('');
+    const endRun = blockRun('Pulling ' + ref);
+    let ended;
     try {
       const pulled = await service.pull(current.lease, ref);
+      if (pulled) ended = 'ok';
       if (signal.aborted) return;
       pullNote.textContent = pulled ? 'Pulled ' + ref + '.' : 'Cancelled.';
       if (pulled) {
@@ -1267,8 +1291,10 @@ function initializeDocker({ tab, pane, record, signal }) {
         }
       }
     } catch (error) {
+      ended ||= 'fail';
       if (!signal.aborted) pullNote.textContent = dockerProblem(error).text;
     } finally {
+      endRun(ended);
       if (!signal.aborted) {
         setPulling(undefined);
         if (pullOpen && document.activeElement === document.body) pullInput.focus();
@@ -1339,6 +1365,7 @@ function initializeDocker({ tab, pane, record, signal }) {
       logToken++;
       panel.close();
       observer.disconnect();
+      hover.clear();
       cancelAnimationFrame(frame);
       frame = undefined;
       unsubscribe();
@@ -1353,6 +1380,7 @@ function initializeDocker({ tab, pane, record, signal }) {
       unsubscribe();
       cancelPull();
       cancelBuild();
+      for (const end of blockRuns) end();
       removeJobListener();
     },
   };

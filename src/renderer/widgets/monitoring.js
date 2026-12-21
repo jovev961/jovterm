@@ -595,22 +595,7 @@ function initializeProcessManager(environment) {
   let loaded = false;
   const pool = [];
   const headers = new Map();
-  let pointerY;
-
-  // With Effects on, one highlight sits behind the row under the pointer and glides to the next one
-  // (style.css). It is placed from the pointer, not from a row, because rows are reused while scrolling.
-  function placeHover(glide) {
-    const index = pointerY == null ? -1 : Math.floor((pointerY - viewport.getBoundingClientRect().top + viewport.scrollTop) / processRowHeight);
-    const shown = index >= 0 && index < ordered.length;
-    viewport.toggleAttribute('data-glide', glide && shown);
-    viewport.style.setProperty('--glide-h', shown ? processRowHeight + 'px' : '0px');
-    if (shown) viewport.style.setProperty('--glide-y', index * processRowHeight + 'px');
-  }
-
-  function clearHover() {
-    pointerY = undefined;
-    placeHover(false);
-  }
+  const hover = glideHover(viewport, canvas, processRowHeight, () => ordered.length);
 
   for (const [field, label] of [['name', 'Process'], ['pid', 'PID'], ['cpu', 'CPU'], ['workingSet', 'RAM']]) {
     const cell = uiElement('div');
@@ -638,7 +623,7 @@ function initializeProcessManager(environment) {
     ordered = config.tree && !query && mode === 'all' ? processHierarchy(matching) : matching.map(row => ({ row, depth: 0 }));
     if (resetScroll) viewport.scrollTop = 0;
     canvas.style.height = ordered.length * processRowHeight + 'px';
-    if (pointerY != null) placeHover(false);
+    hover.refresh();
     table.setAttribute('aria-rowcount', ordered.length + 1);
     frame.setSummary(loaded ? ordered.length + ' of ' + rows.length : '');
     if (ordered.length) empty.hide();
@@ -748,16 +733,7 @@ function initializeProcessManager(environment) {
   }
 
   const observer = new ResizeObserver(([entry]) => { viewportHeight = entry.contentRect.height; schedule(); });
-  viewport.addEventListener('scroll', () => {
-    if (pointerY != null) placeHover(false);
-    schedule();
-  }, { passive: true });
-  viewport.addEventListener('pointermove', event => {
-    const entered = pointerY == null;
-    pointerY = event.clientY;
-    placeHover(!entered);
-  });
-  viewport.addEventListener('pointerleave', clearHover);
+  viewport.addEventListener('scroll', schedule, { passive: true });
   table.addEventListener('keydown', event => {
     if (event.target !== table) return;
     const current = ordered.findIndex(({ row }) => processIdentity(row) === selected);
@@ -788,7 +764,7 @@ function initializeProcessManager(environment) {
       visible = false;
       frame.panel.close();
       observer.disconnect();
-      clearHover();
+      hover.clear();
       cancelAnimationFrame(pending);
       pending = undefined;
       lease.suspend();

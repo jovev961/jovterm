@@ -209,6 +209,18 @@ require.cache[modulePath].exports = options => {
         assert.match(listed[6], /old-build/);
         assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '3 running · 6 total');
 
+        // The row highlight follows the pointer behind the rows, and scrolls with them.
+        const hover = (type, row) => js(`(() => {
+          const view = dockerPane.querySelector('.docker-viewport');
+          const highlight = dockerPane.querySelector('.docker-spacer');
+          view.dispatchEvent(new PointerEvent('${type}', { clientY: highlight.getBoundingClientRect().top + ${row} * 28 + 14 }));
+          return [highlight.style.getPropertyValue('--glide-y'), highlight.style.getPropertyValue('--glide-h'), highlight.hasAttribute('data-glide')];
+        })()`);
+        assert.deepEqual(await hover('pointermove', 1), ['28px', '28px', false]);
+        assert.deepEqual(await hover('pointermove', 4), ['112px', '28px', true]);
+        assert.equal((await hover('pointermove', 7))[1], '0px');
+        assert.equal((await hover('pointerleave', 4))[1], '0px');
+
         // Compose groups fold; search filters; hidden stopped containers say so.
         await js(`dockerPane.querySelector('.docker-row[data-kind="group"] .docker-chevron').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
         await until(async () => (await rows()).length === 4);
@@ -302,15 +314,24 @@ require.cache[modulePath].exports = options => {
         assert.equal(prompts.at(-1), 'Remove the image busybox:1.36?');
         answer = 0;
 
+        // The run light, the tab and the activity island follow a pull or build.
+        const run = () => js('[dockerPane.dataset.run, active.label.parentElement.dataset.run]');
+        const island = () => js('$("island").hidden ? "" : $("island").dataset.state + " " + $("island").querySelector("b").textContent');
+        // Compose Up, a moment ago, may still show its ending.
+        await until(async () => (await run()).every(state => state === undefined));
+
         // Pull Image: progress in the bar, Cancel stops the CLI, success lists the image.
         await js(`[...dockerPane.querySelectorAll('.pane-tools button')].find(node => node.getAttribute('aria-label') === 'Pull Image…').click()`);
         await until(() => js('!dockerPane.querySelector(".docker-pull").hidden && document.activeElement === dockerPane.querySelector(".docker-pull input")'));
         await js(`dockerPane.querySelector('.docker-pull input').value = 'redis:8'; dockerPane.querySelector('.docker-pull').requestSubmit()`);
         await until(() => reader.pulls.length === 1);
         assert.deepEqual(reader.pulls[0].args, ['pull', 'redis:8']);
+        assert.deepEqual(await run(), ['running', 'running']);
+        await until(async () => await island() === 'running Pulling redis:8');
         await js(`[...dockerPane.querySelectorAll('.docker-pull button')].find(node => node.textContent === 'Cancel').click()`);
         await until(() => js('dockerPane.querySelector(".docker-pull-note").textContent === "Cancelled."'));
         assert.equal(reader.pulls[0].killed, true);
+        assert.deepEqual([await run(), await island()], [[undefined, undefined], '']);
         await js(`dockerPane.querySelector('.docker-pull input').value = 'alpine:3.20'; dockerPane.querySelector('.docker-pull').requestSubmit()`);
         await until(() => reader.pulls.length === 2);
         reader.pulls[1].stdout.emit('data', '3.20: Pulling from library/alpine\n9a1b2c3d4e5f: Downloading [=====>    ]  1.2MB/3.6MB\n');
@@ -341,6 +362,7 @@ require.cache[modulePath].exports = options => {
         await until(() => js('dockerPane.querySelector(".docker-build-note").textContent.includes("ERROR")'));
         reader.builds[0].emit('exit', 1);
         await until(() => js('dockerPane.querySelector(".docker-build-note").textContent.startsWith("The build failed: #4 ERROR")'));
+        assert.equal((await run())[0], 'fail');
         assert.match(await js('dockerPane.querySelector(".docker-build-log").textContent'), /No rule to make target/);
         assert.equal(await js('dockerPane.querySelector(".docker-build-log").hidden'), false);
         await shot('docker-build-failed');
@@ -354,12 +376,21 @@ require.cache[modulePath].exports = options => {
         assert.deepEqual(await js('[workspaceWidgets.get(dockerPane).serialize().config.buildDir, workspaceWidgets.get(dockerPane).serialize().config.buildTag]'), [realBuild, 'shop-web:dev']);
         assert.equal(await js('JSON.stringify(workspaceWidgets.get(dockerPane).serialize()).includes("NODE_ENV")'), false);
         await shot('docker-build');
-        // Cancel stops the CLI.
+        // A pull that ends while a build runs leaves the block lit; the cancelled build then puts it out.
         await js(`dockerPane.querySelector('.docker-build').requestSubmit()`);
         await until(() => reader.builds.length === 3);
+        await js(`dockerPane.dispatchEvent(new CustomEvent('docker-command', { detail: 'pull' }));
+          dockerPane.querySelector('.docker-pull input').value = 'busybox:1'; dockerPane.querySelector('.docker-pull').requestSubmit()`);
+        await until(() => reader.pulls.length === 3);
+        reader.pulls[2].emit('exit', 0);
+        await until(() => js('dockerPane.querySelector(".docker-pull-note").textContent === "Pulled busybox:1."'));
+        assert.deepEqual(await run(), ['running', 'running']);
+        await js(`dockerPane.querySelector('.docker-pull input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        // Cancel stops the CLI.
         await js(`Array.from(dockerPane.querySelectorAll('.docker-build button')).find(node => node.textContent === 'Cancel').click()`);
         await until(() => js('dockerPane.querySelector(".docker-build-note").textContent === "Cancelled."'));
         assert.equal(reader.builds[2].killed, true);
+        assert.deepEqual(await run(), [undefined, undefined]);
         assert.equal(docker.stats().jobs, 0);
         await js(`dockerPane.querySelector('.docker-build input[name="docker-build-tag"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
         await until(() => js('dockerPane.querySelector(".docker-build").hidden'));

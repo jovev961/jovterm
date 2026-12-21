@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## Git and Docker jobs in the run light, gliding row hover (2026-12-21)
+
+- `npm run check` (150 files) and `npm test` (404 passed, 5 skipped for other systems) on Windows 11. `tests/motion.test.cjs` covers two jobs in one block with either ending first, a cancelled job, ending a job twice, how an ending is worded, and the row under the pointer.
+- `npm run verify:docker` (extended; passed): a pull lights the block and its tab and is named in the island; Cancel puts the light out; a failed build ends red; a pull that ends during a build leaves the block lit; the row highlight.
+- `npm run verify:git` (extended; passed): commit, push and fetch end green, an update that stops on conflicts ends red; the row highlight in the changes tree.
+- `npm run verify:monitoring`, `npm run verify:network` and `npm run verify:widgets` (extended; passed): the row highlight in Process Manager, Network and File Explorer, there also after scrolling to the end of 2,500 entries.
+- Looked at with a temporary script and a scripted Docker CLI: a pull in the three themes, a real push refused by a slow `pre-push` hook while another tab was in front (island, red dot, toast), Effects Off, an 800 × 600 window, and the highlight under real mouse input in Git and File Explorer. With Effects on the hovered Git row has no fill of its own; with Effects off there is no highlight and the row has its plain fill.
+- Captures: `screenshots/ui-signal/jobs-*.png` and `hover-git-*.png`.
+- Not checked: macOS and Linux in the running app, forced colours, reduced motion, clone and Compose Up in the island by eye, the highlight in Log and Stashes by eye, jobs over SSH. No benchmark was run. `design-taste-frontend` is not available on this machine; `docs/DESIGN.md` and `web-design-guidelines` were used.
+
 ## System Monitor cards (2026-12-21)
 
 - `npm run check` (150 files) and `npm test` (400 passed, 5 skipped for other systems) on Windows 11. `tests/monitoring.test.cjs` covers the reading and its unit, and the trace: it passes through every sample, stays in the range between neighbours, and breaks at a pause, a missing value or a clock that went back.

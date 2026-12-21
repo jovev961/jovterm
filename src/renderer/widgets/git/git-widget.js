@@ -404,6 +404,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   viewport.setAttribute('aria-multiselectable', 'false');
   const canvas = uiElement('div', 'file-canvas');
   viewport.append(canvas);
+  const hover = glideHover(viewport, canvas, rowHeight, () => rows.length);
 
   const commitArea = uiElement('div', 'git-commit');
   const amend = uiElement('input');
@@ -568,6 +569,8 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   let diffTimer;
   let stacked = false;
   let operation;
+  // Ends the run light of the remote operation or commit under way; closing the block calls it too.
+  let endRun = () => {};
   let consoleTicket = 0;
   // A refresh asked for by Refresh or a Log action also reloads the history.
   let forceLog = false;
@@ -665,6 +668,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     selected = rows.findIndex(row => row.id === previous);
     if (selected < 0 && rows.length) selected = Math.min(Math.max(0, selected), rows.length - 1);
     canvas.style.height = rows.length * rowHeight + 'px';
+    hover.refresh();
     const count = list.length;
     viewport.setAttribute('aria-label', count ? 'Changed files (' + count + ')' : 'No changed files');
     syncHeader();
@@ -1486,19 +1490,26 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   }
 
   // Runs a cancellable remote operation with the progress row; Cancel stops Git and its helpers.
-  // Clone runs without a repository open (`needsRoot` false).
-  async function remote(label, action, needsRoot = true) {
+  // Clone runs without a repository open (`needsRoot` false). The run light, the tab and the activity island
+  // follow it; `stopped(result)` gives the words for a result that needs the user, such as conflicts.
+  async function remote(label, action, needsRoot = true, stopped) {
     if (busy || (needsRoot && !root)) return;
     const op = crypto.randomUUID();
     operation = { op, label };
     progressText.textContent = label + '…';
     cancelButton.disabled = false;
     progress.hidden = false;
+    endRun = startRun(tab, pane, label);
     try {
       return await run(async () => {
         try {
-          return await action(op);
+          const result = await action(op);
+          const outcome = stopped?.(result);
+          // A declined confirmation answers false: nothing ran.
+          endRun(outcome ? 'fail' : result === undefined || result === false ? undefined : 'ok', outcome ? { outcome } : {});
+          return result;
         } catch (error) {
+          endRun(errorText(error) === 'Cancelled.' ? undefined : 'fail');
           if (errorText(error) === 'Cancelled.') { setStatus(label + ' cancelled.'); keepStatus(); return undefined; }
           throw error;
         }
@@ -1527,7 +1538,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
         if (stop?.(result)) break;
       }
       return results;
-    });
+    }, true, results => (stop?.(results.at(-1)?.result) ? 'stopped on conflicts' : ''));
   }
 
   async function remoteWithStatus(label, action, message) {
@@ -1736,10 +1747,12 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   // A failure stops the rest and says which repositories were already committed.
   async function commit(push) {
     if (commitButton.disabled) return;
-    if (!await saveEdits()) return;
+    if (!await saveEdits() || busy) return;
     const changesToCommit = checkedChanges();
     const targets = amend.checked ? [amendRepository()] : commitRepositories(changesToCommit);
     const done = [];
+    // Commit hooks can take long, so a commit shows as a run like a push does.
+    const end = endRun = startRun(tab, pane, push && !config.confirmPush ? 'Committing and pushing' : 'Committing');
     const results = await run(async () => {
       for (const repo of targets) {
         const entries = await commitEntries(changesToCommit.filter(change => change.repo === repo));
@@ -1756,6 +1769,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
       if (!done.length) throw new Error('No changes are included in the commit.');
       return done;
     }, push ? 'Committing and pushing…' : 'Committing…');
+    end(results && !results.some(item => item.result.pushError) ? 'ok' : 'fail');
     if (done.length && !results && !disposed) refresh();
     if (!results || disposed) return;
     // Changes left out stay on disk and are included by default next time.
@@ -2540,6 +2554,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     diffRequest++;
     diffKey = undefined;
     observer.disconnect();
+    hover.clear();
     diffView.suspend();
     mergeView.suspend();
     logView.suspend();
@@ -2583,6 +2598,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
       rebaseEditor.dispose();
       stashView.dispose();
       if (operation) gitApi.gitCancel(operation.op).catch(() => {});
+      endRun();
     },
     focus: () => (!bodyShown ? state.focus() : config.view === 'log' ? (rebaseEditor.open ? rebaseEditor : logView).focus() : config.view === 'stash' ? stashView.focus() : merging ? mergeView.focus() : viewport.focus()),
     settings: () => panel.show(),

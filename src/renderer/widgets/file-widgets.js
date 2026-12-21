@@ -445,6 +445,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   viewport.setAttribute('aria-label', 'Directory entries');
   const canvas = fileElement('div', 'file-canvas');
   viewport.append(canvas);
+  const hover = glideHover(viewport, canvas, rowHeight, () => rows.length);
   const empty = widgetState();
   const status = widgetStatus();
   // A remote Explorer opens on Connect: right away when the connection was just chosen, otherwise when asked.
@@ -589,6 +590,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     pathButton.dataset.tooltip = 'Edit path: ' + pathButton.textContent;
     pathButton.setAttribute('aria-label', pathButton.dataset.tooltip);
     canvas.style.height = rows.length * rowHeight + 'px';
+    hover.refresh();
     if (listing) {
       const limited = listing.truncated || [...expanded.values()].some(folder => folder.truncated);
       setStatus(fileNumber.format(count) + ' items' + (limited ? ' · Listing limit reached' : ''), limited);
@@ -996,6 +998,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     expanded.clear();
     rows = [];
     listing = undefined;
+    hover.clear();
     canvas.replaceChildren();
   }
   return {
