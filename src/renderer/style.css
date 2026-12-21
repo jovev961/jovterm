@@ -361,7 +361,7 @@ jov-list [role="option"]:hover { background: var(--hover); }
 }
 
 #preferences { width: 700px; padding: 0; }
-.settings-layout { display: grid; grid-template-columns: 172px minmax(0,1fr); min-height: 440px; }
+.settings-layout { display: grid; grid-template-columns: 172px minmax(0,1fr); min-height: min(440px, calc(100vh - 110px)); }
 .settings-nav { display: flex; flex-direction: column; gap: 2px; background: var(--side); padding: var(--s2); border-right: 1px solid var(--edge); }
 .settings-nav button { text-align: left; background: transparent; border-color: transparent; }
 .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"] { background: var(--selected); color: var(--fg); box-shadow: inset 2px 0 var(--accent); }
@@ -398,8 +398,31 @@ jov-list [role="option"]:hover { background: var(--hover); }
   @keyframes show-sheet { from { opacity: 0; transform: translateY(6px) scale(.985); } }
   @keyframes show-scrim { from { opacity: 0; } }
 }
-#shortcut-list { display: grid; grid-template-columns: 1fr auto; gap: var(--s2); margin: 0; }
-#shortcut-list dd { margin: 0; }
+/* Settings → Keyboard: one row per action with its keys as a button. A row grows a note while it records. */
+.shortcut-tools { position: sticky; top: calc(-1 * var(--s2)); z-index: 1; display: flex; gap: var(--s2); padding-block: var(--s2); background: var(--surface); }
+.shortcut-tools input { flex: 1; min-width: 0; }
+.shortcut-status { display: flex; align-items: center; gap: var(--s2); }
+.shortcut-status:empty { display: none; }
+.shortcut-rows { list-style: none; margin: 0; padding: 0; }
+.shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px auto; align-items: center; column-gap: var(--s2); min-height: 38px; padding: 4px 0; border-bottom: 1px solid var(--edge); scroll-margin-block: 56px var(--s3); }
+.shortcut-row:last-child { border-bottom: 0; }
+.shortcut-title { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
+.shortcut-reset { grid-column: 2; width: 28px; height: 28px; color: var(--muted); }
+.shortcut-key { grid-column: 3; min-width: 104px; font-variant-numeric: tabular-nums; }
+.shortcut-key kbd { color: var(--fg); }
+.shortcut-key[data-recording] { border-color: var(--accent); box-shadow: var(--ring); color: var(--accent); }
+.shortcut-none { color: var(--muted); }
+.shortcut-row > :is(.shortcut-block, kbd) { grid-column: 2 / -1; grid-row: 1; justify-self: end; }
+.shortcut-row:has(> .shortcut-block) { grid-template-columns: minmax(0, 1fr) auto 104px; }
+.shortcut-row > .shortcut-block { grid-column: 2; }
+.shortcut-row > kbd { grid-column: 3; }
+.shortcut-note { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); padding-block: 2px 4px; color: var(--muted); font-size: var(--text-meta); line-height: 1.45; }
+.shortcut-note:empty { display: none; }
+.shortcut-note > span:first-child { flex: 1 1 240px; }
+.shortcut-note[data-tone="warning"] { color: var(--fg); }
+.shortcut-note[data-tone="error"], .shortcut-row[data-clash] .shortcut-note { color: var(--danger); }
+.shortcut-choices { display: flex; gap: var(--s2); margin-inline-start: auto; }
+.shortcut-row[data-clash] .shortcut-key kbd { text-decoration: line-through; }
 kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-space: nowrap; }
 #palette { width: 530px; margin: min(14vh, 110px) auto auto; padding: 0; }
 .palette-input { display: flex; align-items: center; padding: var(--s2) var(--s3); gap: var(--s2); border-bottom: 1px solid var(--line); color: var(--accent); }

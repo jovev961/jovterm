@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Custom keyboard shortcuts (2026-12-21)
+
+- `npm run check` (147 files) and `npm test` (388 passed, 5 skipped for other systems) on Windows 11. `tests/shortcuts.test.cjs` runs the table, chords, labels, refusals and saved values with `platform` set to `win32`, `linux` and `darwin`.
+- `npm run verify:shortcuts` (new; passed on Windows 11) uses real key events: default chords; recording Ctrl+, for Settings; Escape and refused keys; Split right's key taken with Replace and given back with Reset; the warnings for Ctrl+T; an unbound palette key; Ctrl+V in the find field with an app shortcut on it; search; a reload; Reset All with Undo; no sideways scrolling and a visible header at 660 × 520.
+- `npm run verify:browser` (extended; passed): a changed palette key works while a page has focus and the old one goes to the page. `npm run verify:terminal` passed.
+- `npm run verify:shell` failed twice and passed once on this branch, and passed once on `main`. Both failures were the background video step: the harness records its own video, and the file had a header and no frames (110 bytes). Failed runs from 2026-12-18 left the same empty file, so this is an older fault of the harness.
+- Captures: `screenshots/ui/shortcuts-dark.png`, `-light`, `-midnight`, `shortcuts-question-*.png`, `shortcuts-recording.png`, `shortcuts-conflict.png`, `shortcuts-narrow.png`.
+- Not checked: macOS and Linux in the running app, a keyboard layout other than this machine's, forced colours. No benchmark was run.
+
 ## Every platform: CI on Windows, macOS and Ubuntu (2026-12-17)
 
 - New `.github/workflows/ci.yml` runs `npm ci`, `npm run check` and `npm test` on `windows-latest`, `ubuntu-latest` and the self-hosted Mac for every pull request from this repository and every push to main.

@@ -1,6 +1,6 @@
 // Overview (docs/plans/UI-PLAN.md, slice 8): every open and saved workspace with its tabs, each tab drawn as a
 // schematic of its blocks. Schematics come from layout trees only: no live pictures and no extra renderers.
-// Ctrl+Shift+O opens it; choosing a tab goes to its workspace and tab.
+// Ctrl+Shift+O (`overview.open` in shortcuts.js) opens it; choosing a tab goes to its workspace and tab.
 
 const schematicLeafLimit = 64;
 
@@ -212,7 +212,7 @@ function bindOverview() {
   const dialog = $('overview');
   $('overview-new').onclick = () => { dialog.close(); newSpace(); };
   dialog.addEventListener('keydown', event => {
-    if (event.ctrlKey && event.shiftKey && event.code === 'KeyO') {
+    if (shortcutFor(event) === 'overview.open') {
       event.preventDefault();
       dialog.close();
       return;

@@ -274,7 +274,7 @@ function renderSpaceMenu() {
   }
   if (closed.length) group(menu, 'Saved', closed);
   const actions = [];
-  row(actions, 'overview', 'Overview', openOverview, 'Ctrl+Shift+O');
+  row(actions, 'overview', 'Overview', openOverview, shortcutText('overview.open'));
   row(actions, 'plus', 'New Workspace', newSpace);
   row(actions, 'edit', 'Save or Edit Workspace…', openWorkspaces);
   row(actions, 'close', 'Close Workspace', () => closeSpace());

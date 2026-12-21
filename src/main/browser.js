@@ -29,23 +29,34 @@ function webUrl(value) {
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
 }
 
-// JovTerm's own chords keep working while a page has focus: they go to the window instead of the page.
-// The app modifier is Cmd on macOS and Ctrl elsewhere, as in the renderer (`primaryKey`); Ctrl+Tab is Ctrl on
-// every platform. Shift with C and V stays with the page (copy, paste).
-const forwardedCodes = /^(Key[PJBNOGSRMDETWF]|Digit[1-9]|Arrow(Left|Right|Up|Down))$/;
+// JovTerm's own chords keep working while a page has focus: they go to the window instead of the page. The
+// renderer names them (`browser:shortcuts`), because the user can change them (src/renderer/core/shortcuts.js).
+// A chord is text such as `Mod+Shift+KeyP`; `Mod` is Cmd on macOS and Ctrl elsewhere.
+const chordText = /^(?=.*(?:Mod|Ctrl|Alt)\+|(?:Shift\+)?F\d)(?:Mod\+)?(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?[A-Z][A-Za-z0-9]{0,19}$/;
+const maxChords = 200;
+
+function chordSet(values) {
+  if (!Array.isArray(values)) return new Set();
+  return new Set(values.slice(0, maxChords).filter(value => typeof value === 'string' && value.length <= 60 && chordText.test(value)));
+}
+
+function inputChord(input, platform) {
+  const darwin = platform === 'darwin';
+  if (input.meta && !darwin) return null;
+  const held = { Mod: darwin ? input.meta : input.control, Ctrl: darwin && input.control, Alt: input.alt, Shift: input.shift };
+  return [...Object.keys(held).filter(name => held[name]), input.code].join('+');
+}
 
 function primaryHeld(input, platform) {
   return platform === 'darwin' ? Boolean(input.meta) && !input.control : Boolean(input.control) && !input.meta;
 }
 
-// The app modifier with L goes to the block's address field, and with F to its find row.
-function forwardedKey(input, platform = process.platform) {
-  if (input?.type !== 'keyDown' || input.alt) return null;
-  if (input.code === 'Tab' && input.control && !input.meta) return { code: 'Tab', shift: Boolean(input.shift) };
-  if (!primaryHeld(input, platform)) return null;
-  if ((input.code === 'KeyL' || input.code === 'KeyF') && !input.shift) return { code: input.code, shift: false };
-  if (input.shift && forwardedCodes.test(input.code)) return { code: input.code, shift: true };
-  return null;
+// The chord to hand to the window, or null. Besides the app's own, the app modifier with L goes to the block's
+// address field and with F to its find row.
+function forwardedKey(input, chords, platform = process.platform) {
+  if (input?.type !== 'keyDown') return null;
+  const chord = inputChord(input, platform);
+  return chord && (chords.has(chord) || chord === 'Mod+KeyL' || chord === 'Mod+KeyF') ? chord : null;
 }
 
 // The usual browser keys inside the page: Alt+Left and Alt+Right for history, F5 and the app modifier with R to
@@ -98,6 +109,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
   const views = new Map();
   const downloads = new Map();
   let enabled = false;
+  let appChords = new Set();
   let hardened;
   // One download's save dialog at a time; a page cannot stack them.
   let choosing = false;
@@ -323,21 +335,23 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     });
     contents.on('focus', () => send('browser:focus', id));
     contents.on('before-input-event', (event, input) => {
-      const action = pageKey(input);
-      if (action) {
+      const chord = forwardedKey(input, appChords);
+      if (chord) {
         event.preventDefault();
-        run(entry, action);
+        getWindow()?.webContents.focus();
+        send('browser:key', id, chord);
         return;
       }
-      const key = forwardedKey(input);
-      if (!key) return;
+      const action = pageKey(input);
+      if (!action) return;
       event.preventDefault();
-      getWindow()?.webContents.focus();
-      send('browser:key', id, key.code, key.shift);
+      run(entry, action);
     });
     if (href) contents.loadURL(href).catch(() => {});
     return true;
   });
+
+  handle('browser:shortcuts', chords => { appChords = chordSet(chords); });
 
   handle('browser:navigate', (id, url) => {
     const entry = views.get(id);
@@ -437,6 +451,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
 module.exports = registerBrowser;
 module.exports.webUrl = webUrl;
 module.exports.forwardedKey = forwardedKey;
+module.exports.chordSet = chordSet;
 module.exports.pageKey = pageKey;
 module.exports.bounds = bounds;
 module.exports.partition = partition;

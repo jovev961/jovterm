@@ -199,7 +199,8 @@ function labelZoomChip(term, chip) {
   const percent = Math.round(terminalFontSize(term) / settings.font * 100) + '%';
   chip.textContent = percent;
   chip.setAttribute('aria-label', 'Reset zoom (' + percent + ')');
-  chip.title = 'Text at ' + percent + '. Click or press ' + shortcutLabel('Ctrl+0') + ' to reset.';
+  chip.dataset.tooltip = 'Text at ' + percent + '. Click to reset';
+  chip.dataset.shortcut = 'terminal.zoom-reset';
 }
 
 // Changes the text size of one terminal block: `delta` steps it by a pixel, 0 resets it.
@@ -1097,7 +1098,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   paneTools(pane).append(phoneShareTool(tab, pane, session, id));
   function offerStart(text = command ? 'Run' : 'Restart') {
     restart.textContent = text;
-    restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || container?.name || 'shell') + ' (Ctrl+Shift+R)';
+    restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || container?.name || 'shell');
+    restart.dataset.shortcut = 'block.run';
     restart.setAttribute('aria-label', restart.dataset.tooltip);
     restart.hidden = false;
   }
@@ -1158,7 +1160,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       session.state = 'Ready';
       offerStart();
       term.writeln(command);
-      term.writeln('Reopened with the workspace. Choose Run or press ' + shortcutLabel('Ctrl+Shift+R') + ' to start it.');
+      term.writeln('Reopened with the workspace. Choose ' + withShortcut('Run', 'block.run') + ' to start it.');
       if (session.directory) pane.querySelector('.pane-title').title = command + '\n' + session.directory;
       return describe();
     }
@@ -1247,6 +1249,10 @@ function commandMenu(session, command, x, y) {
   rows[0].disabled = !command.text;
   rows.at(-1).disabled = !canPutAtPrompt(session, command);
   showMenu($('widget-menu'), rows, x, y);
+}
+
+function clearTerminal() {
+  (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term.clear();
 }
 
 // Ctrl+Up and Ctrl+Down (Cmd on macOS) scroll to the previous or next prompt of the focused terminal.
@@ -1880,75 +1886,26 @@ function showPreview(tab, file, remote) {
   addWidget(tab, widgetRecord('preview', config, fileContext(config)), undefined, undefined, remote ? { connect: true } : file);
 }
 
-window.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open]')) return;
-  if (event.code === 'Escape' && !$('find-bar').hidden && $('find-bar').contains(event.target)) {
-    event.preventDefault();
-    hideFind();
-    return;
-  }
-  if (event.code === 'F2' && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-    event.preventDefault();
-    event.stopPropagation();
-    renameTab();
-    return;
-  }
-  if (event.ctrlKey && !event.altKey && event.code === 'Tab') {
-    const direction = event.shiftKey ? -1 : 1;
-    activate(tabs[(tabs.indexOf(active) + direction + tabs.length) % tabs.length]);
-    event.preventDefault();
-    event.stopPropagation();
-    return;
-  }
-  const terminal = (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term;
-  // Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on macOS) zoom the focused terminal block, with or without Shift, as in
-  // Windows Terminal and VS Code. These chords then no longer reach the program (Ctrl+- would send ^_).
-  if (primaryKey(event) && !event.altKey && terminal?.element.contains(event.target)) {
-    const zoom = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 }[event.code];
-    if (zoom !== undefined) {
-      zoomTerminal(active.current, zoom);
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-  }
-  // Cmd+K clears the terminal on macOS, as in Terminal and iTerm2. Cmd+C and Cmd+V come from the Edit menu.
-  if (mac && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && event.code === 'KeyK' && terminal?.element.contains(event.target)) {
-    terminal.clear();
-    event.preventDefault();
-    event.stopPropagation();
-    return;
-  }
-  // Ctrl+Up / Ctrl+Down (Cmd on macOS) move between command prompts. Full-screen programs (the alternate
-  // buffer) and shells without command marks keep the keys.
-  if (primaryKey(event) && !event.shiftKey && !event.altKey && (event.code === 'ArrowUp' || event.code === 'ArrowDown')
-    && terminal?.element.contains(event.target) && terminal.buffer.active === terminal.buffer.normal && activeSession()?.marks.active) {
-    activeSession().marks.jump(event.code === 'ArrowUp' ? -1 : 1);
-    event.preventDefault();
-    event.stopPropagation();
-    return;
-  }
-  if (!primaryKey(event) || !event.shiftKey || event.altKey) return;
-  if (event.code === 'KeyP') openPalette();
-  else if (event.code === 'KeyJ') updateChromeSetting('zen', !settings.zen);
-  else if (event.code === 'KeyB') toggleWidgetBar();
-  else if (event.code === 'KeyN') openPalette('blocks');
-  else if (event.code === 'KeyO') openOverview();
-  else if (event.code === 'KeyG') openProjectMenu();
-  else if (event.code === 'KeyS') openPalette('snippets');
-  else if (event.code === 'KeyR') runBlock();
-  else if (event.code === 'KeyM') setMaximized(active, active.maximized ? undefined : active.current);
-  else if (event.code === 'KeyD') splitActive('horizontal');
-  else if (event.code === 'KeyE') splitActive('vertical');
-  else if (/^Digit[1-9]$/.test(event.code)) focusPane(active, active.page.querySelectorAll('.pane')[event.code.at(-1) - 1]);
-  else if (event.code === 'KeyT') newTab();
-  else if (event.code === 'KeyW') closePane(active, active.current);
-  else if (event.code === 'KeyF') showFind();
-  else if (event.code === 'KeyI') toggleBroadcast();
-  else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.code)) movePane(event.code);
-  else if (event.code === 'KeyC' && terminal && terminal.hasSelection()) {
+// What a shortcut does when it is not simply its palette action. Returning false leaves the key to the page or
+// to the program in the terminal. `terminal` is the current block's xterm, if it has one.
+const shortcutRuns = {
+  'tab.next': () => stepTab(1),
+  'tab.previous': () => stepTab(-1),
+  'palette.open': () => openPalette(),
+  'block.focus-left': () => movePane('ArrowLeft'),
+  'block.focus-right': () => movePane('ArrowRight'),
+  'block.focus-up': () => movePane('ArrowUp'),
+  'block.focus-down': () => movePane('ArrowDown'),
+  ...Object.fromEntries(Array.from({ length: 9 }, (_, index) =>
+    ['block.focus-' + (index + 1), () => focusPane(active, active.page.querySelectorAll('.pane')[index])])),
+  'terminal.broadcast': () => toggleBroadcast(),
+  'terminal.previous-command': terminal => stepCommand(terminal, -1),
+  'terminal.next-command': terminal => stepCommand(terminal, 1),
+  'terminal.copy': terminal => {
+    if (!terminal?.hasSelection()) return false;
     window.jov.writeClipboard(terminal.getSelection()).catch(report);
-  } else if (event.code === 'KeyV' && terminal && terminal.element.contains(event.target)) {
+  },
+  'terminal.paste': terminal => {
     window.jov.readClipboard().then(value => {
       if (!terminal.element?.contains(document.activeElement)) return;
       // Shells ask before running pasted lines; other terminals (Serial) paste as before.
@@ -1956,7 +1913,34 @@ window.addEventListener('keydown', event => {
       if (session) pasteIntoSession(session, value, session.signal);
       else terminal.paste(value);
     }).catch(report);
-  } else return;
+  },
+};
+for (const [, , , run, , id] of commands) if (id && !Object.hasOwn(shortcutRuns, id)) shortcutRuns[id] = () => { run(); };
+
+function stepTab(direction) {
+  activate(tabs[(tabs.indexOf(active) + direction + tabs.length) % tabs.length]);
+}
+// Full-screen programs (the alternate buffer) and shells without command marks keep the keys.
+function stepCommand(terminal, direction) {
+  if (terminal.buffer.active !== terminal.buffer.normal || !activeSession()?.marks.active) return false;
+  activeSession().marks.jump(direction);
+}
+
+window.addEventListener('keydown', event => {
+  if (document.querySelector('dialog[open]')) return;
+  if (event.code === 'Escape' && !$('find-bar').hidden && $('find-bar').contains(event.target)) {
+    event.preventDefault();
+    hideFind();
+    return;
+  }
+  const id = shortcutFor(event);
+  if (!id) return;
+  const terminal = (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term;
+  const inTerminal = Boolean(terminal?.element?.contains(event.target));
+  if (shortcutById.get(id).scope === 'terminal' && !inTerminal) return;
+  // Copy, paste, undo and word movement keep working in text fields when an app shortcut uses their keys.
+  if (!inTerminal && editingChord(eventChord(event, platform)) && event.target.closest?.('input, textarea, [contenteditable], .monaco-editor')) return;
+  if (shortcutRuns[id](terminal) === false) return;
   event.preventDefault();
   event.stopPropagation();
 }, true);
@@ -1975,6 +1959,7 @@ initChrome();
 initAttention();
 initPaste();
 initBroadcast();
+initShortcuts();
 initPhone();
 initBackgroundSettings();
 initUpdates();

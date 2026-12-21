@@ -33,7 +33,7 @@
     <nav class="tab-strip" aria-label="Tabs">
       <div id="tabs" role="tablist" aria-label="Tabs"></div>
       <div class="tab-tools">
-        <button id="add" data-icon="plus" title="New tab (Ctrl+Shift+T)" aria-label="New tab"></button>
+        <button id="add" data-icon="plus" title="New tab" data-shortcut="tab.new" aria-label="New tab"></button>
         <button id="profile-menu" data-icon="chevron" popovertarget="launcher" title="New terminal profile" aria-label="New terminal profile"></button>
       </div>
     </nav>
@@ -51,8 +51,8 @@
     <div class="widget-dock">
       <ul id="widget-items"></ul>
       <div class="widget-bar-tools">
-        <button id="find" data-icon="search" title="Find in terminal (Ctrl+Shift+F)" aria-label="Find in terminal"></button>
-        <button id="commands" data-icon="command" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"></button>
+        <button id="find" data-icon="search" title="Find in terminal" data-shortcut="terminal.find" aria-label="Find in terminal"></button>
+        <button id="commands" data-icon="command" title="Command palette" data-shortcut="palette.open" aria-label="Command palette"></button>
         <button id="settings" data-icon="settings" title="Settings" aria-label="Settings"></button>
       </div>
     </div>
@@ -316,7 +316,7 @@
   </header>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="Settings categories">
-      <button data-settings="appearance">Appearance</button><button data-settings="widgetbar">Widget bar</button><button data-settings="terminal">Terminal</button><button data-settings="editor">Editor</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard shortcuts</button><button data-settings="about">About</button>
+      <button data-settings="appearance">Appearance</button><button data-settings="widgetbar">Widget bar</button><button data-settings="terminal">Terminal</button><button data-settings="editor">Editor</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard</button><button data-settings="about">About</button>
     </nav>
     <div class="settings-content">
       <section data-setting-page="appearance"><h3>Appearance</h3>
@@ -347,7 +347,7 @@
         <label><span>New tab opens<small>The launchpad lists shells, SSH hosts, projects, saved commands and blocks, and gives way to the first one you open.</small></span><select id="new-tab" name="new-tab"><option value="shell">Default shell</option><option value="launchpad">Launchpad</option></select></label>
         <label><span>Reopen workspaces at launch</span><input id="restore-session" name="restore-session" type="checkbox" role="switch"></label>
         <label>Font family <select id="font-family" name="font-family"><option value="Cascadia Mono">Cascadia Mono</option><option value="Consolas">Consolas</option><option value="Cascadia Code">Cascadia Code</option><option value="Lucida Console">Lucida Console</option></select></label>
-        <label><span>Font size<small>Ctrl+= and Ctrl+- change one block's size until it closes; Ctrl+0 resets it.</small></span><input id="font" name="font" type="number" min="10" max="32" step="1"></label>
+        <label><span>Font size<small id="font-note"></small></span><input id="font" name="font" type="number" min="10" max="32" step="1"></label>
         <label><span>Scrollback<small>Lines of history each terminal keeps, from 1,000 to 100,000. Long histories in wide terminals use more memory.</small></span><input id="scrollback" name="scrollback" type="number" min="1000" max="100000" step="1000"></label>
         <label><span>Wide characters<small>Emoji and East Asian characters take two cells, as current shells count them. Turn off if the cursor drifts on lines with emoji in an older program.</small></span><input id="unicode11" name="unicode11" type="checkbox" role="switch"></label>
         <label><span>Colors<small>Match theme follows Appearance. A scheme keeps its own colors in every theme.</small></span><select id="terminal-colors" name="terminal-colors"></select></label>
@@ -382,7 +382,11 @@
         <h4>Paired devices</h4><ul id="phone-devices" class="phone-list"></ul>
         <h4>Recent activity</h4><ul id="phone-activity" class="phone-list phone-log"></ul>
       </section>
-      <section data-setting-page="shortcuts" hidden><h3>Keyboard shortcuts</h3><dl id="shortcut-list"></dl></section>
+      <section data-setting-page="shortcuts" hidden><h3>Keyboard</h3>
+        <div class="shortcut-tools"><input id="shortcut-query" name="shortcut-query" type="search" autocomplete="off" spellcheck="false" maxlength="100" placeholder="Search actions or keys…" aria-label="Search actions or keys"><button id="shortcut-reset-all" type="button">Reset All</button></div>
+        <output id="shortcut-status" class="form-status shortcut-status" role="status"></output>
+        <div id="shortcut-list"></div>
+      </section>
       <section data-setting-page="about" hidden><h3>About</h3>
         <div class="setting-row"><span>JovTerm<small id="app-version">Version</small></span><span class="setting-controls"><button id="open-repo" type="button">GitHub</button></span></div>
         <div class="setting-row"><span>Updates<small id="update-state">Not checked yet.</small></span><span class="setting-controls"><button id="update-check" type="button">Check for Updates</button><button id="update-install" class="primary" type="button" hidden>Restart to Update</button></span></div>
@@ -404,6 +408,7 @@
 <script src="core/terminal-links.js" defer></script>
 <script src="core/terminal-paste.js" defer></script>
 <script src="core/terminal-broadcast.js" defer></script>
+<script src="core/shortcuts.js" defer></script>
 <script src="core/chrome.js" defer></script>
 <script src="core/motion.js" defer></script>
 <script src="core/palette.js" defer></script>

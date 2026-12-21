@@ -80,7 +80,7 @@ function registerBrowserWidget() {
   window.jov.browserEnable(settings.browserBlock).catch(report);
   window.jov.onBrowserState((id, state) => browserBlocks.get(id)?.state(state));
   window.jov.onBrowserFocus(id => browserBlocks.get(id)?.focused());
-  window.jov.onBrowserKey((id, code, shift) => browserBlocks.get(id)?.key(code, shift));
+  window.jov.onBrowserKey((id, chord) => browserBlocks.get(id)?.key(chord));
   window.jov.onBrowserFound((id, result) => browserBlocks.get(id)?.found(result));
   window.jov.onBrowserDownload((id, download) => browserBlocks.get(id)?.download(download));
   // Dialogs and popovers both fire toggle when they open or close.
@@ -250,14 +250,18 @@ function initializeBrowser({ pane, record, tab }) {
     focused() {
       if (tabs.includes(tab) && tab === active && tab.current !== pane) focusPane(tab, pane, false);
     },
-    key(code, shift) {
+    // A chord pressed in the page (`Mod+Shift+KeyP`). The app's own actions come first, then this block's keys.
+    key(chord) {
       if (!tabs.includes(tab) || tab !== active) return;
       if (tab.current !== pane) focusPane(tab, pane, false);
-      if (code === 'KeyL' && !shift) return address.focus();
-      if (code === 'KeyF') return showFindRow();
-      // The same modifier the user held: Ctrl for Ctrl+Tab, otherwise the app modifier (Cmd on macOS).
-      const command = mac && code !== 'Tab';
-      window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, ctrlKey: !command, metaKey: command, shiftKey: shift, bubbles: true, cancelable: true }));
+      const held = chord.split('+');
+      const code = held.pop();
+      const event = new KeyboardEvent('keydown', { code, key: code, ctrlKey: held.includes(mac ? 'Ctrl' : 'Mod'), metaKey: mac && held.includes('Mod'),
+        altKey: held.includes('Alt'), shiftKey: held.includes('Shift'), bubbles: true, cancelable: true });
+      const action = shortcutFor(event);
+      if (action === 'terminal.find' || (!action && chord === 'Mod+KeyF')) return showFindRow();
+      if (!action && chord === 'Mod+KeyL') return address.focus();
+      window.dispatchEvent(event);
     },
     gate() {
       if (!settings.browserBlock && viewId) closeView();

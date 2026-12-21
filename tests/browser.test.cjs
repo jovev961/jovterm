@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const registerBrowser = require('../src/main/browser');
-const { webUrl, forwardedKey, pageKey, bounds, partition, popupTitle, downloadName } = registerBrowser;
+const { webUrl, forwardedKey, chordSet, pageKey, bounds, partition, popupTitle, downloadName } = registerBrowser;
 
 // The downloads folder and the close shortcut follow the platform the tests run on, as the service does.
 const downloadsFolder = process.platform === 'win32' ? 'C:\\Users\\me\\Downloads' : '/Users/me/Downloads';
@@ -120,20 +120,25 @@ test('only http and https addresses are web addresses', () => {
   }
 });
 
+const appChords = chordSet(['Mod+Shift+KeyP', 'Mod+Shift+Digit3', 'Mod+Shift+KeyF', 'Mod+Tab', 'Ctrl+Tab', 'F2', 'Alt+ArrowLeft']);
+
 test('the app keeps its chords while a page has focus', () => {
-  const key = (code, extra) => forwardedKey({ type: 'keyDown', code, control: true, shift: true, ...extra }, 'win32');
-  assert.deepEqual(key('KeyP'), { code: 'KeyP', shift: true });
-  assert.deepEqual(key('Digit3'), { code: 'Digit3', shift: true });
-  assert.deepEqual(key('Tab', { shift: false }), { code: 'Tab', shift: false });
-  assert.deepEqual(key('KeyL', { shift: false }), { code: 'KeyL', shift: false });
-  assert.deepEqual(key('KeyF', { shift: false }), { code: 'KeyF', shift: false });
-  assert.deepEqual(key('KeyF'), { code: 'KeyF', shift: true });
+  const key = (code, extra) => forwardedKey({ type: 'keyDown', code, control: true, shift: true, ...extra }, appChords, 'win32');
+  assert.equal(key('KeyP'), 'Mod+Shift+KeyP');
+  assert.equal(key('Digit3'), 'Mod+Shift+Digit3');
+  assert.equal(key('Tab', { shift: false }), 'Mod+Tab');
+  assert.equal(key('F2', { control: false, shift: false }), 'F2');
+  assert.equal(key('ArrowLeft', { control: false, shift: false, alt: true }), 'Alt+ArrowLeft', 'a chosen shortcut wins over the page history key');
+  assert.equal(key('KeyL', { shift: false }), 'Mod+KeyL');
+  assert.equal(key('KeyF', { shift: false }), 'Mod+KeyF');
+  assert.equal(key('KeyF'), 'Mod+Shift+KeyF');
   assert.equal(key('KeyC'), null);
   assert.equal(key('KeyV'), null);
   assert.equal(key('KeyP', { shift: false }), null);
   assert.equal(key('KeyP', { type: 'keyUp' }), null);
   assert.equal(key('KeyP', { alt: true }), null);
   assert.equal(key('KeyP', { meta: true }), null);
+  assert.equal(forwardedKey({ type: 'keyDown', code: 'KeyP', control: true, shift: true }, new Set(), 'win32'), null, 'an unbound chord stays with the page');
   const win = (code, extra) => pageKey({ type: 'keyDown', code, ...extra }, 'win32');
   assert.equal(win('ArrowLeft', { alt: true }), 'back');
   assert.equal(win('ArrowRight', { alt: true }), 'forward');
@@ -144,20 +149,26 @@ test('the app keeps its chords while a page has focus', () => {
 });
 
 test('on macOS the app chords use Cmd, and Ctrl+Tab stays Ctrl', () => {
-  const key = (code, extra) => forwardedKey({ type: 'keyDown', code, meta: true, shift: true, ...extra }, 'darwin');
-  assert.deepEqual(key('KeyP'), { code: 'KeyP', shift: true });
-  assert.deepEqual(key('KeyL', { shift: false }), { code: 'KeyL', shift: false });
-  assert.deepEqual(key('KeyF', { shift: false }), { code: 'KeyF', shift: false });
+  const key = (code, extra) => forwardedKey({ type: 'keyDown', code, meta: true, shift: true, ...extra }, chordSet(['Mod+Shift+KeyP', 'Mod+Shift+KeyF', 'Ctrl+Tab']), 'darwin');
+  assert.equal(key('KeyP'), 'Mod+Shift+KeyP');
+  assert.equal(key('KeyL', { shift: false }), 'Mod+KeyL');
+  assert.equal(key('KeyF', { shift: false }), 'Mod+KeyF');
   assert.equal(key('KeyF', { meta: false, control: true, shift: false }), null, 'Ctrl+F belongs to the page on macOS');
   assert.equal(key('KeyC'), null);
   assert.equal(key('KeyP', { meta: false, control: true }), null, 'Ctrl+Shift+P belongs to the page on macOS');
-  assert.deepEqual(key('Tab', { meta: false, control: true, shift: false }), { code: 'Tab', shift: false });
+  assert.equal(key('Tab', { meta: false, control: true, shift: false }), 'Ctrl+Tab');
   assert.equal(key('Tab', { shift: false }), null, 'Cmd+Tab is the system app switcher');
   const mac = (code, extra) => pageKey({ type: 'keyDown', code, ...extra }, 'darwin');
   assert.equal(mac('KeyR', { meta: true }), 'reload');
   assert.equal(mac('KeyR', { control: true }), null);
   assert.equal(mac('ArrowLeft', { alt: true }), 'back');
   assert.equal(mac('F5'), 'reload');
+});
+
+test('only well-formed chords with a modifier or a function key are accepted from the window', () => {
+  assert.deepEqual([...chordSet(['Mod+KeyT', 'Shift+F3', 'F11', 'KeyA', 'Shift+KeyA', 'Tab', 'Shift+Mod+KeyA', '', null, 5, 'Mod+' + 'K'.repeat(80)])], ['Mod+KeyT', 'Shift+F3', 'F11']);
+  assert.equal(chordSet('Mod+KeyT').size, 0);
+  assert.equal(chordSet(Array.from({ length: 900 }, (_, index) => 'Mod+K' + index)).size, 200);
 });
 
 test('view bounds are whole pixels inside the window', () => {
@@ -258,11 +269,12 @@ test('page state and keys reach the block', async () => {
   contents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://example.com/', true);
   contents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://ads.invalid/', false);
   assert.equal(sent.length, count, 'aborted and subframe failures are ignored');
+  await call('browser:shortcuts', ['Mod+Shift+KeyP']);
   let prevented = false;
   contents.emit('before-input-event', { preventDefault: () => { prevented = true; } }, { type: 'keyDown', code: 'KeyP', shift: true, ...(process.platform === 'darwin' ? { meta: true } : { control: true }) });
   assert.ok(prevented);
   assert.ok(win.focused);
-  assert.deepEqual(sent.at(-1), ['browser:key', id(1), 'KeyP', true]);
+  assert.deepEqual(sent.at(-1), ['browser:key', id(1), 'Mod+Shift+KeyP']);
   contents.emit('focus');
   assert.deepEqual(sent.at(-1), ['browser:focus', id(1)]);
 });

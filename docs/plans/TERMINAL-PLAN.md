@@ -13,13 +13,13 @@ The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9
 | T5 | Terminal settings: scrollback length, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths | Implemented 2026-12-17 |
 | T6 | Keyboard hints: label hashes, paths, URLs and IP addresses on screen and copy one by its label | Planned |
 | T7 | WebGL renderer and inline images (sixel, iTerm2) as options | Planned; needs benchmarks first |
-| K1 | Shortcut registry: every app shortcut gets an action id, a default chord and a scope | Planned |
-| K2 | Settings → Keyboard: rebind, unbind and reset, with conflict and reservation checks | Planned |
+| K1 | Shortcut registry: every app shortcut gets an action id, a default chord and a scope | Implemented 2026-12-21 |
+| K2 | Settings → Keyboard: rebind, unbind and reset, with conflict and reservation checks | Implemented 2026-12-21 |
 | K3 | Block shortcuts (Docker Alt+1–4, Git F4, Browser Ctrl+F, …) in the registry | Planned |
 | K4 | Export and import of custom shortcuts | Planned |
 | F0 | File Viewer editor engine (see F) | Decided 2026-12-17: Monaco |
 | F1 | Editor in File Viewer: one editing surface with line numbers, highlighting, theme and font from JovTerm | Implemented 2026-12-17 |
-| F2 | Editing features: multi-cursor, folding, brackets, minimap, find and replace with regex, Go to Line, comment toggle, indentation | Monaco's defaults and a Minimap setting implemented 2026-12-17; render whitespace, indentation conversion and the K2 conflict check planned |
+| F2 | Editing features: multi-cursor, folding, brackets, minimap, find and replace with regex, Go to Line, comment toggle, indentation | Monaco's defaults and a Minimap setting implemented 2026-12-17; render whitespace, indentation conversion and the K2 conflict check for all of Monaco's keys planned (its main ones are listed) |
 | F3 | Several files per File Viewer block (file tabs) and Quick Open (Ctrl+P) inside the block's folder | Planned |
 | F4 | Git in the gutter: added, changed and deleted line marks; Annotate as a gutter column | Planned |
 | F5 | Code intelligence that needs no server: JavaScript and TypeScript completion and errors, JSON schema checks | Implemented 2026-12-17 behind Settings → Editor → Code intelligence (off by default); JSON schemas planned |
@@ -95,7 +95,15 @@ The sheet (`src/renderer/core/terminal-paste.js`, `#paste-dialog`) names the she
 
 ## K · Custom keyboard shortcuts
 
-Shortcuts are hard-coded today: the app chords in the `keydown` handler at the end of `renderer.js`, labels repeated in the palette catalog and the shortcut list in `chrome.js`, and each block's own keys in its widget file.
+K1 and K2 are implemented in `src/renderer/core/shortcuts.js`; each block's own keys are still in its widget file (K3). As built, where it differs from the plan below:
+
+- The table is in its own file, not `chrome.js`, and groups actions by topic (Tabs and workspaces, Blocks, Terminal, Window and library). It also lists palette actions that have no default key, such as Settings, New workspace and Clear, so they can get one.
+- Settings → Keyboard lists the blocks' own keys under "Inside a block", read only. A new app shortcut that uses one of them says which blocks lose it.
+- A saved change always wins over a default. An action whose key is taken shows "Not working: … uses these keys".
+- The terminal warning covers every chord a terminal program reads, not only the listed ones. Copy terminal selection on Ctrl+C is worded differently: it copies only while something is selected and otherwise leaves ^C to the program.
+- In a text field outside the terminal, keys that edit text (Ctrl+A/C/V/X/Z, word movement) keep editing even when an app shortcut uses them.
+- Key names follow the keyboard layout (`navigator.keyboard.getLayoutMap`), because chords are matched on the physical key.
+- Browser blocks forward the current app chords from the page (`browser:shortcuts`).
 
 **K1 · Registry.** One table in `chrome.js` gives each action an id (`tab.new`, `block.split-right`, `terminal.previous-command`, …), a title, a default chord and a scope: `app` (anywhere), `terminal` (a focused terminal) or a block type (`git`, `docker`, `browser`, …). The global handler, palette hints, tooltips and the shortcut list read from it, so a rebound key shows everywhere. Chords are stored platform-neutral, with `Mod` for Ctrl on Windows and ⌘ on macOS, and matched on the physical key (`event.code`), as `chordKey` does today.
 

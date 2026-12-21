@@ -302,7 +302,7 @@ function initTooltips() {
     anchor = button;
     timer = setTimeout(() => {
       if (!button.isConnected || !button.getClientRects().length) return hide();
-      tip.textContent = shortcutLabel(button.dataset.tooltip);
+      tip.textContent = withShortcut(shortcutLabel(button.dataset.tooltip), button.dataset.shortcut);
       tip.showPopover();
       const bounds = button.getBoundingClientRect();
       const side = button.closest('.widget-bar') ? bounds.left - tip.offsetWidth - 8 : bounds.left + (bounds.width - tip.offsetWidth) / 2;
@@ -805,7 +805,8 @@ function renderWidgetBar() {
     };
   }
   // The block launcher stays last; an item dropped on it goes to the end of the bar, just before it.
-  const launcher = entry('grid', 'more', 'Open block launcher (Ctrl+Shift+N)', () => openPalette('blocks'));
+  const launcher = entry('grid', 'more', 'Open block launcher', () => openPalette('blocks'));
+  launcher.dataset.shortcut = 'block.launcher';
   launcher.ondragover = event => {
     if (!draggedWidgetType) return;
     event.preventDefault();
@@ -960,30 +961,36 @@ function showMenu(menu, rows, x, y, source) {
   menu.querySelector('button:not(:disabled)')?.focus();
 }
 
+// Actions with a shortcut take their title and keys from the table in shortcuts.js; the sixth value is their id.
+function command(id, symbol, run) {
+  return [shortcutById.get(id).title, symbol, '', run, undefined, id];
+}
+
 const commands = [
-  ['New tab', 'plus', 'Ctrl+Shift+T', () => newTab()],
-  ['New terminal tab', 'terminal', '', () => addTab()],
-  ['New tab page (launchpad)', 'plus', '', () => addTab({}, launchpadRecord())],
-  ['Widget actions', 'stack', '', () => {
+  command('tab.new', 'plus', () => newTab()),
+  command('tab.new-terminal', 'terminal', () => addTab()),
+  command('tab.launchpad', 'plus', () => addTab({}, launchpadRecord())),
+  command('block.actions', 'stack', () => {
     const bounds = active.current.getBoundingClientRect();
     openWidgetMenu(active, active.current, bounds.left + 8, bounds.top + 8);
-  }],
-  ['Magnify or restore block', 'magnify', 'Ctrl+Shift+M', () => setMaximized(active, active.maximized ? undefined : active.current)],
-  ['Split right', 'split', 'Ctrl+Shift+D', () => splitActive('horizontal')],
-  ['Split below', 'below', 'Ctrl+Shift+E', () => splitActive('vertical')],
-  ['Rename tab', 'edit', 'F2', () => renameTab()],
-  ['Close block', 'close', 'Ctrl+Shift+W', () => closePane(active, active.current)],
-  ['Find in terminal', 'search', 'Ctrl+Shift+F', () => showFind()],
-  ['Terminal: Go to Previous Command', 'up', 'Ctrl+↑', () => jumpCommand(-1)],
-  ['Terminal: Go to Next Command', 'down', 'Ctrl+↓', () => jumpCommand(1)],
-  ['Terminal: Copy Last Command Output', 'copy', '', () => copyLastOutput()],
-  ['Terminal: Zoom In', 'zoom-in', 'Ctrl+=', () => zoomTerminal(active.current, 1)],
-  ['Terminal: Zoom Out', 'zoom-out', 'Ctrl+-', () => zoomTerminal(active.current, -1)],
-  ['Terminal: Reset Zoom', 'search', 'Ctrl+0', () => zoomTerminal(active.current, 0)],
-  ['Terminal: Type in Several Blocks…', 'broadcast', 'Ctrl+Shift+I', () => openBroadcastSheet()],
+  }),
+  command('block.magnify', 'magnify', () => setMaximized(active, active.maximized ? undefined : active.current)),
+  command('block.split-right', 'split', () => splitActive('horizontal')),
+  command('block.split-below', 'below', () => splitActive('vertical')),
+  command('tab.rename', 'edit', () => renameTab()),
+  command('block.close', 'close', () => closePane(active, active.current)),
+  command('terminal.find', 'search', () => showFind()),
+  command('terminal.previous-command', 'up', () => jumpCommand(-1)),
+  command('terminal.next-command', 'down', () => jumpCommand(1)),
+  command('terminal.clear', 'clear', () => clearTerminal()),
+  command('terminal.copy-output', 'copy', () => copyLastOutput()),
+  command('terminal.zoom-in', 'zoom-in', () => zoomTerminal(active.current, 1)),
+  command('terminal.zoom-out', 'zoom-out', () => zoomTerminal(active.current, -1)),
+  command('terminal.zoom-reset', 'search', () => zoomTerminal(active.current, 0)),
+  command('terminal.broadcast', 'broadcast', () => openBroadcastSheet()),
   ['Terminal: Stop Typing in Several Blocks', 'broadcast', '', () => stopBroadcast()],
-  ['Open terminal in folder', 'folder', '', () => openFolder()],
-  ['Open File Viewer', 'file', '', () => pickPreview()],
+  command('terminal.open-folder', 'folder', () => openFolder()),
+  command('file.open', 'file', () => pickPreview()),
   ['Git: Commit…', 'branch', '', () => launchWidget('git')],
   ['Git: Show Log', 'branch', 'Alt+9 in Git', () => gitCommand('log')],
   ['Git: Branches…', 'branch', '', () => gitCommand('branches')],
@@ -1034,33 +1041,33 @@ const commands = [
   ['Browser: Open Address…', 'globe', 'Ctrl+L in Browser', () => browserCommand('address')],
   ['Browser: Reload', 'refresh', 'F5 in Browser', () => browserCommand('reload')],
   ['Browser: Find in Page', 'search', 'Ctrl+F in Browser', () => browserCommand('find')],
-  ['Open block launcher', 'grid', 'Ctrl+Shift+N', () => openPalette('blocks')],
-  ['Overview of workspaces and tabs', 'overview', 'Ctrl+Shift+O', () => openOverview()],
-  ['Switch workspace', 'stack', '', () => openSpaceMenu()],
-  ['New workspace', 'plus', '', () => newSpace()],
-  ['Close workspace', 'close', '', () => closeSpace()],
-  ['Save or edit workspace', 'stack', '', () => openWorkspaces()],
-  ['Manage SSH profiles', 'remote', '', () => openSsh()],
+  command('block.launcher', 'grid', () => openPalette('blocks')),
+  command('overview.open', 'overview', () => openOverview()),
+  command('workspace.switch', 'stack', () => openSpaceMenu()),
+  command('workspace.new', 'plus', () => newSpace()),
+  command('workspace.close', 'close', () => closeSpace()),
+  command('workspace.edit', 'stack', () => openWorkspaces()),
+  command('ssh.manage', 'remote', () => openSsh()),
   ['SSH: Show Hosts', 'remote', '', () => sshHostsCommand()],
   ['SSH: Import Hosts from SSH Config…', 'remote', '', () => sshHostsCommand('import')],
-  ['Open projects', 'project', 'Ctrl+Shift+G', () => openProjectMenu()],
-  ['Manage projects', 'project', '', () => openProjects()],
-  ['Insert snippet', 'snippet', 'Ctrl+Shift+S', () => openPalette('snippets')],
-  ['Manage snippets', 'snippet', '', () => openSnippets()],
-  ['Run or restart block', 'run', 'Ctrl+Shift+R', () => runBlock()],
-  ['Terminal: Change Connection…', 'remote', '', () => changeTerminalConnection()],
-  ['Manage saved commands', 'run', '', () => openCommands()],
-  ['Toggle widget bar', 'collapse', 'Ctrl+Shift+B', () => toggleWidgetBar()],
+  command('projects.open', 'project', () => openProjectMenu()),
+  command('projects.manage', 'project', () => openProjects()),
+  command('snippets.insert', 'snippet', () => openPalette('snippets')),
+  command('snippets.manage', 'snippet', () => openSnippets()),
+  command('block.run', 'run', () => runBlock()),
+  command('terminal.connection', 'remote', () => changeTerminalConnection()),
+  command('commands.manage', 'run', () => openCommands()),
+  command('widget-bar.toggle', 'collapse', () => toggleWidgetBar()),
   ['Customize widget bar', 'grid', '', () => openSettings('widgetbar')],
-  ['Toggle status bar', 'collapse', '', () => updateChromeSetting('showStatus', !settings.showStatus)],
-  ['Toggle distraction-free mode', 'terminal', 'Ctrl+Shift+J', () => updateChromeSetting('zen', !settings.zen)],
-  ['Settings', 'settings', '', () => openSettings()],
+  command('status-bar.toggle', 'collapse', () => updateChromeSetting('showStatus', !settings.showStatus)),
+  command('zen.toggle', 'terminal', () => updateChromeSetting('zen', !settings.zen)),
+  command('settings.open', 'settings', () => openSettings()),
   ['Saved backgrounds', 'image', '', () => openBackgroundLibrary()],
   ['Check for updates', 'refresh', '', () => window.jov.checkForUpdates().then(showUpdate).catch(report)],
 ];
 
-// Rows are [title, icon, shortcut, action, detail]. The detail is searched too. An action receives true
-// when Ctrl was held, which only snippets use.
+// Rows are [title, icon, shortcut, action, detail, shortcut id]. The detail is searched too. An action
+// receives true when Ctrl was held, which only snippets use.
 function commandResults() {
   const words = $('command-query').value.toLowerCase().trim().split(/\s+/);
   const blocks = paletteMode === 'blocks';
@@ -1143,7 +1150,7 @@ function renderCommands() {
   commandIndex = 0;
   const words = $('command-query').value.toLowerCase().trim().split(/\s+/);
   for (const command of commandResults()) {
-    const [title, symbol, shortcut, , detail] = command;
+    const [title, symbol, shortcut, , detail, id] = command;
     const row = actionRow(symbol, title, event => executeCommand(command, primaryKey(event)), detail?.slice(0, 200).replaceAll('\n', ' ⏎ '));
     markMatches(row.querySelector('span'), title, words);
     row.className = 'command-row';
@@ -1151,11 +1158,8 @@ function renderCommands() {
     row.setAttribute('role', 'option');
     row.tabIndex = -1;
     row.onmousedown = event => event.preventDefault();
-    if (shortcut) {
-      const hint = document.createElement('kbd');
-      hint.textContent = shortcutLabel(shortcut);
-      row.append(hint);
-    }
+    const keys = id ? shortcutText(id) : shortcutLabel(shortcut);
+    if (keys) row.append(uiElement('kbd', '', keys));
     list.append(row);
   }
   $('command-empty').hidden = Boolean(list.childElementCount);
@@ -1912,7 +1916,6 @@ function initChrome() {
   $('commands').onclick = () => openPalette();
   $('command-center').onclick = () => openPalette();
   $('island').onclick = revealIsland;
-  $('command-center-key').textContent = shortcutLabel('Ctrl+Shift+P');
   $('space-add').onclick = () => newSpace();
   renderWidgetBar();
   $('command-query').oninput = renderCommands;
@@ -2001,6 +2004,7 @@ function initChrome() {
     }
     if (category.dataset.settings === 'connections') renderLibrarySettings();
     if (category.dataset.settings === 'widgetbar') renderWidgetBarSettings();
+    if (category.dataset.settings === 'shortcuts') renderShortcuts();
   };
   $('preferences').addEventListener('toggle', event => {
     if (event.newState !== 'open') return;
@@ -2008,19 +2012,6 @@ function initChrome() {
     renderWidgetBarSettings();
   });
   categories[0].click();
-  const shortcuts = [...commands.filter(command => command[2]).map(command => [command[0], command[2]]),
-    ['Command palette', 'Ctrl+Shift+P'], ['Switch tabs', 'Ctrl+Tab / Ctrl+Shift+Tab'], ['Move focused tab', 'Alt+← / →'],
-    ['Focus adjacent block', 'Ctrl+Shift+Arrow'], ['Focus block by number', 'Ctrl+Shift+1–9'], ['Copy terminal selection', 'Ctrl+Shift+C'], ['Paste in terminal', 'Ctrl+Shift+V'],
-    ...(mac ? [['Copy, paste or clear terminal', '⌘C / ⌘V / ⌘K']] : [])];
-  for (const [title, key] of shortcuts) {
-    const label = document.createElement('dt');
-    const detail = document.createElement('dd');
-    const hint = document.createElement('kbd');
-    label.textContent = title;
-    hint.textContent = shortcutLabel(key);
-    detail.append(hint);
-    $('shortcut-list').append(label, detail);
-  }
   $('settings-workspaces').onclick = () => { $('preferences').close(); openWorkspaces(); };
   $('settings-ssh').onclick = () => { $('preferences').close(); openSsh(); };
   $('settings-projects').onclick = () => { $('preferences').close(); openProjects(); };

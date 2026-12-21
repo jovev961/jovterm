@@ -1,0 +1,152 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { shortcutActions, shortcutGroups, canonicalChord, eventChord, chordLabel, textChord, refusedChord, terminalChord, editingChord, defaultChord, readShortcuts, resolveShortcuts, checkShortcut } = require('../src/renderer/core/shortcuts.js');
+
+const platforms = ['win32', 'linux', 'darwin'];
+const key = (code, held = '', extra = {}) => ({ code, ctrlKey: held.includes('c'), altKey: held.includes('a'), shiftKey: held.includes('s'), metaKey: held.includes('m'), ...extra });
+const custom = (bindings, platform = 'win32') => readShortcuts({ version: 1, bindings }, platform);
+
+test('every action has a unique id and title, a known group and a valid, free default on each platform', () => {
+  assert.equal(new Set(shortcutActions.map(action => action.id)).size, shortcutActions.length);
+  assert.equal(new Set(shortcutActions.map(action => action.title)).size, shortcutActions.length);
+  for (const platform of platforms) {
+    for (const action of shortcutActions) {
+      assert.ok(shortcutGroups[action.group], action.id);
+      assert.match(action.id, /^[a-z][a-z0-9.-]{0,59}$/);
+      const chord = defaultChord(action, platform);
+      if (action.chord) assert.ok(chord, action.id);
+      if (chord) assert.equal(refusedChord(chord, platform), '', action.id + ' on ' + platform);
+      for (const extra of action.also || []) assert.ok(canonicalChord(extra, platform), extra);
+    }
+    const { bindings } = resolveShortcuts(new Map(), platform);
+    for (const [id, { clash, changed }] of bindings) assert.ok(!clash && !changed, id + ' on ' + platform);
+  }
+});
+
+test('chords have one form, and the Control key is Mod everywhere but macOS', () => {
+  assert.equal(canonicalChord('Shift+Mod+KeyP', 'win32'), 'Mod+Shift+KeyP');
+  assert.equal(canonicalChord('Ctrl+Tab', 'win32'), 'Mod+Tab');
+  assert.equal(canonicalChord('Ctrl+Tab', 'linux'), 'Mod+Tab');
+  assert.equal(canonicalChord('Ctrl+Tab', 'darwin'), 'Ctrl+Tab');
+  assert.equal(canonicalChord('Mod+Ctrl+KeyA', 'win32'), 'Mod+KeyA');
+  for (const bad of ['', 'Mod', 'Mod+', 'Mod+Mod+KeyA', 'Hyper+KeyA', 'Mod+KeyÄ', 'Mod+Escape', 'Mod+KeyAA', 'F25', null, 7, {}, 'Mod+' + 'x'.repeat(100)]) assert.equal(canonicalChord(bad, 'win32'), null, String(bad));
+});
+
+test('key events become chords by physical key', () => {
+  assert.equal(eventChord(key('KeyP', 'cs'), 'win32'), 'Mod+Shift+KeyP');
+  assert.equal(eventChord(key('KeyP', 'ms'), 'darwin'), 'Mod+Shift+KeyP');
+  assert.equal(eventChord(key('KeyP', 'cs'), 'darwin'), 'Ctrl+Shift+KeyP');
+  assert.equal(eventChord(key('F2'), 'linux'), 'F2');
+  assert.equal(eventChord(key('KeyP', 'm'), 'win32'), null, 'Windows-key chords belong to the system');
+  assert.equal(eventChord(key('KeyP', 'cm'), 'linux'), null);
+  assert.equal(eventChord(key('ControlLeft', 'c'), 'win32'), null);
+  assert.equal(eventChord(key('KeyE', 'ca', { getModifierState: name => name === 'AltGraph' }), 'win32'), null, 'AltGr types a character');
+});
+
+test('labels follow the platform and the keyboard layout', () => {
+  assert.equal(chordLabel('Mod+Shift+KeyP', 'win32'), 'Ctrl+Shift+P');
+  assert.equal(chordLabel('Mod+Shift+KeyP', 'darwin'), '⇧⌘P');
+  assert.equal(chordLabel('Ctrl+Shift+Tab', 'darwin'), '⌃⇧Tab');
+  assert.equal(chordLabel('Mod+Alt+KeyN', 'darwin'), '⌥⌘N');
+  assert.equal(chordLabel('Mod+ArrowUp', 'linux'), 'Ctrl+↑');
+  assert.equal(chordLabel('Mod+NumpadAdd', 'win32'), 'Ctrl+Num +');
+  assert.equal(chordLabel(null, 'win32'), '');
+  const german = new Map([['KeyY', 'z'], ['Slash', '-'], ['Digit7', '7']]);
+  assert.equal(chordLabel('Mod+KeyY', 'win32', german), 'Ctrl+Z');
+  assert.equal(chordLabel('Mod+Slash', 'win32', german), 'Ctrl+-');
+  assert.equal(chordLabel('Mod+KeyP', 'win32', new Map([['KeyP', 'п']])), 'Ctrl+P', 'letters of other alphabets keep the Latin name');
+  assert.equal(chordLabel('Mod+Digit1', 'win32', new Map([['Digit1', '&']])), 'Ctrl+1');
+});
+
+test('the palette form of block keys reads back as chords', () => {
+  assert.equal(textChord('Alt+1', 'win32'), 'Alt+Digit1');
+  assert.equal(textChord('Ctrl+Alt+N', 'darwin'), 'Mod+Alt+KeyN');
+  assert.equal(textChord('Alt+←', 'linux'), 'Alt+ArrowLeft');
+  assert.equal(textChord('Ctrl+/', 'win32'), 'Mod+Slash');
+  assert.equal(textChord('F5', 'win32'), 'F5');
+  assert.equal(textChord('Ping', 'win32'), null);
+});
+
+test('typing keys and system chords are refused', () => {
+  for (const platform of platforms) {
+    for (const chord of ['KeyA', 'Shift+KeyA', 'Enter', 'Shift+Tab', 'PageUp', 'Shift+F10']) assert.ok(refusedChord(chord, platform), chord + ' on ' + platform);
+    for (const chord of ['F5', 'Shift+F5', 'Mod+Shift+KeyK', 'Alt+KeyK']) assert.equal(refusedChord(chord, platform), '', chord + ' on ' + platform);
+  }
+  assert.match(refusedChord('Alt+F4', 'win32'), /Alt\+F4 is used by the system/);
+  assert.ok(refusedChord('Mod+Alt+F2', 'linux'));
+  assert.ok(refusedChord('Mod+KeyQ', 'darwin'));
+  assert.ok(refusedChord('Mod+KeyC', 'darwin'));
+  assert.equal(refusedChord('Mod+KeyQ', 'win32'), '');
+});
+
+test('chords that terminal programs read are recognised', () => {
+  for (const chord of ['Mod+KeyR', 'Mod+KeyC', 'Alt+KeyB', 'Mod+ArrowLeft', 'F3', 'Mod+Space']) assert.equal(terminalChord(chord, 'win32'), true, chord);
+  for (const chord of ['Mod+Shift+KeyR', 'Mod+Tab', 'Mod+Comma']) assert.equal(terminalChord(chord, 'win32'), false, chord);
+  assert.equal(terminalChord('Mod+KeyR', 'darwin'), false);
+  assert.equal(terminalChord('Ctrl+KeyR', 'darwin'), true);
+  assert.equal(terminalChord('Ctrl+Tab', 'darwin'), false);
+  assert.equal(editingChord('Mod+KeyV'), true);
+  assert.equal(editingChord('Mod+Shift+ArrowLeft'), false, 'moving between blocks keeps working from a text field');
+});
+
+test('saved shortcuts are validated, and unknown ids are kept', () => {
+  const read = custom({ 'tab.new': 'Mod+KeyT', 'tab.rename': null, 'later.action': 'Mod+KeyY', 'zen.toggle': 'KeyA', 'block.close': 'nonsense', 'BAD id': 'F4', 'block.run': 9 });
+  assert.deepEqual([...read], [['tab.new', 'Mod+KeyT'], ['tab.rename', null], ['later.action', 'Mod+KeyY']]);
+  for (const value of [null, undefined, [], 'x', { version: 2, bindings: { 'tab.new': 'F4' } }, { version: 1 }, { version: 1, bindings: [] }]) assert.equal(readShortcuts(value, 'win32').size, 0);
+  assert.equal(readShortcuts(JSON.parse('{"version":1,"bindings":{"__proto__":"F4"}}'), 'win32').size, 0);
+  assert.equal(custom({ 'tab.new': 'Alt+F4' }).size, 0, 'a system chord falls back to the default');
+});
+
+test('a changed shortcut wins over a default and the loser is named, not dropped', () => {
+  const { bindings, chords } = resolveShortcuts(custom({ 'zen.toggle': 'Mod+Shift+KeyT' }), 'win32');
+  assert.equal(chords.get('Mod+Shift+KeyT'), 'zen.toggle');
+  assert.deepEqual(bindings.get('tab.new'), { chord: 'Mod+Shift+KeyT', clash: 'zen.toggle', changed: false });
+  assert.equal(chords.has('Mod+Shift+KeyJ'), false);
+  const both = resolveShortcuts(custom({ 'zen.toggle': 'F9', 'tab.new': 'F9' }), 'win32');
+  assert.equal(both.chords.get('F9'), 'tab.new', 'the first action in the table keeps a shared key');
+  assert.equal(both.bindings.get('zen.toggle').clash, 'tab.new');
+});
+
+test('extra zoom keys work with the default only and give way to other actions', () => {
+  assert.equal(resolveShortcuts(new Map(), 'win32').chords.get('Mod+NumpadAdd'), 'terminal.zoom-in');
+  assert.equal(resolveShortcuts(custom({ 'terminal.zoom-in': 'F9' }), 'win32').chords.has('Mod+NumpadAdd'), false);
+  assert.equal(resolveShortcuts(custom({ 'zen.toggle': 'Mod+NumpadAdd' }), 'win32').chords.get('Mod+NumpadAdd'), 'zen.toggle');
+});
+
+test('Clear has a default on macOS only', () => {
+  assert.equal(resolveShortcuts(new Map(), 'darwin').chords.get('Mod+KeyK'), 'terminal.clear');
+  assert.equal(resolveShortcuts(new Map(), 'win32').chords.has('Mod+KeyK'), false);
+});
+
+test('a new chord is checked against actions, blocks, programs and the system', () => {
+  const now = resolveShortcuts(new Map(), 'win32');
+  const fixed = [['Update', 'Git', 'Mod+KeyT'], ['Show Containers', 'Docker', 'Alt+Digit1'], ['Show Board', 'Jira', 'Alt+Digit1']];
+  const check = (id, chord) => checkShortcut(id, chord, now, fixed, 'win32');
+  assert.deepEqual(check('settings.open', 'Mod+Comma'), { refused: '', taken: undefined, warnings: [] });
+  assert.equal(check('settings.open', 'Mod+Shift+KeyD').taken, 'block.split-right');
+  assert.equal(check('block.split-right', 'Mod+Shift+KeyD').taken, undefined, 'its own key is not a conflict');
+  assert.ok(check('settings.open', 'Alt+F4').refused);
+  assert.deepEqual(check('tab.new', 'Mod+KeyT').warnings, ['Programs in the terminal will no longer get Ctrl+T.', 'Git uses Ctrl+T too and will no longer get it.']);
+  assert.match(check('tab.new', 'Alt+Digit1').warnings[1], /^Docker and Jira use Alt\+1 too/);
+  assert.deepEqual(check('terminal.clear', 'Mod+KeyT').warnings.length, 1, 'a terminal shortcut leaves blocks alone');
+  assert.match(check('terminal.copy', 'Mod+KeyC').warnings[0], /only while nothing is selected/);
+});
+
+test('the page loads the table first and has the Keyboard page', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'index.html'), 'utf8');
+  assert.ok(html.indexOf('core/shortcuts.js') > 0 && html.indexOf('core/shortcuts.js') < html.indexOf('core/chrome.js'));
+  for (const id of ['shortcut-query', 'shortcut-reset-all', 'shortcut-status', 'shortcut-list', 'font-note']) assert.match(html, new RegExp('id="' + id + '"'));
+  const ids = new Set(shortcutActions.map(action => action.id));
+  for (const [, id] of html.matchAll(/data-shortcut="([^"]+)"/g)) assert.ok(ids.has(id), id);
+});
+
+test('every action has something to run, and every palette id is in the table', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'core', file), 'utf8');
+  const catalog = new Set([...read('chrome.js').matchAll(/^  command\('([^']+)'/gm)].map(match => match[1]));
+  const runs = new Set([...read('renderer.js').split('const shortcutRuns = {')[1].split('\n};')[0].matchAll(/^  '([a-z.-]+)': /gm)].map(match => match[1]));
+  for (const { id } of shortcutActions) assert.ok(catalog.has(id) || runs.has(id) || /^block\.focus-\d$/.test(id), id);
+  const ids = new Set(shortcutActions.map(action => action.id));
+  for (const id of [...catalog, ...runs]) assert.ok(ids.has(id), id);
+});
