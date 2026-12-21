@@ -134,6 +134,18 @@ test('a new chord is checked against actions, blocks, programs and the system', 
   assert.match(check('terminal.copy', 'Mod+KeyC').warnings[0], /only while nothing is selected/);
 });
 
+test('full screen belongs to the Browser block, with another key on macOS', () => {
+  assert.equal(resolveShortcuts(new Map(), 'win32').chords.get('F11'), 'browser.fullscreen');
+  assert.equal(resolveShortcuts(new Map(), 'linux').chords.get('F11'), 'browser.fullscreen');
+  const mac = resolveShortcuts(new Map(), 'darwin').chords;
+  assert.equal(mac.has('F11'), false);
+  assert.equal(mac.get('Mod+Shift+Enter'), 'browser.fullscreen');
+  const fixed = [['Reload', 'Browser', 'F5'], ['Refresh', 'Git', 'F5'], ['Open file', 'Git', 'F4']];
+  const check = chord => checkShortcut('browser.fullscreen', chord, resolveShortcuts(new Map(), 'win32'), fixed, 'win32').warnings;
+  assert.deepEqual(check('F4'), [], 'terminals and other blocks keep the key');
+  assert.deepEqual(check('F5'), ['Browser uses F5 too and will no longer get it.']);
+});
+
 test('the page loads the table first and has the Keyboard page', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'index.html'), 'utf8');
   assert.ok(html.indexOf('core/shortcuts.js') > 0 && html.indexOf('core/shortcuts.js') < html.indexOf('core/chrome.js'));

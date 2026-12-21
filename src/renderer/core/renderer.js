@@ -1859,7 +1859,9 @@ window.addEventListener('keydown', event => {
   if (!id) return;
   const terminal = (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term;
   const inTerminal = Boolean(terminal?.element?.contains(event.target));
-  if (shortcutById.get(id).scope === 'terminal' && !inTerminal) return;
+  const { scope } = shortcutById.get(id);
+  if (scope === 'terminal' && !inTerminal) return;
+  if (scope === 'browser' && workspaceWidgets.get(active.current)?.record.type !== 'browser') return;
   // Copy, paste, undo and word movement keep working in text fields when an app shortcut uses their keys.
   if (!inTerminal && editingChord(eventChord(event, platform)) && event.target.closest?.('input, textarea, [contenteditable], .monaco-editor')) return;
   if (shortcutRuns[id](terminal) === false) return;

@@ -268,9 +268,14 @@ app.whenReady().then(async () => {
       pathTimer = setTimeout(() => refreshWindowsPath().catch(() => {}), 500);
     });
   }
-  // Fullscreen hides the traffic lights, so the title bar drops the room kept for them.
-  win.on('enter-full-screen', () => send('window:fullscreen', true));
-  win.on('leave-full-screen', () => send('window:fullscreen', false));
+  // Fullscreen hides the traffic lights, so the title bar drops the room kept for them. A Browser block that has
+  // the whole monitor follows the window.
+  for (const [event, on] of [['enter-full-screen', true], ['leave-full-screen', false]]) {
+    win.on(event, () => {
+      send('window:fullscreen', on);
+      browser.windowFullscreen(on);
+    });
+  }
   win.on('closed', () => {
     win = undefined;
     notifications.stopAll();

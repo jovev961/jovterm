@@ -2171,6 +2171,12 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .browser-find-input { flex: 0 1 260px; width: 0; min-width: 60px; min-height: 22px; padding: 0 6px; border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
 .browser-find-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .browser-find-result { flex: 1 0 auto; padding-inline: var(--s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
+/* Full screen: the block covers the window while main.js makes the window cover the monitor. The title bar keeps its
+   height, so nothing behind is laid out for it, but gives up its drag region, which would take the page's clicks. */
+.page .pane.page-full { position: fixed; inset: 0; z-index: 50; border: 0; border-radius: 0; box-shadow: none; background: var(--bg); }
+.pane.page-full > .pane-bar, .pane.page-full .widget-status { display: none; }
+:root[data-page-full] .titlebar { -webkit-app-region: no-drag; }
+.browser-full-hint { flex: none; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--edge); background: var(--panel); color: var(--fg); text-align: center; overflow-wrap: anywhere; }
 @container (max-width: 420px) {
   .browser-block .pane-title > span:first-of-type { display: none; }
 }

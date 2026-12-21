@@ -17,9 +17,11 @@ const maxDownloads = 4;
 const keptDownloads = 20;
 const maxFind = 256;
 const commands = new Set(['back', 'forward', 'reload', 'stop', 'focus', 'devtools']);
-// Only writing to the clipboard from a user gesture is allowed; camera, location, notifications, devices,
-// fullscreen and the rest are refused.
+// Only writing to the clipboard from a user gesture is allowed, and full screen for a block's own page (see
+// `permitted`); camera, location, notifications, devices and the rest are refused.
 const allowedPermissions = new Set(['clipboard-sanitized-write']);
+// The isolated world in which this process ends a page's full screen, out of reach of the page's own scripts.
+const exitWorld = 1000;
 const isId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 
 function webUrl(value) {
@@ -72,6 +74,10 @@ function pageKey(input, platform = process.platform) {
   return null;
 }
 
+function plainEscape(input) {
+  return input?.type === 'keyDown' && input.code === 'Escape' && !input.control && !input.meta && !input.alt && !input.shift;
+}
+
 function bounds(value, limit) {
   const numbers = ['x', 'y', 'width', 'height'].map(key => Number(value?.[key]));
   if (numbers.some(number => !Number.isFinite(number))) return null;
@@ -113,12 +119,22 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
   let hardened;
   // One download's save dialog at a time; a page cannot stack them.
   let choosing = false;
+  // The block that has the whole monitor, and whether the window went full screen for it.
+  let full = null;
+  let windowOwned = false;
+
+  // A page's own full screen stays inside its block (`disableHtmlFullscreenWindowResize`), so it cannot imitate the
+  // desktop. Chromium asks for a click in the page first. Pop-ups have no block around them and stay refused.
+  function permitted(contents, permission) {
+    if (permission === 'fullscreen') return [...views.values()].some(entry => entry.contents === contents);
+    return allowedPermissions.has(permission);
+  }
 
   function prepareSession() {
     if (hardened) return hardened;
     hardened = getSession(partition);
-    hardened.setPermissionRequestHandler((_contents, permission, callback) => callback(allowedPermissions.has(permission)));
-    hardened.setPermissionCheckHandler((_contents, permission) => allowedPermissions.has(permission));
+    hardened.setPermissionRequestHandler((contents, permission, callback) => callback(permitted(contents, permission)));
+    hardened.setPermissionCheckHandler((contents, permission) => permitted(contents, permission));
     hardened.setDevicePermissionHandler?.(() => false);
     hardened.on('will-download', (event, item, contents) => {
       const entry = ownerOf(contents);
@@ -204,7 +220,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
   const preferences = () => ({
     partition, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
     webviewTag: false, spellcheck: false, safeDialogs: true, navigateOnDragDrop: false,
-    autoplayPolicy: 'document-user-activation-required',
+    autoplayPolicy: 'document-user-activation-required', disableHtmlFullscreenWindowResize: true,
   });
 
   // A sign-in pop-up: a small window above JovTerm's, in the same partition with the same limits, so the
@@ -255,9 +271,50 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     });
   }
 
+  // Gives a block the whole monitor or takes it back. The block learns of every change through its state, also
+  // of one that the system or another block caused.
+  function setFull(entry, on) {
+    const win = getWindow();
+    if (on === (full === entry) || (on && !win)) return;
+    if (!on) {
+      full = null;
+      state(entry, { full: false });
+      if (windowOwned) win?.setFullScreen(false);
+      return;
+    }
+    const previous = full;
+    full = entry;
+    if (previous) state(previous, { full: false });
+    if (!win.isFullScreen()) {
+      windowOwned = true;
+      win.setFullScreen(true);
+    }
+    state(entry, { full: true });
+  }
+
+  // The window entered or left full screen, by us or by the system. macOS animates both and ignores a change in
+  // between, so an exit asked for while the window was still entering is done here.
+  function windowFullscreen(on) {
+    if (on) {
+      if (windowOwned && !full) getWindow()?.setFullScreen(false);
+      return;
+    }
+    windowOwned = false;
+    const entry = full;
+    full = null;
+    if (entry) state(entry, { full: false });
+  }
+
+  function setVideo(entry, on) {
+    if (entry.video === on) return;
+    entry.video = on;
+    state(entry, { video: on });
+  }
+
   function close(id) {
     const entry = views.get(id);
     if (!entry) return;
+    setFull(entry, false);
     views.delete(id);
     for (const popup of entry.popups) if (!popup.window.isDestroyed()) popup.window.destroy();
     entry.popups.clear();
@@ -291,7 +348,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     const view = createView({ webPreferences: preferences() });
     const contents = view.webContents;
     const background = /^#[0-9a-f]{6}$/i.test(options?.background) ? options.background : '';
-    const entry = { id, view, contents, error: '', background, popups: new Set() };
+    const entry = { id, view, contents, error: '', background, popups: new Set(), video: false };
     views.set(id, entry);
     if (background) view.setBackgroundColor(background);
     view.setVisible(false);
@@ -331,10 +388,20 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     contents.on('render-process-gone', (_event, details) => {
       if (details?.reason === 'clean-exit') return;
       entry.error = 'The page stopped working.';
+      setVideo(entry, false);
       state(entry);
     });
+    contents.on('enter-html-full-screen', () => setVideo(entry, true));
+    contents.on('leave-html-full-screen', () => setVideo(entry, false));
     contents.on('focus', () => send('browser:focus', id));
     contents.on('before-input-event', (event, input) => {
+      // Escape always leaves full screen, the page's own first; otherwise the page keeps it.
+      if (plainEscape(input) && (entry.video || full === entry)) {
+        event.preventDefault();
+        if (entry.video) contents.executeJavaScriptInIsolatedWorld(exitWorld, [{ code: 'document.exitFullscreen()' }]).catch(() => {});
+        else setFull(entry, false);
+        return;
+      }
       const chord = forwardedKey(input, appChords);
       if (chord) {
         event.preventDefault();
@@ -372,6 +439,11 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
 
   handle('browser:show', (id, visible) => {
     views.get(id)?.view.setVisible(visible === true);
+  });
+
+  handle('browser:fullscreen', (id, on) => {
+    const entry = views.get(id);
+    if (entry) setFull(entry, on === true);
   });
 
   handle('browser:zoom', (id, factor) => {
@@ -439,7 +511,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
   handle('browser:close', id => close(id));
 
   return {
-    stopAll,
+    stopAll, windowFullscreen,
     stats: () => ({
       views: views.size, enabled,
       popups: [...views.values()].reduce((sum, entry) => sum + entry.popups.size, 0),
