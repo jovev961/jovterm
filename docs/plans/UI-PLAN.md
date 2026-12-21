@@ -137,6 +137,15 @@ Eighth slice, 2026-12-21 (`core/terminal-cards.js`, `terminal-marks.js`, the com
   draft's Run again became Put at Prompt, which types the command and leaves Enter to the user, because any program
   can print command marks. Left out: a running clock, the smooth caret and ghost suggestions.
 
+Ninth slice, 2026-12-21 (`widgets/monitoring.js`, the monitoring parts of `style.css`):
+
+- Slice 13, in part: System Monitor as the draft's cards (big reading, chart to the card's edges, a tone per metric,
+  core bars, live dot) at every Effects level, with the glow, halo and glide behind Effects, and the gliding hover on
+  Process Manager's rows. Changed from the draft: the chart glides for 600 ms after a sample instead of sliding all
+  the time, so the block is idle between samples; the curve is monotone, so it never shows a value that was not
+  measured between two samples' range; the dot is whole instead of cut by the edge. Not yet: the gliding hover in
+  Explorer, Git, Docker and Network, and the Git graph.
+
 Verification and what was not checked: `docs/VERIFICATION.md`, "Signal effects, first slice". One run of
 `npm run benchmark -- --check` passes the budgets with Effects at Full. Still open: a three-run comparison against
 `main` on the same machine, and the cost of the orbit while a command runs, which the benchmark does not exercise.

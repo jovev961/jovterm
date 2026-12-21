@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## System Monitor cards (2026-12-21)
+
+- `npm run check` (150 files) and `npm test` (400 passed, 5 skipped for other systems) on Windows 11. `tests/monitoring.test.cjs` covers the reading and its unit, and the trace: it passes through every sample, stays in the range between neighbours, and breaks at a pause, a missing value or a clock that went back.
+- `npm run verify:monitoring` (extended; passed) with real counters: the CPU reading, area, line, core bars and dot; the chart glides after a sample and is then still; Effects Off never moves it; the Process Manager highlight goes to the row under the pointer and leaves with it. Leases, suspend and disposal passed as before.
+- `npm run verify:remote` and `npm run verify:network` passed on the cards' first version; the later changes were the order of two memory lines, the forced-colours tone and the place of the styles in the file.
+- Looked at by hand with a temporary script: a translucent block over a gradient standing in for a background image, forced colours, a 420 px high window, a block with CPU only, the highlight under real mouse input and while scrolling, and no running animation under reduced motion.
+- Captures: `screenshots/ui-signal/monitor-{graphite,porcelain,midnight,effects-off,narrow}.png` and `screenshots/wave/monitoring-*.png`.
+- Not checked: macOS and Linux in the running app, a machine with more than 24 cores, a full history window. No benchmark was run. `design-taste-frontend` is not available on this machine; the draft, this repository's design rules and `web-design-guidelines` were used.
+
 ## Resizing one block in a grid (2026-12-21)
 
 - Before: in a 2 × 2 tab the line between the rows was one divider, so a drag resized all four blocks, and its hover bar ran over 76% of the full width.
