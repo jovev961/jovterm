@@ -613,20 +613,48 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .monitor-widget [hidden] { display: none; }
 .monitor-detail { color: var(--muted); }
 .monitor-sections:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.monitor-sections { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); align-content: start; }
-.monitor-section { min-width: 0; padding: var(--s3); border-inline-end: 1px solid var(--edge); border-bottom: 1px solid var(--edge); }
-.monitor-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--s1); margin-bottom: var(--s2); }
-.monitor-heading h3 { margin: 0; font-size: var(--text-meta); font-weight: 600; }
+/* System Monitor cards (docs/plans/UI-PLAN.md, slice 13) stretch to fill the block. The lines between them are
+   shadows, so a background image still shows through. Each metric keeps its own tone wherever it sits. */
+.monitor-sections { flex: 1; min-height: 0; overflow: auto; display: flex; flex-wrap: wrap; }
+.monitor-section { --tone: var(--accent); flex: 1 1 200px; min-width: 0; min-height: 132px; display: flex; flex-direction: column; padding: 10px var(--s3) 0; overflow: hidden; box-shadow: 1px 0 var(--edge), 0 1px var(--edge); }
+.monitor-section[data-group="memory"] { --tone: var(--violet); }
+.monitor-section[data-group="disk"] { --tone: var(--ansi-yellow); }
+.monitor-section[data-group="network"] { --tone: var(--teal); }
+.monitor-section[data-group="gpu"] { --tone: var(--folder); }
+.monitor-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); min-height: 20px; }
+.monitor-heading h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--text-section); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
+.pane .monitor-widget .monitor-heading select { min-height: 20px; max-width: 60%; padding-block: 0; font-size: var(--text-section); }
+.monitor-bars { flex: none; display: flex; align-items: flex-end; gap: 2px; height: 14px; }
+.monitor-bars i { width: 3px; height: 100%; border-radius: 1px; background: color-mix(in srgb, var(--tone) 75%, transparent); transform: scaleY(var(--load, .08)); transform-origin: bottom; }
 .monitor-values { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); color: var(--muted); font-variant-numeric: tabular-nums; }
 .monitor-values span::before { content: ''; display: inline-block; width: 6px; height: 6px; background: var(--accent); margin-inline-end: 5px; vertical-align: 1px; }
 .monitor-values span:nth-child(2)::before { background: var(--muted); }
 .monitor-values strong { font-weight: 600; color: var(--fg); }
-.monitor-section svg { display: block; width: 100%; height: 48px; margin-top: var(--s2); border-block: 1px solid var(--edge); }
-.monitor-section svg line { stroke: var(--edge); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.monitor-section path { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.monitor-section path:last-child { stroke: var(--muted); stroke-dasharray: 3 2; }
+.monitor-section .monitor-values { display: block; margin-top: 2px; line-height: 1.2; }
+.monitor-section .monitor-values span::before { content: none; }
+.monitor-section .monitor-values strong { font-size: 24px; letter-spacing: -.01em; }
+.monitor-unit { white-space: pre; }
+.monitor-name { margin-inline-start: 3px; }
+.monitor-notes { display: flex; flex-wrap: wrap; gap: 0 var(--s3); color: var(--muted); font-size: var(--text-section); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.monitor-notes > :empty { display: none; }
+.monitor-second::before { content: ''; display: inline-block; width: 12px; margin-inline-end: 5px; border-top: 1.5px dashed var(--muted); vertical-align: 3px; }
+.monitor-chart { position: relative; flex: 1 1 44px; min-height: 44px; margin: 6px calc(-1 * var(--s3)) 0; }
+.monitor-plot { position: absolute; inset: 0 8px 0 0; overflow: hidden; }
+.monitor-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.monitor-plot path { fill: none; stroke: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.monitor-plot .monitor-area { fill: color-mix(in srgb, var(--tone) 16%, transparent); }
+.monitor-plot .monitor-line { stroke: var(--tone); }
+.monitor-plot .monitor-line-second { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 3; }
+/* As tall as the chart, so a percentage moves the dot by a share of the chart's height. */
+.monitor-head { position: absolute; inset: 0 8px 0 auto; width: 0; pointer-events: none; }
+.monitor-head i { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
+.monitor-cores { flex-basis: 100%; }
+@media (forced-colors: active) {
+  .monitor-section[data-group] { --tone: Highlight; border-inline-end: 1px solid; border-bottom: 1px solid; }
+  .monitor-bars i, .monitor-head i { forced-color-adjust: none; }
+  .monitor-plot .monitor-line-second { stroke: CanvasText; }
+}
 .monitor-detail { overflow-wrap: anywhere; font-size: var(--text-section); line-height: 1.5; font-variant-numeric: tabular-nums; }
-.monitor-section .monitor-detail:not(:empty) { margin-top: var(--s1); }
 .monitor-section progress { appearance: none; width: 25px; height: 4px; margin: 4px 3px 0 0; }
 .monitor-section progress::-webkit-progress-bar { background: var(--edge); }
 .monitor-section progress::-webkit-progress-value { background: var(--accent); }
@@ -2448,6 +2476,20 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   }
 }
 @keyframes launchpad-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+/* Monitoring (docs/plans/UI-PLAN.md, slice 13): the trace glows, the newest sample has a halo, and under Full
+   monitoring.js glides the chart to each new sample. Process Manager's row highlight glides under the pointer. */
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    .monitor-plot svg { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--tone) 55%, transparent)); }
+    .monitor-head i { left: -4px; top: -4px; width: 8px; height: 8px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 25%, transparent), 0 0 14px var(--tone); }
+    .process-block .process-viewport::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--glide-h, 0); translate: 0 var(--glide-y, 0); pointer-events: none; background: var(--hover); }
+    .process-block .process-row:hover:not([aria-selected="true"]) { background: transparent; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-fx="full"] .monitor-bars i { transition: transform 600ms var(--out); }
+    :root:not([data-fx="off"]) .process-viewport[data-glide]::before { transition: translate 220ms var(--spring); }
+  }
+}
 /* Command cards (docs/plans/UI-PLAN.md, slice 11): an overlay on the terminal's rows, drawn by
    terminal-cards.js. At Off and in forced colours it is not shown and the short command marks stay. The
    colours come from the terminal's own scheme, set on the layer. Only its buttons take the pointer. */

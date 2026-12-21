@@ -17,13 +17,19 @@ const processDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
 const metricConsumers = new Map();
 let removeMetricListener;
 
-function formatMetric(value, unit) {
-  if (!Number.isFinite(value)) return '—';
-  if (unit === '%' || unit === 'MHz' || unit === '°C') return metricNumber.format(value) + (unit === '%' ? '%' : ' ' + unit);
+// A value as its number and its unit, so a card can set the number large and the unit small.
+function metricParts(value, unit) {
+  if (!Number.isFinite(value)) return ['—', ''];
+  if (unit === '%' || unit === 'MHz' || unit === '°C') return [metricNumber.format(value), unit];
   const suffixes = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let index = 0;
   while (value >= 1024 && index < suffixes.length - 1) { value /= 1024; index++; }
-  return metricNumber.format(value) + ' ' + suffixes[index] + (unit === 'rate' ? '/s' : '');
+  return [metricNumber.format(value), suffixes[index] + (unit === 'rate' ? '/s' : '')];
+}
+
+function formatMetric(value, unit) {
+  const [number, suffix] = metricParts(value, unit);
+  return number + (suffix && suffix !== '%' ? ' ' : '') + suffix;
 }
 
 function registerMonitoringWidgets() {
@@ -160,21 +166,56 @@ function monitorFrame(environment, onConfigure, label) {
   };
 }
 
-function drawMonitorHistory(path, points, series, end, duration, scale) {
-  let data = '';
-  let connected = false;
+// A smooth curve through one unbroken run of samples. The tangents are limited (monotone cubic), so the
+// curve passes through every sample and never rises above or falls below its neighbours.
+function monitorCurve(run) {
+  const [first] = run;
+  let data = 'M' + first.x.toFixed(1) + ',' + first.y.toFixed(2);
+  if (run.length === 1) return data + 'h0.1';
+  const widths = run.slice(1).map((point, i) => point.x - run[i].x);
+  const slopes = widths.map((width, i) => (run[i + 1].y - run[i].y) / width);
+  const tangents = run.map((_, i) => {
+    if (i === 0) return slopes[0];
+    if (i === slopes.length) return slopes[i - 1];
+    const before = slopes[i - 1];
+    const after = slopes[i];
+    if (before * after <= 0) return 0;
+    const near = 2 * widths[i] + widths[i - 1];
+    const far = widths[i] + 2 * widths[i - 1];
+    return (near + far) / (near / before + far / after);
+  });
+  widths.forEach((width, i) => {
+    const from = run[i];
+    const to = run[i + 1];
+    data += 'C' + [
+      from.x + width / 3, from.y + tangents[i] * width / 3,
+      to.x - width / 3, to.y - tangents[i + 1] * width / 3, to.x, to.y,
+    ].map((value, j) => value.toFixed(j % 2 ? 2 : 1)).join(',');
+  });
+  return data;
+}
+
+// One series as SVG path data in a 1000 x 40 box that ends at `end`: the line, the area under it, and the
+// height of the newest sample (null when that sample has no value). A missing value or a pause breaks the line.
+function monitorTrace(points, series, end, duration, scale) {
+  const runs = [];
+  let run;
   let previousTime;
   for (const point of points) {
     const value = point.values[series];
-    if (!Number.isFinite(value)) { connected = false; continue; }
-    const x = Math.max(0, 1000 * (1 - (end - point.time) / duration));
-    const y = 38 - 34 * Math.max(0, Math.min(1, value / scale));
-    data += (connected && point.time - previousTime <= point.maxGap ? 'L' : 'M') + Math.round(x) + ',' + y.toFixed(1);
-    if (!connected) data += 'h0.1';
-    connected = true;
+    if (!Number.isFinite(value)) { run = undefined; continue; }
+    if (!run || point.time <= previousTime || point.time - previousTime > point.maxGap) runs.push(run = []);
+    run.push({
+      x: 1000 * (1 - (end - point.time) / duration),
+      y: 38 - 34 * Math.max(0, Math.min(1, value / scale)),
+    });
     previousTime = point.time;
   }
-  path.setAttribute('d', data);
+  return {
+    line: runs.map(monitorCurve).join(''),
+    area: runs.filter(item => item.length > 1).map(item => monitorCurve(item) + 'V40H' + item[0].x.toFixed(1) + 'Z').join(''),
+    head: run?.length ? run.at(-1).y : null,
+  };
 }
 
 function initializeSystemMonitor(environment) {
@@ -192,11 +233,15 @@ function initializeSystemMonitor(environment) {
   let selectedVolume = '';
   let visible = false;
   let renderFrame;
+  const dirty = new Set();
   const received = new Map();
+  // How far each field's chart moved with its newest sample, in milliseconds; the chart glides that far once.
+  const moved = new Map();
   const interrupted = new Set();
   frame.host.append(sections, frame.status);
   frame.panel.element.append(uiSetting('History', uiSelect('History length', historyOptions.map(seconds => [seconds, seconds / 60 + ' min']), config.history, value => {
     config.history = Number(value);
+    frame.setSummary(config.history / 60 + ' min history');
     scheduleDraw();
   })));
   const toggles = uiElement('fieldset', 'widget-setting-group');
@@ -215,23 +260,8 @@ function initializeSystemMonitor(environment) {
 
   function makeSection(group, label) {
     const section = uiElement('section', 'monitor-section');
-    const title = uiElement('h3', '', label);
+    section.dataset.group = group;
     const heading = uiElement('div', 'monitor-heading');
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 1000 40');
-    svg.setAttribute('preserveAspectRatio', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const x of [250, 500, 750]) {
-      const line = document.createElementNS(svg.namespaceURI, 'line');
-      line.setAttribute('x1', x);
-      line.setAttribute('x2', x);
-      line.setAttribute('y2', 40);
-      svg.append(line);
-    }
-    const paths = [0, 1].map(() => document.createElementNS(svg.namespaceURI, 'path'));
-    svg.append(...paths);
-    const values = uiElement('div', 'monitor-values');
-    const detail = uiElement('div', 'monitor-detail');
     const select = uiElement('select');
     select.setAttribute('aria-label', group === 'cores' ? 'Core history' : 'Disk history');
     select.addEventListener('change', () => {
@@ -239,16 +269,61 @@ function initializeSystemMonitor(environment) {
       if (group === 'disk') selectedVolume = select.value;
       scheduleDraw();
     });
-    heading.append(title);
+    const bars = uiElement('span', 'monitor-bars');
+    bars.setAttribute('aria-hidden', 'true');
+    heading.append(uiElement('h3', '', label));
     if (group === 'cores' || group === 'disk') heading.append(select);
-    section.append(heading, values, svg, detail);
-    return { section, svg, paths, values, detail, select };
+    if (group === 'cpu') heading.append(bars);
+    const values = uiElement('div', 'monitor-values');
+    const number = uiElement('strong');
+    const unit = uiElement('span', 'monitor-unit');
+    const name = uiElement('span', 'monitor-name');
+    values.append(number, unit, ' ', name);
+    const notes = uiElement('div', 'monitor-notes');
+    const second = uiElement('span', 'monitor-second');
+    const detail = uiElement('div', 'monitor-detail');
+    // The share of RAM explains the reading above it, so it comes before swap.
+    notes.append(...(group === 'memory' ? [detail, second] : [second, detail]));
+    // The plot clips the chart, so a new sample can glide in from the right; the dot stays outside the clip.
+    const chart = uiElement('div', 'monitor-chart');
+    chart.setAttribute('aria-hidden', 'true');
+    const plot = uiElement('div', 'monitor-plot');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 1000 40');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const [area, secondLine, line] = ['monitor-area', 'monitor-line-second', 'monitor-line'].map(className => {
+      const path = document.createElementNS(svg.namespaceURI, 'path');
+      path.setAttribute('class', className);
+      svg.append(path);
+      return path;
+    });
+    plot.append(svg);
+    const head = uiElement('div', 'monitor-head');
+    head.append(uiElement('i'));
+    chart.append(plot, head);
+    section.append(heading, values, notes, chart);
+    return { section, select, bars, number, unit, name, second, detail, chart, svg, area, line, secondLine, head, height: null, motion: [] };
+  }
+
+  function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  // Only Effects: Full moves the chart, and only for a new sample, so it is still between samples.
+  function glide(card, share, from) {
+    for (const animation of card.motion) animation.cancel();
+    card.motion = [];
+    if (!share || settings.effects !== 'full' || !matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches) return;
+    const timing = { duration: 600, easing: getComputedStyle(document.documentElement).getPropertyValue('--out').trim() || 'ease-out' };
+    card.motion.push(card.svg.animate([{ translate: share * 100 + '% 0' }, { translate: '0 0' }], timing));
+    if (from != null && card.height != null) card.motion.push(card.head.animate([{ translate: '0 ' + from + '%' }, { translate: '0 ' + card.height + '%' }], timing));
   }
 
   function updateSections() {
     for (const [, input] of checkboxes) input.disabled = input.checked && config.groups.length === 1;
     for (const [group, section] of sectionByGroup) {
       if (config.groups.includes(group)) continue;
+      glide(section);
       section.section.remove();
       sectionByGroup.delete(group);
       const field = monitorGroups[group][1];
@@ -281,76 +356,113 @@ function initializeSystemMonitor(environment) {
     return names.map((name, index) => [name, value?.rates[index], 'rate']);
   }
 
+  // The line under the reading: the second series, whose trace is the dashed one.
+  function secondText(series, value) {
+    if (!series) return '';
+    const [label, number, unit, total] = series;
+    return label + ' ' + formatMetric(number, unit) + (label === 'Swap' && value && Number.isFinite(total) ? ' of ' + formatMetric(total, 'bytes') : '');
+  }
+
+  function detailText(group, field, value, series) {
+    if (group === 'gpu' && latest.has(field) && value == null) return 'No GPU engine counters available';
+    if (group === 'memory' && value) return formatMetric(100 * value.used / value.total, '%') + ' of ' + formatMetric(value.total, 'bytes') + ' RAM';
+    if (group === 'disk' && value?.volumes.length) {
+      return value.volumes.map(volume => volume.mount + '  ' + formatMetric(volume.total - volume.free, 'bytes') + ' / ' + formatMetric(volume.total, 'bytes')).join(' · ');
+    }
+    // Rates compare two samples, so the first one after opening or resuming has no value yet.
+    if (!series.some(([, number]) => Number.isFinite(number))) return (received.get(field) || 0) > 1 ? 'Unavailable' : 'Collecting…';
+    return group === 'cpu' ? value.cores.length + (value.cores.length === 1 ? ' core' : ' cores') : '';
+  }
+
+  function drawCores(card, cores) {
+    if (cores && card.select.length !== cores.length) {
+      card.select.replaceChildren(...cores.map((_, i) => new Option('Core ' + (i + 1), i)));
+      card.select.value = selectedCore;
+    }
+    card.select.disabled = !cores?.length;
+    card.detail.classList.add('monitor-cores');
+    if (!cores) return;
+    card.detail.replaceChildren(...cores.map((load, index) => {
+      const meter = uiElement('progress');
+      meter.max = 100;
+      if (load != null) meter.value = load;
+      else meter.hidden = true;
+      const label = 'Core ' + (index + 1) + ' · ' + formatMetric(load, '%');
+      meter.setAttribute('aria-label', label);
+      meter.title = label;
+      return meter;
+    }));
+  }
+
+  // A small bar per core beside CPU; past 24 cores they would crowd the label, and CPU Cores shows them all.
+  function drawBars(card, cores = []) {
+    const loads = cores.length > 24 ? [] : cores;
+    while (card.bars.childElementCount > loads.length) card.bars.lastChild.remove();
+    while (card.bars.childElementCount < loads.length) card.bars.append(uiElement('i'));
+    loads.forEach((load, index) => card.bars.children[index].style.setProperty('--load', Math.max(8, load || 0) / 100));
+  }
+
+  function drawDiskChoices(card, volumes) {
+    const options = ['', ...volumes.map(volume => volume.mount)];
+    if (options.join('|') !== Array.from(card.select.options, option => option.value).join('|')) {
+      card.select.replaceChildren(...options.map(mount => new Option(mount ? mount + ' Capacity' : 'Throughput', mount)));
+    }
+    if (!options.includes(selectedVolume)) selectedVolume = '';
+    card.select.value = selectedVolume;
+    card.select.hidden = !volumes.length;
+  }
+
+  function drawChart(card, group, field, series) {
+    const duration = config.history * 1000;
+    // The chart ends at the newest sample. After a pause it ends now, until a fresh sample arrives.
+    const paused = interrupted.has(field);
+    const end = paused ? Date.now() : latest.get(field)?.time ?? Date.now();
+    const all = history.get(field) || [];
+    const first = all.findIndex(point => point.time >= end - duration);
+    // Two samples left of the window keep the left edge filled while the chart glides.
+    const points = first < 0 ? [] : all.slice(Math.max(0, first - 2)).map(point => ({
+      time: point.time, maxGap: point.maxGap, values: seriesFor(group, point.value).map(entry => entry[1]),
+    }));
+    const rateMax = Math.max(1, ...points.flatMap(point => point.values.filter(Number.isFinite)));
+    const traces = [0, 1].map(index => monitorTrace(points, index, end, duration, series[index]?.[3] || (group === 'hardware' ? Math.max(6000, rateMax) : rateMax)));
+    card.line.setAttribute('d', traces[0].line);
+    card.area.setAttribute('d', traces[0].area);
+    card.secondLine.setAttribute('d', traces[1].line);
+    card.svg.toggleAttribute('hidden', !traces[0].line && !traces[1].line);
+    const from = card.height;
+    card.height = paused || traces[0].head == null ? null : traces[0].head / 40 * 100;
+    card.head.hidden = card.height == null;
+    if (card.height != null) card.head.style.translate = '0 ' + card.height + '%';
+    glide(card, (moved.get(field) || 0) / duration, from);
+  }
+
   function draw() {
     renderFrame = undefined;
     if (!visible) return;
-    const duration = config.history * 1000;
-    const end = Date.now();
-    frame.setSummary(config.history / 60 + ' min history');
     for (const [group, card] of sectionByGroup) {
       const field = monitorGroups[group][1];
-      const sample = latest.get(field);
-      const value = sample?.value;
-      if (group === 'disk') {
-        const volumes = value?.volumes || [];
-        const options = ['', ...volumes.map(volume => volume.mount)];
-        if (options.join('|') !== Array.from(card.select.options, option => option.value).join('|')) {
-          card.select.replaceChildren(...options.map(mount => new Option(mount ? mount + ' Capacity' : 'Throughput', mount)));
-        }
-        if (!options.includes(selectedVolume)) selectedVolume = '';
-        card.select.value = selectedVolume;
-        card.select.hidden = !volumes.length;
-      }
+      if (!dirty.has(field)) continue;
+      const value = latest.get(field)?.value;
+      if (group === 'disk') drawDiskChoices(card, value?.volumes || []);
+      if (group === 'cpu') drawBars(card, value?.cores);
       const series = seriesFor(group, value);
-      card.values.replaceChildren(...series.map(([label, number, unit]) => {
-        const line = uiElement('span', '', label + ' ');
-        line.append(uiElement('strong', '', formatMetric(number, unit)));
-        return line;
-      }));
-      const cores = group === 'cores' ? value?.cores : null;
-      if (group === 'cores') {
-        if (cores && card.select.length !== cores.length) {
-          card.select.replaceChildren(...cores.map((_, i) => new Option('Core ' + (i + 1), i)));
-          card.select.value = selectedCore;
-        }
-        card.select.disabled = !cores?.length;
-      }
-      if (group === 'cores') card.detail.classList.add('monitor-cores');
-      if (cores) {
-        card.detail.replaceChildren(...cores.map((load, index) => {
-          const meter = uiElement('progress');
-          meter.max = 100;
-          if (load != null) meter.value = load;
-          else meter.hidden = true;
-          const label = 'Core ' + (index + 1) + ' · ' + formatMetric(load, '%');
-          meter.setAttribute('aria-label', label);
-          meter.title = label;
-          return meter;
-        }));
-      } else {
-        // Rates compare two samples, so the first one after opening or resuming has no value yet.
-        let detail = (received.get(field) || 0) > 1 ? 'Unavailable' : 'Collecting…';
-        if (series.some(([, number]) => Number.isFinite(number))) detail = '';
-        if (group === 'memory' && value) detail = formatMetric(value.total, 'bytes') + ' RAM · ' + formatMetric(value.swapTotal, 'bytes') + ' swap capacity';
-        if (group === 'disk' && value?.volumes.length) {
-          detail = value.volumes.map(volume => volume.mount + '  ' + formatMetric(volume.total - volume.free, 'bytes') + ' / ' + formatMetric(volume.total, 'bytes')).join(' · ');
-        }
-        if (group === 'gpu' && sample && value == null) detail = 'No GPU engine counters available';
-        card.detail.textContent = detail;
-      }
-      const points = (history.get(field) || []).filter(point => point.time >= end - duration).map(point => ({
-        time: point.time, maxGap: point.maxGap, values: seriesFor(group, point.value).map(entry => entry[1]),
-      }));
-      const rateMax = Math.max(1, ...points.flatMap(point => point.values.filter(Number.isFinite)));
-      card.svg.hidden = !points.some(point => point.values.some(Number.isFinite));
-      card.paths.forEach((path, index) => {
-        const scale = series[index]?.[3] || (group === 'hardware' ? Math.max(6000, rateMax) : rateMax);
-        drawMonitorHistory(path, points, index, end, duration, scale);
-      });
+      const [label, number, unit] = series[0];
+      const [figure, suffix] = metricParts(number, unit);
+      setText(card.number, figure);
+      setText(card.unit, suffix && suffix !== '%' ? ' ' + suffix : suffix);
+      setText(card.name, label);
+      setText(card.second, secondText(series[1], value));
+      if (group === 'cores') drawCores(card, value?.cores);
+      if (group !== 'cores' || !value?.cores) setText(card.detail, detailText(group, field, value, series));
+      drawChart(card, group, field, series);
     }
+    dirty.clear();
+    moved.clear();
   }
 
-  function scheduleDraw() {
+  // Redraws the cards that read these fields, or every card.
+  function scheduleDraw(fields = Object.values(monitorGroups).map(([, field]) => field)) {
+    for (const field of fields) dirty.add(field);
     if (visible && renderFrame == null) renderFrame = requestAnimationFrame(draw);
   }
 
@@ -363,12 +475,15 @@ function initializeSystemMonitor(environment) {
       if (!history.has(field)) history.set(field, []);
       const points = history.get(field);
       if (points.at(-1)?.time === sample.time) continue;
-      points.push({ ...sample, maxGap: interrupted.delete(field) ? 0 : Math.max(12000, config.interval * 2) });
+      const resumed = interrupted.delete(field);
+      if (points.length && !resumed) moved.set(field, Math.max(0, sample.time - points.at(-1).time));
+      points.push({ ...sample, maxGap: resumed ? 0 : Math.max(12000, config.interval * 2) });
       while (points.length > 900 || points[0].time < sample.time - 900000) points.shift();
     }
-    scheduleDraw();
+    scheduleDraw(keys);
   }, frame.setStatus);
 
+  frame.setSummary(config.history / 60 + ' min history');
   updateSections();
   return {
     resume() { visible = true; lease.resume(); scheduleDraw(); },
@@ -377,6 +492,8 @@ function initializeSystemMonitor(environment) {
       frame.panel.close();
       for (const field of history.keys()) interrupted.add(field);
       received.clear();
+      moved.clear();
+      for (const card of sectionByGroup.values()) glide(card);
       cancelAnimationFrame(renderFrame);
       renderFrame = undefined;
       lease.suspend();
@@ -478,6 +595,22 @@ function initializeProcessManager(environment) {
   let loaded = false;
   const pool = [];
   const headers = new Map();
+  let pointerY;
+
+  // With Effects on, one highlight sits behind the row under the pointer and glides to the next one
+  // (style.css). It is placed from the pointer, not from a row, because rows are reused while scrolling.
+  function placeHover(glide) {
+    const index = pointerY == null ? -1 : Math.floor((pointerY - viewport.getBoundingClientRect().top + viewport.scrollTop) / processRowHeight);
+    const shown = index >= 0 && index < ordered.length;
+    viewport.toggleAttribute('data-glide', glide && shown);
+    viewport.style.setProperty('--glide-h', shown ? processRowHeight + 'px' : '0px');
+    if (shown) viewport.style.setProperty('--glide-y', index * processRowHeight + 'px');
+  }
+
+  function clearHover() {
+    pointerY = undefined;
+    placeHover(false);
+  }
 
   for (const [field, label] of [['name', 'Process'], ['pid', 'PID'], ['cpu', 'CPU'], ['workingSet', 'RAM']]) {
     const cell = uiElement('div');
@@ -505,6 +638,7 @@ function initializeProcessManager(environment) {
     ordered = config.tree && !query && mode === 'all' ? processHierarchy(matching) : matching.map(row => ({ row, depth: 0 }));
     if (resetScroll) viewport.scrollTop = 0;
     canvas.style.height = ordered.length * processRowHeight + 'px';
+    if (pointerY != null) placeHover(false);
     table.setAttribute('aria-rowcount', ordered.length + 1);
     frame.setSummary(loaded ? ordered.length + ' of ' + rows.length : '');
     if (ordered.length) empty.hide();
@@ -614,7 +748,16 @@ function initializeProcessManager(environment) {
   }
 
   const observer = new ResizeObserver(([entry]) => { viewportHeight = entry.contentRect.height; schedule(); });
-  viewport.addEventListener('scroll', schedule, { passive: true });
+  viewport.addEventListener('scroll', () => {
+    if (pointerY != null) placeHover(false);
+    schedule();
+  }, { passive: true });
+  viewport.addEventListener('pointermove', event => {
+    const entered = pointerY == null;
+    pointerY = event.clientY;
+    placeHover(!entered);
+  });
+  viewport.addEventListener('pointerleave', clearHover);
   table.addEventListener('keydown', event => {
     if (event.target !== table) return;
     const current = ordered.findIndex(({ row }) => processIdentity(row) === selected);
@@ -645,6 +788,7 @@ function initializeProcessManager(environment) {
       visible = false;
       frame.panel.close();
       observer.disconnect();
+      clearHover();
       cancelAnimationFrame(pending);
       pending = undefined;
       lease.suspend();
@@ -654,3 +798,5 @@ function initializeProcessManager(environment) {
     serialize: () => config,
   };
 }
+
+if (typeof module !== 'undefined') module.exports = { metricParts, formatMetric, monitorTrace };

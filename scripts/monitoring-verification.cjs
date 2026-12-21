@@ -77,6 +77,41 @@ require.cache[modulePath].exports = options => {
         console.log('Monitor readings', await js('Array.from(monitorPane.querySelectorAll(".monitor-section")).map(section => [section.querySelector("h3").textContent, section.querySelector(".monitor-values").textContent, section.querySelector(".monitor-detail").textContent])'));
         assert.deepEqual(await js('workspaceWidgets.get(monitorPane).serialize().config.groups'), ['cpu', 'cores', 'hardware', 'memory', 'disk', 'network', 'gpu']);
         assert.equal(await js('workspaceWidgets.get(monitorPane).serialize().config.history'), 60);
+        // Cards: the reading beside its unit, the area and line, and the dot on the newest sample.
+        await until(() => js('monitorPane.querySelector(\'[data-group="cpu"] .monitor-area\').getAttribute("d")'));
+        const card = await js(`(() => {
+          const cpu = monitorPane.querySelector('[data-group="cpu"]');
+          const plot = cpu.querySelector('.monitor-plot').getBoundingClientRect();
+          const dot = cpu.querySelector('.monitor-head i').getBoundingClientRect();
+          return { value: cpu.querySelector('.monitor-values').textContent, line: cpu.querySelector('.monitor-line').getAttribute('d'),
+            bars: cpu.querySelectorAll('.monitor-bars i').length, inside: dot.left + dot.width / 2 - plot.right,
+            below: dot.top + dot.height / 2 >= plot.top && dot.top + dot.height / 2 <= plot.bottom, fill: cpu.parentElement.scrollHeight >= cpu.parentElement.clientHeight };
+        })()`);
+        assert.match(card.value, /^[\d.,]+% Utilization$/);
+        assert.match(card.line, /^M/);
+        assert.equal(card.bars, os.cpus().length > 24 ? 0 : os.cpus().length);
+        assert.ok(Math.abs(card.inside) <= 1 && card.below && card.fill, JSON.stringify(card));
+        // A new sample glides once and the chart is still afterwards; Effects: Off never moves it.
+        const moving = `monitorPane.querySelector('.monitor-sections').getAnimations({ subtree: true }).filter(item => !(item instanceof CSSTransition)).length`;
+        await js(`settings.effects = 'full'; applySettings()`);
+        await until(() => js(moving + ' > 0'));
+        await until(() => js(moving + ' === 0'), 3000);
+        await js(`settings.effects = 'off'; applySettings()`);
+        await wait(700);
+        for (let i = 0; i < 50; i++) {
+          assert.equal(await js(moving), 0);
+          await wait(50);
+        }
+        await js(`settings.effects = 'full'; applySettings()`);
+        // Process Manager: one highlight follows the pointer from row to row and leaves with it.
+        const hover = async (type, row) => js(`(() => {
+          const view = processPane.querySelector('.process-viewport');
+          view.dispatchEvent(new PointerEvent('${type}', { clientY: view.getBoundingClientRect().top + ${row} * 28 + 14 }));
+          return [view.style.getPropertyValue('--glide-y'), view.style.getPropertyValue('--glide-h'), view.hasAttribute('data-glide')];
+        })()`);
+        assert.deepEqual(await hover('pointermove', 1), ['28px', '28px', false]);
+        assert.deepEqual(await hover('pointermove', 3), ['84px', '28px', true]);
+        assert.equal((await hover('pointerleave', 3))[1], '0px');
         await js(`(() => {
           const disk = monitorPane.querySelector('select[aria-label="Disk history"]');
           if (disk.options.length < 2) return;
@@ -85,7 +120,7 @@ require.cache[modulePath].exports = options => {
         })()`);
         await until(() => js(`(() => {
           const disk = monitorPane.querySelector('select[aria-label="Disk history"]');
-          return disk.options.length < 2 || (disk.closest('section').textContent.includes('Used') && disk.closest('section').querySelector('path').getAttribute('d'));
+          return disk.options.length < 2 || (disk.closest('section').textContent.includes('Used') && disk.closest('section').querySelector('.monitor-line').getAttribute('d'));
         })()`));
         await js(`(() => {
           const disk = monitorPane.querySelector('select[aria-label="Disk history"]');
@@ -126,7 +161,23 @@ require.cache[modulePath].exports = options => {
             await fs.writeFile(path.join(repo, 'screenshots', 'wave', 'monitoring-' + theme + '-' + size + '.png'), image.toPNG());
           }
         }
+        // Effects: Off keeps the cards without the light, and a narrow block stacks them.
+        const shot = async name => {
+          await wait(900);
+          await fs.writeFile(path.join(repo, 'screenshots', 'ui-signal', name + '.png'), (await win.capturePage()).toPNG());
+        };
+        await js(`settings.theme = 'dark'; settings.effects = 'off'; applySettings()`);
+        win.setSize(1200, 800);
+        await shot('monitor-effects-off');
+        await js(`settings.effects = 'full'; applySettings()`);
+        win.setSize(660, 700);
+        await shot('monitor-narrow');
+        win.setSize(1200, 800);
         await js('setMaximized(active, monitorPane)');
+        for (const [theme, name] of [['dark', 'graphite'], ['light', 'porcelain'], ['midnight', 'midnight']]) {
+          await js(`settings.theme = '${theme}'; applySettings()`);
+          await shot('monitor-' + name);
+        }
         await until(() => collector.stats().leases === 1);
         assert.equal(helper.pid(), firstHelper);
         win.minimize();
