@@ -84,7 +84,7 @@ The app is ad-hoc signed and not notarized (JovTerm has no Apple Developer ID). 
 xattr -dr com.apple.quarantine /Applications/JovTerm.app
 ```
 
-or open it, and when macOS refuses, choose **Open Anyway** in System Settings › Privacy & Security. The installed app keeps its data in `~/Library/Application Support/jovterm`, and `npm start` in `~/Library/Application Support/jovterm-dev`. Settings → Phone shares chosen terminals with your iPhone or iPad through Tailscale (see [docs/plans/IOS-PLAN.md](docs/plans/IOS-PLAN.md)). System Monitor, Process Manager and the Network block read this Mac without root; CPU temperature and GPU load are not available (see [docs/plans/MACOS-PLAN.md](docs/plans/MACOS-PLAN.md)).
+or open it, and when macOS refuses, choose **Open Anyway** in System Settings › Privacy & Security. The installed app keeps its data in `~/Library/Application Support/jovterm`, and `npm start` in `~/Library/Application Support/jovterm-dev`. Settings → Phone shares chosen terminals with your iPhone or iPad through Tailscale (see [docs/plans/IOS-PLAN.md](docs/plans/IOS-PLAN.md)), and **Show terminals in Dockly** lists your terminals on a [Dockly](https://github.com/Dharma-09/dockly) desk phone, where a tap brings one to the front; Dockly never sees terminal output (see [docs/plans/DOCKLY-PLAN.md](docs/plans/DOCKLY-PLAN.md)). System Monitor, Process Manager and the Network block read this Mac without root; CPU temperature and GPU load are not available (see [docs/plans/MACOS-PLAN.md](docs/plans/MACOS-PLAN.md)).
 
 ## Release an update
 
