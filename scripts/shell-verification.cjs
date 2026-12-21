@@ -299,6 +299,69 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         await js('closeTab(active)');
         await wait(300);
 
+        // In a 2 x 2 grid a drag moves only the piece of the line beside the pointer; Shift moves the whole line.
+        await js(`addTab(); splitActive('vertical'); window.gridTab = active; window.grid = [...active.page.querySelectorAll('.pane')];
+          focusPane(active, grid[0]); splitActive('horizontal'); grid.push(active.current);
+          focusPane(active, grid[1]); splitActive('horizontal'); grid.push(active.current);
+          window.gridSessions = grid.map(pane => terminals.get(pane.dataset.id)); void 0`);
+        await until('gridSessions.every(session => session.state === "running")');
+        await until(`!document.getAnimations().some(animation => animation.id === 'morph')`);
+        // grid: top left, bottom left, top right, bottom right.
+        const heights = () => js('grid.map(pane => pane.offsetHeight)');
+        const line = pane => js(`(() => { const box = grid[${pane}].getBoundingClientRect(), gap = active.page.querySelector('.vertical > .divider').offsetHeight;
+          return { x: Math.round(box.x + box.width / 2), y: Math.round(box.bottom + gap / 2) }; })()`);
+        const mouse = (type, point, modifiers = []) => win.webContents.sendInputEvent({ type, ...point, button: 'left', clickCount: type === 'mouseMove' ? 0 : 1, modifiers });
+        const mark = () => js(`(() => { const box = document.querySelector('.divider:is(:hover, [data-drag]) > .divider-mark')?.getBoundingClientRect(); return box && [Math.round(box.x), Math.round(box.width)]; })()`);
+        const pull = async (pane, dy, modifiers = [], name) => {
+          const from = await line(pane);
+          mouse('mouseMove', from, modifiers);
+          await wait(200);
+          const hovered = await mark();
+          if (name) await shot(name + '-hover');
+          mouse('mouseDown', from, modifiers);
+          mouse('mouseMove', { x: from.x, y: from.y + Math.sign(dy) * 4 }, [...modifiers, 'leftButtonDown']);
+          mouse('mouseMove', { x: from.x, y: from.y + dy }, [...modifiers, 'leftButtonDown']);
+          await wait(250);
+          if (name) await shot(name + '-drag');
+          mouse('mouseUp', { x: from.x, y: from.y + dy }, modifiers);
+          await wait(200);
+          return hovered;
+        };
+        const near = (actual, expected) => assert.ok(actual.every((value, index) => Math.abs(value - expected[index]) <= 2), JSON.stringify([actual, expected]));
+        const even = await heights();
+        const [leftBox, pageWidth] = await js('(() => { const box = grid[0].getBoundingClientRect(); return [[Math.round(box.x), Math.round(box.width)], active.page.firstElementChild.offsetWidth]; })()');
+        near(await pull(0, 90, [], 'split-piece-dark'), leftBox);
+        near(await heights(), [even[0] + 90, even[1] - 90, even[2], even[3]]);
+        assert.equal(await js('grid.every((pane, index) => active.page.contains(pane) && terminals.get(pane.dataset.id) === gridSessions[index] && gridSessions[index].state === "running")'), true);
+        // Near its neighbour the edge snaps level again, and Shift then moves both.
+        await pull(0, -86);
+        near(await heights(), even);
+        const wide = await pull(2, -60, ['shift'], 'split-line-dark');
+        assert.ok(Math.abs(wide[1] - pageWidth) <= 2, JSON.stringify([wide, pageWidth]));
+        near(await heights(), [even[0] - 60, even[1] + 60, even[2] - 60, even[3] + 60]);
+        // A click changes nothing, and the arrow keys move the piece beside the active block.
+        const layout = () => js('JSON.stringify(captureLayout(active.page.firstElementChild))');
+        const still = await layout();
+        const spot = await line(0);
+        mouse('mouseDown', spot);
+        mouse('mouseUp', spot);
+        assert.equal(await layout(), still);
+        await js(`focusPane(active, grid[1]); active.page.querySelector('.vertical > .divider').focus(); void 0`);
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+        await wait(150);
+        const stepped = await heights();
+        assert.ok(stepped[0] > even[0] - 50 && Math.abs(stepped[2] - even[2] + 60) <= 2 && await js('document.activeElement.matches(".divider")'), JSON.stringify([even, stepped]));
+        for (const theme of ['light', 'midnight']) {
+          await js(`settings.theme = '${theme}'; applySettings()`);
+          await pull(0, 30, [], 'split-piece-' + theme);
+        }
+        await js('settings.theme = "dark"; applySettings()');
+        const kept = JSON.parse(await layout());
+        assert.deepEqual(await js(`normalizeWorkspace({ version: workspaceVersion, layout: [{ root: ${JSON.stringify(kept)} }] })[0].root.orientation`), kept.orientation);
+        await js('closeTab(active)');
+        await wait(300);
+
         // Magnify must not resize the shells behind it, whichever side of a split it came from. Boxes are read
         // once the layout morph has finished gliding the block.
         const settled = () => until(`!document.getAnimations().some(animation => animation.id === 'morph')`);

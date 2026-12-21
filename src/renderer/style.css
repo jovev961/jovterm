@@ -155,11 +155,20 @@ button .icon { pointer-events: none; }
 .sidebar-row[aria-current="true"] { color: var(--fg); font-weight: 600; background: var(--selected); }
 .sidebar-row small { margin-left: auto; color: var(--muted); white-space: nowrap; }
 .empty { color: var(--muted); margin: var(--s2) var(--s1); line-height: 1.5; overflow-wrap: anywhere; }
-.divider { position: relative; cursor: col-resize; touch-action: none; }
-.divider::after { content: ""; position: absolute; inset: 12% 1px; border-radius: 2px; }
-.divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+/* The gap is the resize handle, and it reaches 2 px over the blocks on both sides. The mark covers only the
+   piece of the line that would move (--from, --length, set by splits.js): a line that fades at both ends and
+   a grip in its middle. */
+.divider { position: relative; z-index: 1; cursor: col-resize; touch-action: none; --mark: color-mix(in srgb, var(--accent) 72%, transparent); }
+.divider::after { content: ""; position: absolute; inset: 0 -2px; }
 .divider:focus-visible { outline: none; }
-.vertical > .divider::after { inset: 1px 12%; }
+.divider:is(:focus-visible, :active, [data-drag]) { --mark: var(--accent); }
+.divider-mark { position: absolute; left: calc(50% - 1px); top: var(--from, 0); width: 2px; height: var(--length, 100%); pointer-events: none; opacity: 0; background: linear-gradient(transparent, var(--mark) 30% 70%, transparent); }
+.divider-mark::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: min(36px, 60%); translate: -50% -50%; border-radius: 2px; background: var(--mark); }
+.divider:is(:hover, :focus-visible, :active, [data-drag]) > .divider-mark { opacity: 1; }
+.vertical > .divider::after { inset: -2px 0; }
+.vertical > .divider > .divider-mark { left: var(--from, 0); top: calc(50% - 1px); width: var(--length, 100%); height: 2px; background: linear-gradient(90deg, transparent, var(--mark) 30% 70%, transparent); }
+.vertical > .divider > .divider-mark::after { width: min(36px, 60%); height: 4px; }
+@media (prefers-reduced-motion: no-preference) { .divider-mark { transition: opacity 120ms ease-out; } }
 #workspace, .page, .pane { display: flex; flex: 1; min-width: 0; min-height: 0; }
 /* The split sizes its own tracks. A child that is also a split has its own --ratio and must not read it here. */
 .split { display: grid; flex: 1; min-width: 0; min-height: 0; grid-template: minmax(0, 1fr) / var(--ratio, 50%) var(--gap) minmax(0, 1fr); }
@@ -520,6 +529,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 }
 @media (forced-colors: active) {
   .pane.active { border-color: Highlight; }
+  .divider > .divider-mark, .divider-mark::after { forced-color-adjust: none; background: Highlight; }
   .pane[data-broadcast] > .pane-bar { box-shadow: none; border-top: 2px solid Highlight; }
   :is(.space-tab, .tab-label):has([aria-selected="true"])::before { border: 2px solid Highlight; }
   :is(.space-tab, .tab-label)[data-drag-over]::after { forced-color-adjust: none; background: Highlight; }
@@ -2185,7 +2195,6 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
     --gap: 7px; --block-radius: 10px;
     .pane { --glow: 0 0 0 0 transparent; box-shadow: var(--block-shadow), var(--glow); }
     .pane:not(.active, :hover, :focus-within) > .pane-bar > .pane-actions { opacity: .45; }
-    .divider:is(:hover, :focus-visible, :active)::after { box-shadow: 0 0 10px var(--accent); }
     /* One pill per tab row, placed by motion.js behind the selected item; the item's own fill steps aside. */
     :is(#space-tabs, #tabs)::before { content: ""; position: absolute; left: 0; top: 50%; width: var(--pill-w, 0); height: 28px; margin-top: -14px; translate: var(--pill-x, 0) 0; border-radius: 7px; pointer-events: none; background: color-mix(in srgb, var(--pill-rule, var(--accent)) 15%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill-rule, var(--accent)) 26%, transparent), inset 0 1px 0 color-mix(in srgb, var(--fg) 8%, transparent); }
     :is(.space-tab, .tab-label):has([aria-selected="true"])::before { background: transparent; }
