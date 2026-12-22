@@ -1,17 +1,17 @@
 # iOS plan: shared terminals on iPhone and iPad
 
-ROADMAP item 7. Electron does not run on iOS, so the desktop app stays the host and the phone is a client. Update the status table as steps land.
+ROADMAP item 7. Electron does not run on iOS, so the desktop app stays the host and the phone is a client. Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file; update the status table as steps land.
 
 ## Status
 
 | Step | Scope | Status |
 | --- | --- | --- |
-| A1 | Share service on 127.0.0.1, published by Tailscale Serve on the tailnet (HTTPS 8443) | Done; Tailscale path unit tested against a scripted CLI, not yet against a real tailnet |
+| A1 | Share service on 127.0.0.1, published by Tailscale Serve on the tailnet (HTTPS 8443) | Done; Tailscale path unit tested against a scripted CLI, not yet against a real tailnet (#71) |
 | A2 | Pairing (QR code, one-time code, device cookie), revoke, owner-only Tailscale identity | Done |
 | A3 | Share per terminal from its header: Not shared, Read only, Can type | Done |
-| A4 | Phone page: list, live terminal, snapshot on open and reconnect, key row, Home Screen | Done; checked in a phone-sized Electron window, not yet in Safari on an iPhone |
+| A4 | Phone page: list, live terminal, snapshot on open and reconnect, key row, Home Screen | Done; checked in a phone-sized Electron window, not yet in Safari on an iPhone (#71) |
 | A5 | Verification: unit tests, `npm run verify:share`, captures | Done |
-| B | Native iOS app (SwiftUI + SwiftTerm), push notifications for attention events | Not started; needs an Apple Developer account and the owner's sign-off (adds Swift to the repository) |
+| B | Native iOS app (SwiftUI + SwiftTerm), push notifications for attention events | #73; needs an Apple Developer account and the owner's sign-off (adds Swift to the repository) |
 
 ## What landed (December 2026)
 
@@ -24,9 +24,9 @@ ROADMAP item 7. Electron does not run on iOS, so the desktop app stays the host 
 
 ## Remaining
 
-- Run against a real tailnet with an iPhone in Safari (needs Tailscale on the Mac and the phone, MagicDNS and HTTPS certificates on in the Tailscale admin console).
-- Optional: remember paired devices across restarts (hashed secrets in the profile), a setting for the port.
-- Phase B as above.
+- #71: run against a real tailnet with an iPhone in Safari (needs Tailscale on the Mac and the phone, MagicDNS and HTTPS certificates on in the Tailscale admin console).
+- #72: optional: remember paired devices across restarts (hashed secrets in the profile), a setting for the port.
+- #73: phase B as above.
 
 ## Trying it with an iPhone
 

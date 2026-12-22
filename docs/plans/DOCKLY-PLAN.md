@@ -1,6 +1,6 @@
 # Dockly plan: JovTerm terminals on a Dockly desk phone
 
-[Dockly](https://github.com/Dharma-09/dockly) turns an old phone into a desk dashboard for the computer it runs on (Windows, macOS, Linux; a Python agent plus a phone page). The owner keeps a fork with a JovTerm card. This plan covers JovTerm's side, the **Dockly link**, and records the Dockly side so the two stay in step. Update the status table as steps land.
+[Dockly](https://github.com/Dharma-09/dockly) turns an old phone into a desk dashboard for the computer it runs on (Windows, macOS, Linux; a Python agent plus a phone page). The owner keeps a fork with a JovTerm card. This plan covers JovTerm's side, the **Dockly link**, and records the Dockly side so the two stay in step. Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file; update the status table as steps land.
 
 ## Status
 
@@ -9,13 +9,13 @@
 | D1 | `src/main/dockly-link.js`: server on 127.0.0.1 (system-chosen port), token, `dockly-link.json`, state and focus routes, settings kept between launches | Done; unit tested (`tests/dockly-link.test.cjs`) |
 | D2 | Renderer `core/dockly.js`: answers `dockly:ask` from terminals, run lights and attention; `dockly:focus` reveals the block; Settings → Phone → Dockly | Done; checked on macOS with a temporary profile |
 | D3 | Dockly fork: `agent/dockly/jovterm.py`, `POST /api/jovterm/focus/<id>`, the JovTerm card (`panel/jovterm.js`) | Done in the fork (branch `jovterm-integration`), tests in `tests/test_jovterm.py` |
-| D4 | Checked on Windows and Linux | Not yet: the paths are by `app.getPath('userData')` and `path.join` and the Dockly side reads `%APPDATA%`, `~/Library/Application Support` and `$XDG_CONFIG_HOME`, but no run has been made there |
+| D4 | Checked on Windows and Linux | Windows done with D6 to D8; Linux: #74. The paths are by `app.getPath('userData')` and `path.join` and the Dockly side reads `%APPDATA%`, `~/Library/Application Support` and `$XDG_CONFIG_HOME`, but no run has been made on Linux |
 | D5 | Attention badges per workspace on the card | Done with D6 to D9 |
 | D6 | Claude block (`core/claude.js`, `src/main/claude-launch.js`): interactive `claude` in a JovTerm tab of a project or open workspace, from the palette, the project menu, the launchpad and Dockly; Resume continues the same conversation | Done; unit tested (`tests/claude-launch.test.cjs`), checked on Windows with a temporary profile |
 | D7 | Terminals view: kind, Claude session, run time, Run again, pid (from main) in `/v1/state`; `GET /v1/terminal/<id>/tail` behind **Let Dockly read the last lines**; `POST /v1/terminal/<id>/restart` and `POST /v1/claude` behind **Let Dockly start Claude and restart terminals** | Done; unit tested, checked on Windows |
 | D8 | Bookmarks (`core/bookmarks.js`): name, web address, optional project; listed in `/v1/state`, `POST /v1/bookmark/<id>/open` | Done; checked on Windows |
 | D9 | Dockly fork: detail view with filters, last lines, Run again, Claude launcher, bookmarks, Claude sessions matched to their JovTerm terminal (by session id, else by process ancestry), Open on PC lands on the JovTerm block | Done in the fork (branch `jovterm-integration`), tests in `tests/test_jovterm.py` |
-| D10 | Optional: a "new terminal in folder" action | Not started; each new action needs its own narrow route and a review of what a phone may do |
+| D10 | Optional: a "new terminal in folder" action | #75; each new action needs its own narrow route and a review of what a phone may do |
 
 ## What landed (December 2026)
 

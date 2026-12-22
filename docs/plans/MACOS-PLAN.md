@@ -1,6 +1,6 @@
 # macOS port plan
 
-JovTerm was built on Windows. This file tracks the macOS port: what tied it to Windows, what has landed, and what remains. Update the status table as steps land.
+JovTerm was built on Windows. This file tracks the macOS port: what tied it to Windows and what has landed. Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file; update the status table as steps land.
 
 ## Status
 
@@ -12,8 +12,8 @@ JovTerm was built on Windows. This file tracks the macOS port: what tied it to W
 | 4 | Process control, Git cancel and tool lookup | Done |
 | 5 | Monitoring collector for macOS (System Monitor, Process Manager, Network) | Done; CPU temperature and GPU load need root and show as unavailable |
 | 6 | Shell profiles, SSH and directory tracking | Done |
-| 7 | Packaging and updates (unsigned: ad-hoc signature, no notarization) | Done; end-to-end update awaits two published releases |
-| 8 | Verification harnesses and screenshots on macOS | Partial: unit tests, `verify:git`, `capture:macos`; `verify:shell`, `verify:widgets`, `verify:monitoring` and the benchmark are still Windows-only |
+| 7 | Packaging and updates (unsigned: ad-hoc signature, no notarization) | Done; end-to-end update check: #70 |
+| 8 | Verification harnesses and screenshots on macOS | Partial: unit tests, `verify:git`, `capture:macos`; `verify:shell`, `verify:widgets`, `verify:monitoring` and the benchmark are still Windows-only (#68) |
 
 ## What landed (December 2026)
 
@@ -30,11 +30,12 @@ JovTerm was built on Windows. This file tracks the macOS port: what tied it to W
 
 ## Remaining
 
-- Serial block on macOS: a bridge for `/dev/cu.*` ports (the PowerShell bridge is Windows-only).
-- Monitoring: CPU temperature and GPU load (they need root through `powermetrics`, or a private framework).
-- Step 8: port `verify:shell`, `verify:widgets` and the benchmark (process-tree memory through `ps`) to macOS.
-- Intel Macs: add `x64` (or `universal`) to the mac target if needed.
-- Linux: tracked in `LINUX-PLAN.md`.
+- #66: Serial block on macOS: a bridge for `/dev/cu.*` ports (the PowerShell bridge is Windows-only).
+- #67: Monitoring: CPU temperature and GPU load (they need root through `powermetrics`, or a private framework).
+- #68: Step 8: port `verify:shell`, `verify:widgets` and the benchmark (process-tree memory through `ps`) to macOS.
+- #69: Intel Macs: add `x64` (or `universal`) to the mac target if needed.
+- #70: check an update between two published releases.
+- Linux: see `LINUX-PLAN.md`.
 
 ## Windows-specific code to adapt
 

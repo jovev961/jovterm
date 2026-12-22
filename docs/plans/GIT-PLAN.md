@@ -1,6 +1,6 @@
 # Git integration plan
 
-JovTerm's Git integration follows IntelliJ's Git tooling: a Commit window first, then update, branches, log, conflicts and the rest, delivered as independently verifiable slices. This file records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
+JovTerm's Git integration follows IntelliJ's Git tooling: a Commit window first, then update, branches, log, conflicts and the rest, delivered as independently verifiable slices. Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file; it records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
 
 ## Decisions
 
@@ -28,7 +28,7 @@ JovTerm's Git integration follows IntelliJ's Git tooling: a Commit window first,
 | Phase 13 | Interactive rebase and Undo Commit | Done |
 | Phase 14 | Tags, remotes and setup | Done |
 | Phase 15 | Multiple repositories and changelists | Done |
-| Phase 16 | SSH context (core slice) | Done |
+| Phase 16 | SSH context (core slice) | Done; remaining local-only actions: #76 |
 
 ## Commit window
 
@@ -156,5 +156,5 @@ The widget gains top-level views **Commit | Log | Branches** as a segmented cont
 ## Resuming
 
 1. Read `AGENTS.md`, `CLAUDE.md`, `../DESIGN.md`, then this file and the Git sections of `../ARCHITECTURE.md`.
-2. Start the next step in the Status table. Code lives in `src/main/git.js`, `git-widget.js` (repositories and changelists too), `git-push.js`, `git-branches.js`, `git-log.js`, `git-graph.js`, `git-stash.js`, `git-rebase.js`, `git-diff.js`, `git-diff-view.js`, `git-merge-view.js` and `src/renderer/style.css` (Git and diff tokens).
+2. Pick an open issue labelled `area:git`. Code lives in `src/main/git.js`, `git-widget.js` (repositories and changelists too), `git-push.js`, `git-branches.js`, `git-log.js`, `git-graph.js`, `git-stash.js`, `git-rebase.js`, `git-diff.js`, `git-diff-view.js`, `git-merge-view.js` and `src/renderer/style.css` (Git and diff tokens).
 3. Verify with `npm run check`, `npm test` and `npm run verify:git`; inspect `screenshots/git/`; update this table and the docs.
