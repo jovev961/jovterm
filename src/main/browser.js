@@ -53,25 +53,24 @@ function primaryHeld(input, platform) {
   return platform === 'darwin' ? Boolean(input.meta) && !input.control : Boolean(input.control) && !input.meta;
 }
 
-// The chord to hand to the window, or null. Besides the app's own, the app modifier with L goes to the block's
-// address field and with F to its find row.
+// The keys that act on the page itself, as chord → command: history and reload.
+const pageCommands = ['back', 'forward', 'reload'];
+function pageKeyMap(values) {
+  if (!values || typeof values !== 'object' || Array.isArray(values)) return new Map();
+  return new Map(Object.entries(values).slice(0, 20).filter(([chord, command]) => chord.length <= 60 && chordText.test(chord) && pageCommands.includes(command)));
+}
+
+// The chord to hand to the window, or null: the app's own and the block's address, find and full-screen keys.
 function forwardedKey(input, chords, platform = process.platform) {
   if (input?.type !== 'keyDown') return null;
   const chord = inputChord(input, platform);
-  return chord && (chords.has(chord) || chord === 'Mod+KeyL' || chord === 'Mod+KeyF') ? chord : null;
+  return chord && chords.has(chord) ? chord : null;
 }
 
-// The usual browser keys inside the page: Alt+Left and Alt+Right for history, F5 and the app modifier with R to
-// reload (Ctrl+R, or Cmd+R on macOS).
-function pageKey(input, platform = process.platform) {
+// The command for a key pressed inside the page, or null.
+function pageKey(input, keys, platform = process.platform) {
   if (input?.type !== 'keyDown') return null;
-  const plain = !input.control && !input.meta && !input.shift;
-  if (input.alt && plain && input.code === 'ArrowLeft') return 'back';
-  if (input.alt && plain && input.code === 'ArrowRight') return 'forward';
-  if (input.alt || input.shift) return null;
-  if (input.code === 'F5' && !input.control && !input.meta) return 'reload';
-  if (input.code === 'KeyR' && primaryHeld(input, platform)) return 'reload';
-  return null;
+  return keys.get(inputChord(input, platform)) || null;
 }
 
 function plainEscape(input) {
@@ -116,6 +115,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
   const downloads = new Map();
   let enabled = false;
   let appChords = new Set();
+  let pageKeys = new Map();
   let hardened;
   // One download's save dialog at a time; a page cannot stack them.
   let choosing = false;
@@ -409,7 +409,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
         send('browser:key', id, chord);
         return;
       }
-      const action = pageKey(input);
+      const action = pageKey(input, pageKeys);
       if (!action) return;
       event.preventDefault();
       run(entry, action);
@@ -418,7 +418,7 @@ function registerBrowser({ handle, send, getWindow, createView, getSession, open
     return true;
   });
 
-  handle('browser:shortcuts', chords => { appChords = chordSet(chords); });
+  handle('browser:shortcuts', (chords, keys) => { appChords = chordSet(chords); pageKeys = pageKeyMap(keys); });
 
   handle('browser:navigate', (id, url) => {
     const entry = views.get(id);
@@ -525,6 +525,7 @@ module.exports.webUrl = webUrl;
 module.exports.forwardedKey = forwardedKey;
 module.exports.chordSet = chordSet;
 module.exports.pageKey = pageKey;
+module.exports.pageKeyMap = pageKeyMap;
 module.exports.bounds = bounds;
 module.exports.partition = partition;
 module.exports.popupTitle = popupTitle;

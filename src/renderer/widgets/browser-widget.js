@@ -127,9 +127,9 @@ function initializeBrowser({ pane, record, tab }) {
   const state = widgetState();
 
   // Header: history, reload and the address beside the title.
-  const backButton = toolButton('back', 'Back (Alt+Left)', () => command('back'));
-  const forwardButton = toolButton('forward', 'Forward (Alt+Right)', () => command('forward'));
-  const reloadButton = toolButton('refresh', 'Reload (F5)', () => (page.loading ? command('stop') : reload()));
+  const backButton = keyed(toolButton('back', 'Back', () => command('back')), 'browser.back');
+  const forwardButton = keyed(toolButton('forward', 'Forward', () => command('forward')), 'browser.forward');
+  const reloadButton = toolButton('refresh', 'Reload', () => (page.loading ? command('stop') : reload()));
   const address = uiElement('input', 'browser-address');
   address.type = 'text';
   address.name = 'browser-address';
@@ -158,7 +158,7 @@ function initializeBrowser({ pane, record, tab }) {
     if (url) window.jov.openLink(url).catch(report);
   });
   const toolsButton = toolButton('source', 'Developer tools', () => command('devtools'));
-  const fullButton = toolButton('fullscreen', 'Full screen', () => toggleFull());
+  const fullButton = keyed(toolButton('fullscreen', 'Full screen', () => toggleFull()), 'browser.fullscreen');
   paneTools(pane).append(externalButton, toolsButton, fullButton, panel.button);
 
   const zoomSelect = uiSelect('Zoom', browserZooms.map(zoom => [String(zoom), Math.round(zoom * 100) + '%']), String(config.zoom), value => {
@@ -283,9 +283,8 @@ function initializeBrowser({ pane, record, tab }) {
       const event = new KeyboardEvent('keydown', { code, key: code, ctrlKey: held.includes(mac ? 'Ctrl' : 'Mod'), metaKey: mac && held.includes('Mod'),
         altKey: held.includes('Alt'), shiftKey: held.includes('Shift'), bubbles: true, cancelable: true });
       const action = shortcutFor(event);
-      if (action === 'terminal.find' || (!action && chord === 'Mod+KeyF')) return showFindRow();
-      if (!action && chord === 'Mod+KeyL') return focusAddress();
-      window.dispatchEvent(event);
+      if (action === 'terminal.find') return showFindRow();
+      if (action || !runShortcut(blockShortcut(event, 'browser'))) window.dispatchEvent(event);
     },
     gate() {
       if (!settings.browserBlock && viewId) closeView();
@@ -553,12 +552,13 @@ function initializeBrowser({ pane, record, tab }) {
     const stop = ready && page.loading;
     reloadButton.replaceChildren(icon(stop ? 'close' : 'refresh'));
     reloadButton.setAttribute('aria-label', stop ? 'Stop' : 'Reload');
-    reloadButton.dataset.tooltip = stop ? 'Stop loading' : 'Reload (F5)';
+    reloadButton.dataset.tooltip = stop ? 'Stop loading' : 'Reload';
+    if (stop) delete reloadButton.dataset.shortcut;
+    else keyed(reloadButton, 'browser.reload');
     address.disabled = !on;
     externalButton.disabled = !(page.url || config.url);
     toolsButton.disabled = !ready;
     fullButton.disabled = !ready;
-    fullButton.dataset.tooltip = withShortcut('Full screen', 'browser.fullscreen');
     const label = page.title || hostName(page.url || config.url) || 'Browser';
     title.textContent = label;
     pane.querySelector('.pane-title').setAttribute('aria-label', label + ' widget actions');
@@ -609,15 +609,17 @@ function initializeBrowser({ pane, record, tab }) {
     else if (event.detail === 'find') showFindRow();
     else if (event.detail === 'reload') reload();
   });
-  // F5, Ctrl+R and Alt+arrows when the header has focus; the page handles its own in main.
-  host.addEventListener('keydown', event => {
-    if (event.key === 'F5' || (primaryKey(event) && !event.shiftKey && event.code === 'KeyR')) { event.preventDefault(); reload(); }
-    else if (primaryKey(event) && !event.shiftKey && !event.altKey && event.code === 'KeyF') { event.preventDefault(); showFindRow(); }
-  });
-  pane.querySelector('.pane-bar').addEventListener('keydown', event => {
-    if (event.target === address) return;
-    if (event.altKey && event.code === 'ArrowLeft') { event.preventDefault(); command('back'); }
-    else if (event.altKey && event.code === 'ArrowRight') { event.preventDefault(); command('forward'); }
+  // The block's shortcuts while the header or the area around the page has focus. While the page has it, main sends
+  // these keys to `key` above, or runs history and reload itself.
+  function runShortcut(id) {
+    const run = { address: focusAddress, find: showFindRow, reload, back: () => command('back'), forward: () => command('forward'), fullscreen: () => toggleFull() }[id?.slice('browser.'.length)];
+    run?.();
+    return Boolean(run);
+  }
+  pane.addEventListener('keydown', event => {
+    const id = blockShortcut(event, 'browser');
+    if (event.target === address && (id === 'browser.back' || id === 'browser.forward')) return;
+    if (runShortcut(id)) event.preventDefault();
   });
 
   browserAdapters.add(controller);

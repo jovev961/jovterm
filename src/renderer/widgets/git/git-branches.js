@@ -197,12 +197,12 @@ function gitBranchPopup(host) {
   const toggled = new Set();
 
   const actions = () => [
-    { key: 'update', icon: 'update', label: 'Update Project…', shortcut: 'Ctrl+T', run: () => host.update(), disabled: !host.canUpdate() },
-    { key: 'commit', icon: 'edit', label: 'Commit…', shortcut: 'Ctrl+K', run: () => host.commit() },
-    { key: 'push', icon: 'push', label: 'Push…', shortcut: 'Ctrl+Shift+K', run: () => host.push(), disabled: !refs?.current },
+    { key: 'update', icon: 'update', label: 'Update Project…', shortcut: 'git.update', run: () => host.update(), disabled: !host.canUpdate() },
+    { key: 'commit', icon: 'edit', label: 'Commit…', shortcut: 'git.message', run: () => host.commit() },
+    { key: 'push', icon: 'push', label: 'Push…', shortcut: 'git.push', run: () => host.push(), disabled: !refs?.current },
     { key: 'stash', icon: 'stack', label: 'Stash Changes…', run: () => host.stash() },
-    { key: 'unstash', icon: 'stack', label: 'Unstash…', shortcut: 'Alt+8', run: () => host.unstash() },
-    { key: 'new', icon: 'plus', label: 'New Branch…', shortcut: 'Ctrl+Alt+N', run: () => newBranch() },
+    { key: 'unstash', icon: 'stack', label: 'Unstash…', shortcut: 'git.stashes', run: () => host.unstash() },
+    { key: 'new', icon: 'plus', label: 'New Branch…', shortcut: 'git.new-branch', run: () => newBranch() },
     { key: 'worktree', icon: 'folder', label: 'New Worktree…', run: () => newWorktree(), disabled: Boolean(host.sshHost) },
     { key: 'revision', icon: 'tag', label: 'Checkout Tag or Revision…', run: () => checkoutRevision() },
     { key: 'push-tags', icon: 'push', label: 'Push All Tags', run: () => pushTags(), disabled: !refs?.tags?.length || !refs?.remotes?.length },
@@ -268,7 +268,8 @@ function gitBranchPopup(host) {
       node.append(icon(row.icon));
       highlight(text, row.label, words);
       node.append(text);
-      if (row.shortcut) node.append(uiElement('kbd', '', shortcutLabel(row.shortcut)));
+      const keys = row.shortcut && shortcutText(row.shortcut);
+      if (keys) node.append(uiElement('kbd', '', keys));
       if (row.disabled) node.setAttribute('aria-disabled', 'true');
     } else if (row.type === 'folder') {
       node.setAttribute('aria-expanded', String(row.open));
@@ -446,6 +447,7 @@ function gitBranchPopup(host) {
   search.addEventListener('keydown', event => {
     const row = navigable[activeIndex]?.row;
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+    if (shortcut(event)) return event.preventDefault();
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (navigable.length) setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + navigable.length) % navigable.length);
     } else if ((event.key === 'PageDown' || event.key === 'PageUp') && navigable.length) {
@@ -455,18 +457,18 @@ function gitBranchPopup(host) {
       if (row.type === 'folder') toggleFolder(row, true);
       else choose(row, navigable[activeIndex]);
     } else if (event.key === 'ArrowLeft' && plain && search.selectionStart === 0 && row?.type === 'folder') toggleFolder(row, false);
-    else if (!shortcut(event)) return;
+    else return;
     event.preventDefault();
   });
 
   // The block's shortcuts also work while the popup has focus.
   function shortcut(event) {
-    if (!primaryKey(event)) return false;
-    const key = event.code;
+    const id = blockShortcut(event, 'git');
     let action;
-    if (key === 'KeyT' && !event.shiftKey && !event.altKey) action = host.canUpdate() ? () => host.update() : null;
-    else if (key === 'KeyK' && !event.altKey) action = event.shiftKey ? () => host.push() : () => host.commit();
-    else if (key === 'KeyN' && event.altKey && !event.shiftKey) { newBranch(); return true; }
+    if (id === 'git.update') action = host.canUpdate() ? () => host.update() : null;
+    else if (id === 'git.push') action = () => host.push();
+    else if (id === 'git.message') action = () => host.commit();
+    else if (id === 'git.new-branch') { newBranch(); return true; }
     else return false;
     if (action) { close(); action(); }
     return true;

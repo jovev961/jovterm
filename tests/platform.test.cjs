@@ -289,7 +289,7 @@ function rendererPlatform(platform) {
   const end = source.indexOf('// Paths join with the platform separator');
   assert.ok(start > 0 && end > start);
   const context = vm.createContext({ window: { jov: { platform } }, document: { documentElement: { dataset: {} } } });
-  vm.runInContext(source.slice(start, end) + '\nthis.api = { primaryKey, chordKey, shortcutLabel, defaultShellProfile };', context);
+  vm.runInContext(source.slice(start, end) + '\nthis.api = { primaryKey, shortcutLabel, defaultShellProfile };', context);
   return context.api;
 }
 
@@ -309,14 +309,6 @@ test('app shortcuts use Cmd on macOS and Ctrl elsewhere', () => {
   }
   assert.equal(rendererPlatform('win32').defaultShellProfile, 'powershell');
   assert.equal(rendererPlatform('linux').defaultShellProfile, 'shell');
-});
-
-test('Option chords on macOS read the physical key, AltGr on Windows keeps its character', () => {
-  const mac = rendererPlatform('darwin');
-  assert.equal(mac.chordKey({ key: '¡', code: 'Digit1', altKey: true }), '1');
-  assert.equal(mac.chordKey({ key: 'Dead', code: 'KeyN', altKey: true }), 'n');
-  assert.equal(mac.chordKey({ key: 'N', code: 'KeyN', altKey: false }), 'n');
-  assert.equal(rendererPlatform('win32').chordKey({ key: 'ń', code: 'KeyN', altKey: true }), 'ń');
 });
 
 test('blocks leave the shortcut modifier to primaryKey', () => {

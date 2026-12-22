@@ -5,7 +5,7 @@
 // folder and view choices. It reads when shown, on Refresh, after its own changes and when Git reports a
 // change in the repository; the only timer re-reads running Actions and pending checks while visible.
 const githubRowHeight = 40;
-const githubViews = [['pulls', 'Pull requests', 'Pull requests (Alt+1)'], ['issues', 'Issues', 'Issues (Alt+2)'], ['actions', 'Actions', 'Actions runs (Alt+3)'], ['inbox', 'Inbox', 'Notifications (Alt+4)']];
+const githubViews = [['pulls', 'Pull requests', 'Pull requests', 'github.pulls'], ['issues', 'Issues', 'Issues', 'github.issues'], ['actions', 'Actions', 'Actions runs', 'github.actions'], ['inbox', 'Inbox', 'Notifications', 'github.inbox']];
 const githubFilters = {
   pulls: [['open', 'Open'], ['mine', 'Created by me'], ['review', 'Review requested'], ['closed', 'Closed']],
   issues: [['open', 'Open'], ['assigned', 'Assigned to me'], ['mine', 'Created by me'], ['closed', 'Closed']],
@@ -170,9 +170,9 @@ function initializeGithub({ tab, pane, record, signal }) {
   const connection = remote ? connectionChip(remote, chip => connectionMenu(chip)) : toolButton('laptop', 'Connection: This PC', () => connectionMenu());
   if (remote) pane.querySelector('.pane-title').after(connection, switcher, filter, searchField);
   else pane.querySelector('.pane-title').after(switcher, filter, searchField);
-  const newPull = toolButton('plus', 'New Pull Request (Ctrl+Alt+N)', () => openForm());
+  const newPull = keyed(toolButton('plus', 'New Pull Request', () => openForm()), 'github.new-pull');
   const readAll = toolButton('check', 'Mark All as Read', () => markAllRead());
-  const inboxButton = switcher.querySelector('[data-value="inbox"]');
+  const inboxButton = keyed(switcher.querySelector('[data-value="inbox"]'), 'github.inbox');
   const openRepository = toolButton('external', 'Open Repository in Browser', () => openUrl(info?.url));
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
   paneTools(pane).append(newPull, readAll, openRepository, ...(remote ? [] : [connection]), refresh, panel.button);
@@ -676,7 +676,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       fact(facts, 'Labels', item.labels?.map(label => label.name).join(', '));
       fact(facts, 'Updated', githubAge(item.updated));
       actions.append(action('Open in Browser', () => openUrl(item.url), 'Open #' + item.number + ' on GitHub', 'primary'),
-        action('Files Changed', () => openReview(item), 'Show the diff and review comments (Ctrl+Alt+F)'), action('Copy Link', () => copyValue(item.url, 'link')));
+        keyed(action('Files Changed', () => openReview(item), 'Show the diff and review comments'), 'github.files'), action('Copy Link', () => copyValue(item.url, 'link')));
       if (item.state === 'open') {
         actions.append(action('Check Out', () => checkout(item), 'Check out ' + item.head + ' in ' + (info?.root || 'the repository')));
         if (canWrite) actions.append(action('Merge…', () => merge(item), githubMergeMethods.find(([value]) => value === config.mergeMethod)[1] + ' into ' + item.base));
@@ -987,7 +987,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     const unread = rows.filter(row => row.unread).length;
     const label = unread ? (unread >= 50 && filterValue === 'unread' ? '50+' : String(unread)) : '';
     inboxButton.dataset.count = label;
-    inboxButton.title = 'Notifications (Alt+4)' + (label ? ' · ' + label + ' unread' : '');
+    inboxButton.dataset.tooltip = 'Notifications' + (label ? ' · ' + label + ' unread' : '');
     const fresh = rows.filter(row => row.unread && githubAlertReasons.has(row.reason) && seen.get(row.id) !== row.updated);
     for (const row of rows) seen.set(row.id, row.updated);
     while (seen.size > 500) seen.delete(seen.keys().next().value);
@@ -1219,7 +1219,7 @@ function initializeGithub({ tab, pane, record, signal }) {
   const observer = new ResizeObserver(([entry]) => { viewportHeight = entry.contentRect.height; schedule(); });
   viewport.addEventListener('scroll', schedule, { passive: true });
   list.addEventListener('keydown', event => {
-    if (event.target !== list) return;
+    if (event.target !== list || blockShortcut(event, 'github')) return;
     const current = focusIndex >= 0 ? focusIndex : items.findIndex(row => keyOf(config.view, row) === selected[config.view]);
     if (event.key === 'Enter' && current >= 0) {
       event.preventDefault();
@@ -1248,18 +1248,12 @@ function initializeGithub({ tab, pane, record, signal }) {
     }
   });
   pane.addEventListener('keydown', event => {
-    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      const view = { 1: 'pulls', 2: 'issues', 3: 'actions', 4: 'inbox' }[chordKey(event)];
-      if (!view) return;
-      event.preventDefault();
-      setView(view);
-    } else if (primaryKey(event) && event.altKey && !event.shiftKey && chordKey(event) === 'n') {
-      event.preventDefault();
-      openForm();
-    } else if (primaryKey(event) && event.altKey && !event.shiftKey && chordKey(event) === 'f' && !review.isOpen()) {
-      event.preventDefault();
-      openReview();
-    }
+    const action = blockShortcut(event, 'github')?.slice('github.'.length);
+    if (githubFilters[action]) setView(action);
+    else if (action === 'new-pull') openForm();
+    else if (action === 'files' && !review.isOpen()) openReview();
+    else return;
+    event.preventDefault();
   });
   const onCommand = event => {
     const command = event.detail;

@@ -242,7 +242,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   branchName.type = 'button';
   const sync = uiElement('span', 'git-sync');
   // Commit | Log | Stashes switches the block's view; Branches stays in the popup under the branch label.
-  const views = uiSegmented('Git view', [['commit', 'Commit', 'Commit (Alt+0)'], ['log', 'Log', 'Log (Alt+9)'], ['stash', 'Stashes', 'Stashes (Alt+8)']], config.view, value => setView(value));
+  const views = uiSegmented('Git view', [['commit', 'Commit', 'Commit', 'git.changes'], ['log', 'Log', 'Log', 'git.log'], ['stash', 'Stashes', 'Stashes', 'git.stashes']], config.view, value => setView(value));
   views.classList.add('git-views');
   // Over SSH the header names the host the repository is on; it opens the connection choice.
   if (host) {
@@ -269,8 +269,8 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     projection();
   });
   const rollbackButton = toolButton('undo', 'Rollback…', () => rollback(rows[selected]));
-  const updateButton = toolButton('update', 'Update Project… (Ctrl+T)', () => openUpdate());
-  const pushOnlyButton = toolButton('push', 'Push (Ctrl+Shift+K)', () => pushCommits());
+  const updateButton = keyed(toolButton('update', 'Update Project…', () => openUpdate()), 'git.update');
+  const pushOnlyButton = keyed(toolButton('push', 'Push', () => pushCommits()), 'git.push');
   const fetchButton = toolButton('fetch', 'Fetch', () => fetchRemotes());
   const consoleButton = toolButton('console', 'Git Console', () => toggleConsole(), false);
   const remoteButtons = [updateButton, pushOnlyButton, fetchButton];
@@ -420,9 +420,9 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   message.maxLength = 20000;
   const hint = uiElement('small', 'git-hint');
   hint.hidden = true;
-  const commitButton = button('Commit', () => commit(false), 'Commit the checked changes (Ctrl+Enter)');
+  const commitButton = keyed(button('Commit', () => commit(false), 'Commit the checked changes'), 'git.commit');
   commitButton.className = 'primary';
-  const pushButton = button('Commit and Push', () => commit(true), 'Commit, then push to the upstream branch (Ctrl+Alt+Enter)');
+  const pushButton = keyed(button('Commit and Push', () => commit(true), 'Commit, then push to the upstream branch'), 'git.commit-push');
   const commitActions = uiElement('div', 'git-commit-actions');
   commitActions.append(commitButton, pushButton);
   commitArea.append(amendLabel, message, hint, commitActions);
@@ -1405,7 +1405,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
       if (!host) add('close', 'Delete…', () => remove(unversioned));
     }
     const tracked = members.filter(change => change.group === 'changes');
-    if (tracked.length) add('stack', 'Move to Another Changelist… (F6)', () => openMoveChangelist(tracked));
+    if (tracked.length) add('stack', withShortcut('Move to Another Changelist…', 'git.move-changelist'), () => openMoveChangelist(tracked));
     if (entry.kind === 'group' && entry.group === 'changes') {
       add('plus', 'New Changelist…', () => openChangelistForm());
       if (entry.list) add('edit', 'Rename Changelist…', () => openChangelistForm(entry.list));
@@ -2261,7 +2261,10 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   viewport.onkeydown = event => {
     const key = event.key;
     const entry = rows[selected];
-    if (key === 'ArrowDown') choose(selected + 1, true);
+    const action = blockShortcut(event, 'git');
+    if (action === 'git.move-changelist') openMoveChangelist(selectedTracked());
+    else if (action) return;
+    else if (key === 'ArrowDown') choose(selected + 1, true);
     else if (key === 'ArrowUp') choose(selected - 1, true);
     else if (key === 'Home') choose(0, true);
     else if (key === 'End') choose(rows.length - 1, true);
@@ -2274,8 +2277,6 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     } else if (key === 'Delete') {
       if (rollbackTargets(entry).length) rollback(entry);
       else if (entry?.kind === 'file' && entry.change.group === 'unversioned') remove([entry.change]);
-    } else if (key === 'F6' && !event.shiftKey && !event.ctrlKey && !event.altKey) {
-      openMoveChangelist(selectedTracked());
     } else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {
       const box = (canvas.querySelector('.selected') || viewport).getBoundingClientRect();
       actions(box.left + 24, Math.min(box.bottom, innerHeight), entry);
@@ -2287,26 +2288,29 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     syncCommit();
   };
   message.onkeydown = event => {
-    if (event.key !== 'Enter' || !primaryKey(event)) return;
+    const action = blockShortcut(event, 'git');
+    if (action !== 'git.commit' && action !== 'git.commit-push') return;
     event.preventDefault();
-    commit(event.altKey);
+    commit(action === 'git.commit-push');
   };
   amend.onchange = () => toggleAmend();
-  // F7 moves between changes, Alt+Left and Alt+Right between files, F4 opens the file.
-  // Ctrl+T updates, Ctrl+K focuses the commit message, Ctrl+Shift+K pushes and Ctrl+Alt+N starts a new
-  // branch, inside this block only.
+  // The block's shortcuts (`git.*` in shortcuts.js). Those for changes and files belong to the Commit view; the Log
+  // and Stashes handle their own.
   content.addEventListener('keydown', event => {
-    const plain = primaryKey(event) && !event.altKey;
-    if (plain && !event.shiftKey && event.code === 'KeyT') openUpdate();
-    else if (plain && event.shiftKey && event.code === 'KeyK') pushCommits();
-    else if (plain && !event.shiftKey && event.code === 'KeyK') focusMessage();
-    else if (primaryKey(event) && event.altKey && !event.shiftKey && event.code === 'KeyN') { if (root && snapshot) branches.newBranch(); }
-    else if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && ['Digit0', 'Digit9', 'Digit8'].includes(event.code)) setView({ Digit0: 'commit', Digit9: 'log', Digit8: 'stash' }[event.code]);
+    const action = blockShortcut(event, 'git');
+    const direction = action?.startsWith('git.previous-') ? -1 : 1;
+    if (action === 'git.update') openUpdate();
+    else if (action === 'git.push') pushCommits();
+    else if (action === 'git.message') focusMessage();
+    else if (action === 'git.new-branch') { if (root && snapshot) branches.newBranch(); }
+    else if (action === 'git.changes') setView('commit');
+    else if (action === 'git.log') setView('log');
+    else if (action === 'git.stashes') setView('stash');
     else if (event.target === message || config.view !== 'commit') return;
-    else if (event.key === 'F7' && !event.ctrlKey && !event.altKey) {
-      if (!diffView.step(event.shiftKey ? -1 : 1)) stepFile(event.shiftKey ? -1 : 1);
-    } else if (event.key === 'F4' && !event.ctrlKey && !event.altKey && !event.shiftKey) openFile(diffChange() || selectedChange());
-    else if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) stepFile(event.key === 'ArrowLeft' ? -1 : 1);
+    else if (action === 'git.previous-change' || action === 'git.next-change') {
+      if (!diffView.step(direction)) stepFile(direction);
+    } else if (action === 'git.open-file') openFile(diffChange() || selectedChange());
+    else if (action === 'git.previous-file' || action === 'git.next-file') stepFile(direction);
     else return;
     event.preventDefault();
     event.stopPropagation();

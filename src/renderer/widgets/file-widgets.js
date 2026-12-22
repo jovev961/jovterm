@@ -403,7 +403,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     layoutChanged();
   }, config.showHidden);
   const panel = widgetPanel(pane, 'Explorer settings');
-  paneTools(pane).append(hiddenToggle, toolButton('search', 'Filter files (Ctrl+F)', () => showFilter()),
+  paneTools(pane).append(hiddenToggle, keyed(toolButton('search', 'Show filter', () => showFilter()), 'explorer.filter'),
     toolButton('refresh', 'Refresh folder', () => { if (listing) refresh(listing.directory); }), panel.button);
   panel.button.addEventListener('click', () => updateBookmarks());
 
@@ -970,8 +970,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   viewport.oncontextmenu = event => { event.preventDefault(); actions(event.clientX, event.clientY); };
   viewport.onkeydown = event => {
     const key = event.key;
-    if (key === 'ArrowLeft' && event.altKey) goBack();
-    else if (primaryKey(event) && !event.shiftKey && key.toLowerCase() === 'f') showFilter();
+    const action = blockShortcut(event, 'explorer');
+    if (action === 'explorer.back') goBack();
+    else if (action === 'explorer.filter') showFilter();
     else if (key === 'ArrowDown') chooseRow(selected + 1, true);
     else if (key === 'ArrowUp') chooseRow(selected - 1, true);
     else if (key === 'Home') chooseRow(0, true);
@@ -1399,7 +1400,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     loadingEditor = true;
     loadMonaco().then(() => {
       if (signal.aborted || host) return;
-      host = createFileEditorHost({ pane, onChange: edited, onSave: save, onView: drawAnnotation });
+      host = createFileEditorHost({ pane, onChange: edited, onView: drawAnnotation });
       render();
     }, error => {
       if (signal.aborted) return;
@@ -1581,7 +1582,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const openButton = toolButton('open', 'Open file…', pick);
   const readButton = toolButton('source', 'Source', () => setMode('read'), true);
   const markdownButton = toolButton('markdownLine', 'Rendered Markdown', () => setMode('markdown'), false);
-  const saveButton = toolButton('save', 'Save (Ctrl+S)', save);
+  const saveButton = keyed(toolButton('save', 'Save', save), 'viewer.save');
   const annotateButton = toolButton('annotate', 'Annotate with Git blame', toggleAnnotate, false);
   const revealButton = button('Show in ' + fileManagerName, () => { if (config.path) fileApi.fsReveal(config.path).catch(report); });
   const openWithButton = button('Open With…', () => { if (config.path) fileApi.fsOpenWith(config.path).catch(report); });
@@ -1625,12 +1626,17 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     if (file && isText() && host?.mounted && viewing === 'read') host.focus();
     else (file && !(isText() && !host) ? (reading.hidden ? rendered : reading) : empty).focus();
   }
-  // Ctrl+S and Ctrl+F outside the editor (the rendered Markdown); inside it the editor handles both.
+  // Save is taken before the editor sees the key, so a changed shortcut wins over the editor's own.
+  content.addEventListener('keydown', event => {
+    if (blockShortcut(event, 'viewer') !== 'viewer.save') return;
+    save();
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  // Ctrl+F outside the editor (the rendered Markdown); inside it the editor handles it.
   content.onkeydown = event => {
-    if (!primaryKey(event) || event.altKey || event.shiftKey) return;
-    if (event.key.toLowerCase() === 's') save();
-    else if (event.key.toLowerCase() === 'f' && isText()) openFind();
-    else return;
+    if (!primaryKey(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f' || !isText()) return;
+    openFind();
     event.preventDefault();
     event.stopPropagation();
   };

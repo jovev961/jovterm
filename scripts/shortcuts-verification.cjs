@@ -1,6 +1,6 @@
 // Checks custom keyboard shortcuts (Settings → Keyboard) in the running app with real key events: the default
 // chords, recording a new one, cancel, refused keys, the conflict question with Replace, the warnings for keys that
-// terminal programs or blocks use, unbinding, Reset, Reset All with Undo, that a changed key shows in the palette,
+// terminal programs or blocks use, blocks' own keys (a Docker view and Git's update), unbinding, Reset, Reset All with Undo, that a changed key shows in the palette,
 // tooltip and command center, that text fields keep copy and paste, and that changes survive a reload.
 // Uses an isolated profile and writes captures to screenshots/ui/ (screenshots/macos/ on macOS).
 // Run with `npm run verify:shortcuts`.
@@ -37,7 +37,15 @@ const label = (held, key) => darwin ? ['alt', 'shift', 'mod'].filter(name => hel
     };
     const shot = async name => {
       await wait(300);
-      await fs.writeFile(path.join(shots, name + '.png'), (await win.capturePage()).toPNG());
+      // Electron sometimes cannot copy the first frame after a reload (UnknownVizError); the next one works.
+      const capture = async tries => {
+        try { return await win.capturePage(); } catch (error) {
+          if (!tries || !String(error).includes('UnknownVizError')) throw error;
+          await wait(300);
+          return capture(tries - 1);
+        }
+      };
+      await fs.writeFile(path.join(shots, name + '.png'), (await capture(3)).toPNG());
     };
     const row = id => `document.querySelector('#shortcut-list [data-id="${id}"]')`;
     const keys = id => js(`${row(id)}.querySelector('.shortcut-key').textContent`);
@@ -176,6 +184,48 @@ const label = (held, key) => darwin ? ['alt', 'shift', 'mod'].filter(name => hel
           await js(`updateChromeSetting('zen', false); setShortcut('zen.toggle', 'Mod+Shift+KeyJ')`);
         }
 
+        step = 'block keys';
+        await js(`globalThis.dockerPane = addWidget(active, dockerRecord({})); globalThis.gitPane = addWidget(active, gitRecord({})); 0`);
+        await until(`dockerPane.querySelector('[data-value="images"]') && gitPane.querySelector('[aria-label="Push"]')`);
+        const dockerView = () => js(`dockerPane.querySelector('.ui-segmented').value`);
+        const inDocker = () => js(`focusPane(active, dockerPane); dockerPane.querySelector('[data-value="' + dockerPane.querySelector('.ui-segmented').value + '"]').focus()`);
+        const tip = selector => js(`(() => { const node = ${selector}; return withShortcut(node.dataset.tooltip, node.dataset.shortcut); })()`);
+        await inDocker();
+        await press('2', 'alt');
+        assert.equal(await dockerView(), 'images', 'the default works');
+        await settingsOpen();
+        await record('docker.volumes');
+        await press('2', 'alt');
+        assert.match(await note('docker.volumes'), /Already used by Docker: Show Images/);
+        await choose('docker.volumes', 'Cancel');
+        await record('docker.volumes');
+        await press('Y', mod);
+        assert.equal(await keys('docker.volumes'), label(['mod'], 'Y'), 'a block key costs terminal programs nothing');
+        await js(`$('preferences').close()`);
+        await inDocker();
+        await press('3', 'alt');
+        assert.equal(await dockerView(), 'images', 'the old key is free');
+        await press('Y', mod);
+        assert.equal(await dockerView(), 'volumes');
+        assert.equal(await tip(`dockerPane.querySelector('[data-value="volumes"]')`), 'Volumes (' + label(['mod'], 'Y') + ')');
+        await js(`openPalette(); $('command-query').value = 'docker: show volumes'; renderCommands()`);
+        assert.equal(await js(`document.querySelector('.command-row kbd').textContent`), label(['mod'], 'Y') + ' in Docker');
+        await js(`$('palette').close(); setShortcut('git.push', 'Mod+Shift+KeyU')`);
+        assert.equal(await tip(`gitPane.querySelector('[aria-label="Push"]')`), 'Push (' + label(['mod', 'shift'], 'U') + ')');
+        // An app shortcut covers the block's key and gives it back.
+        await settingsOpen();
+        await record('zen.toggle');
+        await press('Y', mod);
+        assert.match(await note('zen.toggle'), /Docker uses .+ too and will no longer get it/);
+        await choose('zen.toggle', 'Use Anyway');
+        assert.match(await note('docker.volumes'), /Not working: Toggle distraction-free mode uses these keys/);
+        await js(`${row('docker.volumes')}.scrollIntoView({ block: 'center' })`);
+        await shot('shortcuts-blocks');
+        await js(`${row('zen.toggle')}.querySelector('.shortcut-reset').click()`);
+        assert.equal(await note('docker.volumes'), '');
+        await js(`$('preferences').close(); closePane(active, dockerPane); closePane(active, gitPane)`);
+        assert.equal((await stored())['docker.volumes'], 'Mod+KeyY');
+
         step = 'search';
         await settingsOpen();
         const search = value => js(`$('shortcut-query').value = ${JSON.stringify(value)}; $('shortcut-query').dispatchEvent(new Event('input')); document.querySelectorAll('.shortcut-row').length`);
@@ -213,6 +263,8 @@ const label = (held, key) => darwin ? ['alt', 'shift', 'mod'].filter(name => hel
           await settingsOpen();
           await js(`document.querySelector('.settings-content').scrollTop = 0`);
           await shot('shortcuts-' + theme);
+          await js(`${row('git.commit')}.scrollIntoView({ block: 'start' })`);
+          await shot('shortcuts-blocks-' + theme);
           await record('settings.open');
           await press('D', mod, 'shift');
           await shot('shortcuts-question-' + theme);

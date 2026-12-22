@@ -249,7 +249,7 @@ require.cache[modulePath].exports = options => {
     const idle = () => until(() => js(`(() => { const node = jiraPane.querySelector('.jira-details .jira-status-button'); return Boolean(node) && !node.disabled && Boolean(jiraPane.querySelector('.jira-details .jira-activity')); })()`));
     const last = verb => ran.filter(item => item.args.slice(1, 3).join(' ') === verb).at(-1);
     const count = verb => ran.filter(item => item.args.slice(1, 3).join(' ') === verb).length;
-    const key = (combo, keyName) => js(`jiraPane.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(keyName)}, ${combo}, bubbles: true }))`);
+    const key = (combo, keyName) => js(`jiraPane.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(keyName)}, code: ${JSON.stringify((/\d/.test(keyName) ? 'Digit' : 'Key') + keyName.toUpperCase())}, ${combo}, bubbles: true }))`);
     const choice = async (selector, text) => {
       const find = `Array.from(document.querySelectorAll(${JSON.stringify(selector + ' .jira-choice')})).find(node => node.textContent.includes(${JSON.stringify(text)}))`;
       await until(() => js('Boolean(' + find + ')'));

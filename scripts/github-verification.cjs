@@ -350,7 +350,7 @@ function git(cwd, ...args) {
     const statusText = () => js('githubPane.querySelector(".widget-status")?.textContent || ""');
     const last = noun => ran.filter(item => item.args.slice(0, 2).join(' ') === noun).at(-1);
     const count = noun => ran.filter(item => item.args.slice(0, 2).join(' ') === noun).length;
-    const key = (combo, keyName) => js(`githubPane.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(keyName)}, ${combo}, bubbles: true }))`);
+    const key = (combo, keyName) => js(`githubPane.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(keyName)}, code: ${JSON.stringify((/\d/.test(keyName) ? 'Digit' : 'Key') + keyName.toUpperCase())}, ${combo}, bubbles: true }))`);
 
     win.webContents.on('console-message', event => { if (event.level === 'error') console.error('renderer:', event.message); });
     win.webContents.once('did-finish-load', async () => {
@@ -449,8 +449,8 @@ function git(cwd, ...args) {
         const mine = reviewThreads.find(thread => thread.comments.nodes[0].body === 'Keep a named export?');
         assert.deepEqual([mine.isResolved, mine.comments.nodes.at(-1).body, reviewThreads[0].isResolved], [true, 'Yes, kept now.', false]);
         // The binary file has no text diff; Alt+Down moves between files.
-        await review(`view.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }))`);
-        await review(`view.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }))`);
+        await review(`view.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', altKey: true, bubbles: true }))`);
+        await review(`view.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', altKey: true, bubbles: true }))`);
         await until(() => review('view.querySelector(".github-review-scroll").textContent.includes("No text diff")'));
         // Approve confirms; Cancel submits nothing.
         answer = 0;
@@ -706,10 +706,10 @@ function git(cwd, ...args) {
         assert.deepEqual([ghOverSsh.at(-1).args, ghOverSsh.at(-1).cwd], [['pr', 'checkout', '41', '--repo=github.com/octo/shop'], '/srv/repo']);
         await shot('github-ssh');
         // Inbox and a run log over SSH.
-        await js(`sshPane.dispatchEvent(new KeyboardEvent('keydown', { key: '4', altKey: true, bubbles: true }))`);
+        await js(`sshPane.dispatchEvent(new KeyboardEvent('keydown', { key: '4', code: 'Digit4', altKey: true, bubbles: true }))`);
         await until(async () => (await sshRows()).length === 1);
         assert.deepEqual(ghOverSsh.at(-1).args, ['api', '--hostname=github.com', 'notifications?per_page=50&all=false']);
-        await js(`sshPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', altKey: true, bubbles: true }))`);
+        await js(`sshPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', altKey: true, bubbles: true }))`);
         await until(async () => (await sshRows()).length === 6);
         await js(`Array.from(sshPane.querySelectorAll('.github-row')).find(row => row.textContent.includes('#127')).click()`);
         await until(() => js('sshPane.querySelector(".github-logs-note")?.textContent === "Failed steps · last 512 KiB"'));

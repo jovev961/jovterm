@@ -155,7 +155,7 @@ require.cache[gitPath].exports = Object.assign((...args) => (gitService = regist
         await until(`gitPane.querySelector('.widget-status').textContent.includes('Committed')`, 'commit result');
         assert.equal(git('log', '-1', '--format=%s').trim(), 'Move the service to 9090');
         assert.equal(git('show', 'HEAD:src/server.js'), 'const port = 9090;\nlisten(port);\nlog("ready");\n');
-        await js(`workspaceWidgets.get(gitPane).record.config.confirmPush = false; gitPane.querySelector('[aria-label="Push (Ctrl+Shift+K)"]').click()`);
+        await js(`workspaceWidgets.get(gitPane).record.config.confirmPush = false; gitPane.querySelector('[aria-label="Push"]').click()`);
         await until(`gitPane.querySelector('.widget-status').textContent.includes('Pushed')`, 'push result');
         assert.equal(execFileSync('git', ['-C', bare, 'log', '-1', '--format=%s', 'main'], { windowsHide: true, encoding: 'utf8' }).trim(), 'Move the service to 9090');
 

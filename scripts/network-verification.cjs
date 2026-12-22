@@ -230,7 +230,7 @@ for (const [name, set] of [['../src/main/metrics', value => { monitoring = value
         assert.deepEqual(await js('workspaceWidgets.get(netPane).serialize().config'), { interval: 3000, view: 'connections', protocol: 'all', loopback: true });
 
         // Interfaces: adapters with addresses, and only the interfaces field is sampled now.
-        await js(`netPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', altKey: true, bubbles: true }))`);
+        await js(`netPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', altKey: true, bubbles: true }))`);
         await until('netPane.querySelector(".network-adapter h3")', 'adapters');
         assert.match(await js('netPane.querySelector(".pane-meta").textContent'), /^\d+ up · \d+ inactive$/);
         const socketsBefore = sampled();

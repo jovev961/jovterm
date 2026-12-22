@@ -284,7 +284,7 @@ contextBridge.exposeInMainWorld('jov', {
   },
   // Browser blocks: main owns each page's web contents; the block sends its area and its controls.
   browserEnable: on => ipcRenderer.invoke('browser:enable', on),
-  browserShortcuts: chords => ipcRenderer.invoke('browser:shortcuts', chords),
+  browserShortcuts: (chords, pageKeys) => ipcRenderer.invoke('browser:shortcuts', chords, pageKeys),
   browserOpen: (id, url, options) => ipcRenderer.invoke('browser:open', id, url, options),
   browserNavigate: (id, url) => ipcRenderer.invoke('browser:navigate', id, url),
   browserBounds: (id, bounds) => ipcRenderer.invoke('browser:bounds', id, bounds),
