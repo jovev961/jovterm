@@ -157,7 +157,7 @@ function bindLibrary({ prefix, key, values, placeholder, detail, show, read, cha
   };
   $(prefix + '-delete').onclick = async () => {
     const entry = values.find(item => item.id === list.value);
-    const kind = { commandBlocks: 'delete-command', snippets: 'delete-snippet', projects: 'delete-project' }[key];
+    const kind = { commandBlocks: 'delete-command', snippets: 'delete-snippet', projects: 'delete-project', bookmarks: 'delete-bookmark' }[key];
     if (!entry || !await window.jov.confirm(kind, entry.name).catch(report) || !values.includes(entry)) return;
     list.value = entry.id;
     deleteNamed(values, key, list);

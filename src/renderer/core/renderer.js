@@ -59,6 +59,7 @@ const workspaces = readList('workspaces');
 const sshProfiles = readList('sshProfiles');
 const savedCommands = readList('commandBlocks').map(commandEntry).filter(Boolean);
 const snippets = readList('snippets').map(snippetEntry).filter(Boolean);
+const bookmarks = readList('bookmarks').map(bookmarkEntry).filter(Boolean);
 const projects = readList('projects').map(projectEntry).filter(Boolean);
 const backgroundLibrary = readList('backgroundLibrary').map(backgroundEntry).filter(Boolean)
   .filter((entry, index, list) => list.findIndex(item => item.id === entry.id) === index).slice(0, backgroundLimit);
@@ -705,6 +706,7 @@ function replaceWidget(tab, pane, record, initialData) {
 function registerBuiltInWidgets() {
   registerMonitoringWidgets();
   registerCommandWidget();
+  registerClaudeWidget();
   registerGitWidget();
   registerDockerWidget();
   registerSshWidget();
@@ -765,9 +767,12 @@ function addTerminal(tab, orientation, options = {}, mount) {
 }
 
 // `waiting` holds a restored command block until the user runs it.
-function initializeTerminal({ tab, pane, record, signal, waiting }) {
+// A Claude block (claude.js) runs Claude Code as its one program; `prompt` is its first message, sent only once.
+function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
   const options = record.config;
-  const { profile, remote, container, command } = options;
+  const { profile, remote, container, command, claude } = options;
+  // A block that runs one program (a saved command or Claude Code) rather than a shell.
+  const program = command || (claude ? 'claude' : undefined);
   // SSH and container shells have no local directory to follow.
   const away = Boolean(remote || container);
   const id = pane.dataset.id;
@@ -813,7 +818,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
       open: (link, row) => openTerminalPath(tab, session, id, link, row),
     }));
   }
-  if (command) Object.assign(session, { name: options.name, icon: options.icon });
+  if (program) Object.assign(session, { name: options.name, icon: options.icon });
+  if (claude) session.claudeSession = claude.sessionId;
   terminals.set(id, session);
   const describe = () => {
     paneMetadata(pane, session);
@@ -832,7 +838,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
         if (native && profile !== 'wsl') tab.page.dispatchEvent(new Event('local-directory-changed'));
         session.branch = undefined;
         layoutChanged();
-        pane.querySelector('.pane-title').title = command ? command + '\n' + value : value;
+        pane.querySelector('.pane-title').title = program ? program + '\n' + value : value;
         describe();
       }
       const now = performance.now();
@@ -860,7 +866,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   // Shells report the folder at every prompt, which also marks the end of the command before it.
   const followDirectory = value => {
     promptShown();
-    if (!command) updateDirectory(value);
+    if (!program) updateDirectory(value);
   };
   const notify = message => raiseAttention(tab, pane, 'notify', message);
   // OSC 9: ConEmu commands start with a number (9;9 is the folder); anything else is an iTerm2-style
@@ -1004,7 +1010,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   restart.hidden = true;
   pane.querySelector('.pane-actions').prepend(restart);
   // A shell can move between This PC and an SSH profile; a new terminal takes this pane's place.
-  if (!command && !container) {
+  if (!program && !container) {
     session.changeConnection = anchor => showConnectionMenu(anchor || chip, remote, async choice => {
       if (['running', 'Starting'].includes(session.state) && !await window.jov.confirm('terminal-switch', remote?.name || profileNames[profile] || 'shell').catch(report)) return;
       if (signal.aborted) return;
@@ -1018,9 +1024,9 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   }
   // Share to Phone (phone.js): hidden until phone access is on in Settings.
   paneTools(pane).append(phoneShareTool(tab, pane, session, id));
-  function offerStart(text = command ? 'Run' : 'Restart') {
+  function offerStart(text = claude ? 'Resume' : command ? 'Run' : 'Restart') {
     restart.textContent = text;
-    restart.dataset.tooltip = text + ' ' + (command ? options.name : remote?.name || container?.name || 'shell');
+    restart.dataset.tooltip = text + ' ' + (program ? options.name : remote?.name || container?.name || 'shell');
     restart.dataset.shortcut = 'block.run';
     restart.setAttribute('aria-label', restart.dataset.tooltip);
     restart.hidden = false;
@@ -1030,7 +1036,10 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     restart.hidden = true;
     session.state = 'Starting';
     describe();
-    started = window.jov.start(id, { profile, command, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
+    // The first message goes with the first start only; Resume continues the conversation.
+    const claudeStart = claude && { ...claude, name: options.name, ...(prompt ? { prompt } : {}) };
+    prompt = undefined;
+    started = window.jov.start(id, { profile, command, claude: claudeStart, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
       container: container && { id: container.id, shell: container.shell, ...(container.context ? { context: container.context } : {}) } }).then(directory => {
       if (signal.aborted) return;
       updateDirectory(session.directory || directory || '');
@@ -1041,9 +1050,9 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     }).catch(error => {
       if (terminals.has(id)) {
         session.state = 'Failed';
-        setRunState(tab, pane, command ? 'fail' : undefined);
+        setRunState(tab, pane, program ? 'fail' : undefined);
         describe();
-        term.writeln((command ? 'Could not run ' + options.name + '. ' : 'Could not start shell. ') + error.message);
+        term.writeln((program ? 'Could not run ' + options.name + '. ' : 'Could not start shell. ') + error.message);
         offerStart();
       }
     });
@@ -1051,7 +1060,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   }
   // Windows shells report Ctrl+C as an ordinary failure, so a recent one labels the command as stopped.
   let interrupted = -Infinity;
-  if (command) term.onData(value => { if (value === '\x03') interrupted = performance.now(); });
+  if (program) term.onData(value => { if (value === '\x03') interrupted = performance.now(); });
   term.onData(value => started?.then(() => { if (!signal.aborted) return window.jov.input(id, value); }).catch(report));
   // In a group of blocks, typed input goes on to the others after this block's own shell has it.
   term.onData(value => forwardInput(session, value));
@@ -1067,11 +1076,11 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   });
   session.onExit = code => {
     const stopped = performance.now() - interrupted < 10000;
-    session.state = !command ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
+    session.state = !program ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
     commandStarted = undefined;
-    setRunState(tab, pane, !command || stopped ? undefined : code === 0 ? 'ok' : 'fail', { exit: code });
+    setRunState(tab, pane, !program || stopped ? undefined : code === 0 ? 'ok' : 'fail', { exit: code });
     describe();
-    const summary = !command ? 'Shell exited (' + code + ').' :
+    const summary = !program ? 'Shell exited (' + code + ').' :
       options.name + (stopped ? ' stopped.' : code === 0 ? ' finished.' : ' ended with exit code ' + code + '.');
     term.writeln('\r\n' + summary);
     offerStart();
@@ -1081,9 +1090,10 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     if (waiting) {
       session.state = 'Ready';
       offerStart();
-      term.writeln(command);
-      term.writeln('Reopened with the workspace. Choose ' + withShortcut('Run', 'block.run') + ' to start it.');
-      if (session.directory) pane.querySelector('.pane-title').title = command + '\n' + session.directory;
+      term.writeln(claude ? 'Claude Code · ' + options.name : command);
+      term.writeln(claude ? 'Reopened with the workspace. Choose ' + withShortcut('Resume', 'block.run') + ' to continue the conversation.'
+        : 'Reopened with the workspace. Choose ' + withShortcut('Run', 'block.run') + ' to start it.');
+      if (session.directory) pane.querySelector('.pane-title').title = program + '\n' + session.directory;
       return describe();
     }
     if (!deferredRemotes.delete(record)) return start();
@@ -1241,7 +1251,7 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   const remote = options.remote || first?.config?.remote || first?.remote;
   const launchpad = first?.type === 'launchpad';
   const tab = {
-    page, remote, symbol: launchpad ? 'plus' : remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
+    page, remote, symbol: launchpad ? 'plus' : first?.type === 'claude' ? 'claude' : remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
     title: title || (launchpad ? 'New tab' : remote?.name || profileNames[profile] || 'Terminal'),
   };
   const group = document.createElement('div');
@@ -1879,6 +1889,8 @@ document.addEventListener('visibilitychange', () => {
 applySettings();
 initCommands();
 initProjects();
+initClaude();
+initBookmarks();
 initChrome();
 initAttention();
 initPaste();

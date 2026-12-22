@@ -11,6 +11,7 @@ const launchpadNotes = {
   processes: 'What runs and what it uses', git: 'Changes, commits and branches', docker: 'Containers, images and Compose',
   ssh: 'Saved hosts and their blocks', serial: 'COM ports', network: 'Ports, connections and adapters',
   github: 'Pull requests, issues and runs', jira: 'Boards and work items', browser: 'Web pages beside your work',
+  claude: 'Claude Code in a project or workspace',
 };
 
 function launchpadRecord() {
@@ -47,6 +48,8 @@ function launchpadSections(tab) {
     [project.name, project.directory, project.icon, () => openProject(project), project.color])]);
   sections.push(['Saved commands', 'command', linkedEntries(savedCommands).map(entry =>
     [entry.name, entry.command, entry.icon, () => launchCommand(entry)])]);
+  sections.push(['Bookmarks', 'bookmark', linkedEntries(bookmarks).map(entry =>
+    [entry.name, entry.url, 'link', () => openBookmark(entry)])]);
   sections.push(['Blocks', 'block', [...widgetRegistry]
     .filter(([type, definition]) => !['terminal', 'launchpad', 'command'].includes(type) && definition.available?.() !== false)
     .map(([type, definition]) => [definition.label, launchpadNotes[type] || '', definition.icon, () => launchWidget(type)])]);

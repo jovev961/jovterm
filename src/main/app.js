@@ -178,9 +178,10 @@ const share = registerShare({
   ...(process.env.JOVTERM_SHARE_TAILSCALE === 'off' ? { locate: async () => null } : {}),
 });
 terminals.setTap(share.tap);
-// Dockly link: off until turned on in Settings → Phone; lets Dockly on this computer list terminals and focus one.
+// Dockly link: off until turned on in Settings → Phone; lets Dockly on this computer list terminals and focus one,
+// and with its own switches read a terminal's last lines, run a finished block again or open a Claude block.
 const docklyLink = registerDocklyLink({
-  handle, send, confirm, getWindow: () => win, directory: app.getPath('userData'), version: app.getVersion(),
+  handle, send, confirm, getWindow: () => win, directory: app.getPath('userData'), version: app.getVersion(), pidOf: terminals.pidOf,
 });
 registerSshConfig({ handle });
 // Serial ports open only on an explicit Connect; each open port has one bridge process.
