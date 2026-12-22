@@ -1,6 +1,6 @@
 # Jira integration plan
 
-The Jira block is the second developer service (roadmap phase 6). It lists Jira Cloud work items (assigned to me, reported by me, a project, or a JQL query), shows details with comments, and performs the common write actions, through the official Atlassian CLI (`acli`). This file records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
+The Jira block is the second developer service (roadmap phase 6). It lists Jira Cloud work items (assigned to me, reported by me, a project, or a JQL query), shows details with comments, and performs the common write actions, through the official Atlassian CLI (`acli`). Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file; it records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
 
 ## Decisions
 
@@ -8,7 +8,7 @@ The Jira block is the second developer service (roadmap phase 6). It lists Jira 
 - The site and account come from acli's current sign-in; the block is not tied to a folder.
 - acli's `--json` output is not documented, so the parsers are built from real output captured on a signed-in site (J0) and tolerate missing fields.
 - Atlassian plans to deprecate acli in favour of the Teamwork Graph CLI (no date announced). All CLI-specific code stays in `src/main/jira.js` so the backend can be swapped.
-- On this PC first; Jira over SSH (acli on the host) comes later.
+- On this PC only; Jira over SSH (acli on the host) is not planned.
 
 ## Status
 
@@ -21,9 +21,9 @@ The Jira block is the second developer service (roadmap phase 6). It lists Jira 
 | J4 | Board view: a Jira board's active (or chosen) sprint, or its project's open work, in status columns; drag or Move to… changes status; people filter and Only mine | Done |
 | J5 | Work item view redesign: Jira rich text drawn as elements, Details card, activity timeline, attachments with image previews and an image viewer | Done |
 | J6 | Project and board choosers in the body and searchable pickers in the header and New Work Item | Done |
-| Later | Jira over SSH, board column configuration (acli cannot read it), backlog, work-item keys in Git branch names | Planned |
+| Later | Board column configuration (acli cannot read it), backlog, work-item keys in Git branch names | #79, #80, #81 |
 
-Verified on 2026-12-14 against a scripted acli (see `../VERIFICATION.md`), and the read channels against a real acli 1.3.42 sign-in. Writes have not been run against a real site yet. J4–J6 were verified on 2026-12-15 against the scripted acli and a scripted preview session, and their reads against the real sign-in.
+Verified on 2026-12-14 against a scripted acli (see `../VERIFICATION.md`), and the read channels against a real acli 1.3.42 sign-in. Writes have not been run against a real site yet (#78). J4–J6 were verified on 2026-12-15 against the scripted acli and a scripted preview session, and their reads against the real sign-in.
 
 What J0 found about acli 1.3.42:
 

@@ -1,6 +1,6 @@
 # GitHub integration plan
 
-The GitHub block is the first developer service (roadmap phase 6). It shows pull requests, issues and Actions runs for the GitHub repository of a local folder, and performs the common write actions, through the GitHub CLI (`gh`). This file records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
+The GitHub block is the first developer service (roadmap phase 6). It shows pull requests, issues and Actions runs for the GitHub repository of a local folder, and performs the common write actions, through the GitHub CLI (`gh`). Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file; it records the plan and its status; `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
 
 ## Decisions
 
@@ -22,7 +22,7 @@ The GitHub block is the first developer service (roadmap phase 6). It shows pull
 | P7 | Notifications: an Inbox view, mark as read, opt-in alerts while hidden | Done |
 | P8 | GitHub over SSH: gh on the host, connection chip | Done |
 
-Verified on 2026-12-14 against a scripted gh (see `../VERIFICATION.md`); a run against a real gh sign-in is still to do.
+Verified on 2026-12-14 against a scripted gh (see `../VERIFICATION.md`); a run against a real gh sign-in is #77.
 
 ## Rules for every step
 

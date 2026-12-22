@@ -9,6 +9,19 @@ The owner asked for a much bolder interface than the current restrained one. Thi
 shows it in a draft, and lists the slices that would bring it into the app without breaking the terminal, the
 performance budgets or the three platforms.
 
+## Open work
+
+Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file. "Not yet" and "still open" below describe the time each slice landed.
+
+- #82: badge pop (slice 2)
+- #83: pause the orbit for blocks out of sight (slice 4)
+- #84: notify when a Git or Docker job ends in the background (slice 4)
+- #88: group headings in the palette (slice 6)
+- #85: ambient light drift (slice 12)
+- #86: Git graph (slice 13)
+- #87: theme reveal and Zen motion (slice 14)
+- #89: measure the cost of the effects
+
 ## The idea
 
 Signal is one design language with four rules.

@@ -1,29 +1,29 @@
 # Terminal plan
 
-The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9), notifications (OSC 9, 777, 99), web links, search, copy on select and right-click paste it has had little work since the blocks arrived. This file tracks terminal features, custom keyboard shortcuts and the File Viewer editor so the work can continue on another machine. `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
+The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9), notifications (OSC 9, 777, 99), web links, search, copy on select and right-click paste it has had little work since the blocks arrived. Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file; it records the design of terminal features, custom keyboard shortcuts and the File Viewer editor. `../ROADMAP.md` holds the summary and `../ARCHITECTURE.md` the implemented design.
 
 ## Status
 
 | Step | Scope | Status |
 | --- | --- | --- |
 | T1 | Command marks from shell integration (OSC 133): prompt and output marks, exit code and duration, jump between commands, copy a command's output | Implemented 2026-12-17 |
-| T2 | File paths in output open in File Viewer at the line (`file:line:col`), folders in File Explorer | Implemented 2026-12-17; WSL and container paths planned |
+| T2 | File paths in output open in File Viewer at the line (`file:line:col`), folders in File Explorer | Implemented 2026-12-17; WSL, container and relative SSH paths: #47 |
 | T3 | Paste check: confirm multi-line pastes and show the lines first | Implemented 2026-12-17 |
 | T4 | Type in several panes at once (broadcast input to chosen panes of a tab) | Implemented 2026-12-17 |
 | T5 | Terminal settings: scrollback length, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths | Implemented 2026-12-17 |
 | T6 | Keyboard hints: label hashes, paths, URLs and IP addresses on screen and copy one by its label | Implemented 2026-12-22 |
-| T7 | WebGL renderer and inline images (sixel, iTerm2) as options | Planned; needs benchmarks first |
+| T7 | WebGL renderer and inline images (sixel, iTerm2) as options | #45, #46; needs benchmarks first |
 | K1 | Shortcut registry: every app shortcut gets an action id, a default chord and a scope | Implemented 2026-12-21 |
 | K2 | Settings → Keyboard: rebind, unbind and reset, with conflict and reservation checks | Implemented 2026-12-21 |
 | K3 | Block shortcuts (Docker Alt+1–4, Git F4, Browser Ctrl+F, …) in the registry | Implemented 2026-12-22 |
-| K4 | Export and import of custom shortcuts | Planned |
+| K4 | Export and import of custom shortcuts | #44 |
 | F0 | File Viewer editor engine (see F) | Decided 2026-12-17: Monaco |
 | F1 | Editor in File Viewer: one editing surface with line numbers, highlighting, theme and font from JovTerm | Implemented 2026-12-17 |
-| F2 | Editing features: multi-cursor, folding, brackets, minimap, find and replace with regex, Go to Line, comment toggle, indentation | Monaco's defaults and a Minimap setting implemented 2026-12-17; render whitespace, indentation conversion and the K2 conflict check for all of Monaco's keys planned (its main ones are listed) |
-| F3 | Several files per File Viewer block (file tabs) and Quick Open (Ctrl+P) inside the block's folder | Planned |
-| F4 | Git in the gutter: added, changed and deleted line marks; Annotate as a gutter column | Planned |
-| F5 | Code intelligence that needs no server: JavaScript and TypeScript completion and errors, JSON schema checks | Implemented 2026-12-17 behind Settings → Editor → Code intelligence (off by default); JSON schemas planned |
-| F6 | Markdown preview beside the source, scrolling together | Planned |
+| F2 | Editing features: multi-cursor, folding, brackets, minimap, find and replace with regex, Go to Line, comment toggle, indentation | Monaco's defaults and a Minimap setting implemented 2026-12-17; render whitespace and indentation conversion: #48; the K2 conflict check for all of Monaco's keys (its main ones are listed): #49 |
+| F3 | Several files per File Viewer block (file tabs) and Quick Open (Ctrl+P) inside the block's folder | #50, #51 |
+| F4 | Git in the gutter: added, changed and deleted line marks; Annotate as a gutter column | #52 |
+| F5 | Code intelligence that needs no server: JavaScript and TypeScript completion and errors, JSON schema checks | Implemented 2026-12-17 behind Settings → Editor → Code intelligence (off by default); JSON schemas: #53 |
+| F6 | Markdown preview beside the source, scrolling together | #54 |
 
 ## T1 · Command marks (OSC 133)
 
@@ -61,7 +61,7 @@ A link provider (`term.registerLinkProvider`, `src/renderer/core/terminal-links.
 - Opening goes through a new `term:open-path` channel (`src/main/terminal-paths.js`). The main process resolves the real path. Windows network paths (`\\server\share`, `//server`, `\\?\`) are refused before any lookup, because touching one signs in to that server. A file or folder inside a granted location opens at once; anything else asks first in a native dialog that names the real path ("Open C:\…\a.js in File Viewer?"). Shell reports still never grant access by themselves: the click and the native confirmation are the user's choice. A confirmed file is granted like a file opened with the picker; a confirmed folder is granted like a folder chosen with Browse.
 - Files open in a File Viewer in the same tab, scrolled to the line with the line marked; a File Viewer already showing that file is reused. Folders open in a File Explorer.
 - The Ctrl+click menu (December 2026). `term:inspect-path` finds the real path the same way without reading or granting anything and says whether it is a file, a folder or a program (Windows: `.exe`, `.com`, `.bat`, `.cmd`, `.ps1`; elsewhere the execute bit). A file offers **Open in File Viewer**, **Open With…** (`term:path-action` `open-with` grants the file, asking first outside the granted folders, then the existing `fs:open-with` chooser), **Show in File Explorer** (Finder, File Manager; `term:path-action` `reveal`, `shell.showItemInFolder`) and **Copy Path**; a folder **Open in JovTerm**, **Open in File Explorer** (`shell.openPath` on the folder) and **Copy Path**. A program also offers **Run in This Terminal**: it types the real path, quoted for the block's shell (`runPathCommand`: `& '…'` in PowerShell, `"…"` in cmd with `%` refused, single quotes in POSIX shells and fish, `^'…'` in Nushell), and Enter. It is enabled only in a shell block (not a saved command or Claude Code) whose shell is at its prompt, and never runs the printed text itself. SSH terminals offer Open in File Viewer and Copy Path.
-- SSH terminals: absolute POSIX paths open in a remote File Viewer on the same profile; relative paths over SSH, and container and WSL paths, are planned.
+- SSH terminals: absolute POSIX paths open in a remote File Viewer on the same profile; relative paths over SSH, and container and WSL paths, are #47.
 
 File Viewer gained `reveal(line, column)`, which selects the line and scrolls it a third of the way down. A Go to Line field (Ctrl+G) moves to F2, where the editor brings its own.
 
@@ -157,7 +157,7 @@ Decision: Monaco, used unmodified from npm, loaded only when the first File View
 
 Loading and lifetime: `loadMonaco` adds Monaco's AMD loader (`node_modules/monaco-editor/min/vs/loader.js`) the first time a File Viewer shows a text file, and the page keeps one copy. Nothing else in the page uses AMD after startup, so the loader's global `define` and `require` are safe. Each viewer owns one model (its text, undo history and unsaved edits) for its whole life and an editor widget only while it is visible: hiding the tab or workspace disposes the widget and keeps the model, and closing the block disposes both. Monaco starts its web workers from `blob:` URLs that `importScripts` the worker file, so the page's CSP gained `worker-src blob:`; scripts still load only from the app (`script-src 'self'`). Monaco is pinned (`0.58.0`, exact). Its README calls the AMD build deprecated, so a future Monaco release without it would need a checked-in build or a bundler; record that decision here before upgrading.
 
-**F2 · Editing.** Multi-cursor (Alt+click, Ctrl+D), column selection, folding, bracket matching and auto-closing, minimap (setting), find and replace with regex, case and whole-word, Go to Line (Ctrl+G), toggle comment (Ctrl+/), indentation detection and conversion, render whitespace, word wrap. The editor's shortcuts take part in the K2 conflict check under a `file-viewer` scope. Implemented with F1 as Monaco's defaults: multi-cursor, column selection, folding, brackets, find and replace (the block's Find button and Ctrl+F open Monaco's find widget, Ctrl+H replace), Go to Line, comment toggle, indentation detection, the Wrap lines setting and Settings → Editor → Minimap. JovTerm's own Ctrl+Shift chords, F2 (rename tab) and Ctrl+Tab win over Monaco's, because the app's key handler runs first. Planned: render whitespace and indentation conversion settings, and the K2 conflict check.
+**F2 · Editing.** Multi-cursor (Alt+click, Ctrl+D), column selection, folding, bracket matching and auto-closing, minimap (setting), find and replace with regex, case and whole-word, Go to Line (Ctrl+G), toggle comment (Ctrl+/), indentation detection and conversion, render whitespace, word wrap. The editor's shortcuts take part in the K2 conflict check under a `file-viewer` scope. Implemented with F1 as Monaco's defaults: multi-cursor, column selection, folding, brackets, find and replace (the block's Find button and Ctrl+F open Monaco's find widget, Ctrl+H replace), Go to Line, comment toggle, indentation detection, the Wrap lines setting and Settings → Editor → Minimap. JovTerm's own Ctrl+Shift chords, F2 (rename tab) and Ctrl+Tab win over Monaco's, because the app's key handler runs first. Open: render whitespace and indentation conversion settings (#48), and the K2 conflict check for all of Monaco's keys (#49).
 
 **F3 · Several files.** A strip of file tabs inside the block (unsaved dot, middle-click closes, closing an unsaved file asks), and Quick Open (Ctrl+P while the block is focused) listing files under the block's granted folder. The layout saves the open paths, never contents.
 
@@ -167,6 +167,6 @@ Loading and lifetime: `loadMonaco` adds Monaco's AMD loader (`node_modules/monac
 
 Settings → Editor → Code intelligence turns it on (`editorIntelligence`, off by default) and applies to open files at once. Monaco registers a language's service the first time a file of that language opens and cannot take it back, so with the setting off TypeScript, JavaScript, CSS, SCSS, Less and HTML files use a plain twin language (`jov-plain-typescript`, …) that loads the same highlighting through Monaco's own lazy loader and has no service, and no worker starts. Turning it on moves open files to the real language; turning it off moves them back, clears their checks and stops the workers. JSON's service switches in place (`setModeConfiguration`). Completion and hover popups follow the setting too.
 
-A single file has no project around it, so TypeScript skips errors for imports it cannot resolve (2307, 2792, 7016) and JavaScript gets syntax errors only. JSON allows comments, warns on trailing commas and never fetches a schema (the CSP forbids network access anyway). JSON schema checks by `$schema` or file name are planned.
+A single file has no project around it, so TypeScript skips errors for imports it cannot resolve (2307, 2792, 7016) and JavaScript gets syntax errors only. JSON allows comments, warns on trailing commas and never fetches a schema (the CSP forbids network access anyway). JSON schema checks by `$schema` or file name are #53.
 
 **F6 · Markdown.** Rendered Markdown beside the source, scrolling together, with the current safe renderer (no raw HTML).
