@@ -708,4 +708,6 @@ Cause, on the installed 0.4.1: Screen Recording was on in System Settings, `scre
 
 `node --test tests/mac-permissions.test.cjs` passes (4 tests), and `npm test` (442 of 446, 4 skipped) and `npm run check` pass on Node 24. A scratch Electron run from source with a temporary profile read the real state and showed the page in all three themes; the installed app's Repair state was set by hand for the captures (`screenshots/macos/settings-permissions-dark.png`).
 
-- Not checked: Repair in a packaged build (`tccutil` is stubbed in the tests), a screen reader. No benchmark was run.
+Signing: two `electron-builder --mac dir` builds with different versions have different code hashes and the same designated requirement (`identifier "dev.jovterm.app" and certificate leaf = H"35e2…"`); the second satisfies the first's, the installed ad-hoc 0.4.1 does not, and `codesign --verify --deep --strict` passes for both. A signed build started with a temporary home folder and opened a shell.
+
+- Not checked: a permission kept through a real update between two signed releases, signing on the release runner (offline), Repair in a packaged build (`tccutil` is stubbed in the tests), a screen reader. No benchmark was run.
