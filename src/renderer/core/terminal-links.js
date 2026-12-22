@@ -1,7 +1,7 @@
 'use strict';
 // File paths in terminal output: absolute and relative paths with the locations compilers, test runners and
 // tools print after them (file:12, file:12:5, file(12,5), File "x.py", line 12). Ctrl+click (Cmd+click)
-// opens them; renderer.js decides where. URLs are left to the web links addon.
+// shows what to do with one; renderer.js builds that menu. URLs are left to the web links addon.
 
 // Characters that end an unquoted path. Spaces end it too, so a path with spaces must be quoted.
 const pathStop = '\\s"\'`<>|*?:;,()\\[\\]{}';
@@ -99,8 +99,8 @@ function logicalLine(buffer, row, limit = 8192) {
   return { text: trimmed, cells: cells.slice(0, trimmed.length) };
 }
 
-// A link provider for one terminal. `open(link, row)` runs on Ctrl+click (Cmd+click on macOS); `row` is the
-// buffer row the link was clicked on, so the caller can tell which command printed it.
+// A link provider for one terminal. `open(link, row, event)` runs on Ctrl+click (Cmd+click on macOS); `row` is
+// the buffer row the link was clicked on, so the caller can tell which command printed it.
 function pathLinkProvider(term, { open, enabled = () => true, primary = event => event.ctrlKey }) {
   return {
     provideLinks(y, callback) {
@@ -115,7 +115,7 @@ function pathLinkProvider(term, { open, enabled = () => true, primary = event =>
             range: { start, end },
             text: text.slice(link.start, link.end),
             decorations: { pointerCursor: true, underline: true },
-            activate: event => { if (primary(event)) open(link, y - 1); },
+            activate: event => { if (primary(event)) open(link, y - 1, event); },
           };
         })
         .filter(link => link.range.start.y <= y && link.range.end.y >= y);
@@ -124,4 +124,24 @@ function pathLinkProvider(term, { open, enabled = () => true, primary = event =>
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { findPathLinks, logicalLine, pathLinkProvider };
+// The command line that runs a program at `file` (an absolute path) in a shell of `profile`, quoted so the
+// shell reads the whole path as one word and expands nothing in it; null when it cannot be quoted safely.
+function runPathCommand(file, profile) {
+  if (typeof file !== 'string' || !file || /[\x00-\x1f\x7f]/.test(file)) return null;
+  if (profile === 'powershell' || profile === 'pwsh') {
+    // PowerShell reads the typographic single quotes as quotes too, so each is doubled like '.
+    return "& '" + file.replace(/['\u2018\u2019\u201a\u201b]/g, quote => quote + quote) + "'";
+  }
+  if (profile === 'cmd') {
+    // cmd expands %NAME% even inside double quotes, and a file name cannot hold a double quote.
+    if (/[%"]/.test(file)) return null;
+    return /\.ps1$/i.test(file) ? 'powershell -File "' + file + '"' : '"' + file + '"';
+  }
+  if (profile === 'nu') return file.includes("'") ? null : "^'" + file + "'";
+  // fish reads \' and \\ inside single quotes as escapes; the POSIX shells read nothing there.
+  if (profile === 'fish') return "'" + file.replace(/[\\']/g, char => '\\' + char) + "'";
+  if (['shell', 'bash', 'zsh'].includes(profile)) return "'" + file.replace(/'/g, "'\\''") + "'";
+  return null;
+}
+
+if (typeof module !== 'undefined') module.exports = { findPathLinks, logicalLine, pathLinkProvider, runPathCommand };
