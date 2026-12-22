@@ -2508,6 +2508,19 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
     :root:not([data-fx="off"]) [data-glide-row][data-glide]::before { transition: translate 220ms var(--spring); }
   }
 }
+/* Keyboard hints (terminal-hints.js): labels over the items on a terminal's screen, the same at every Effects
+   level. The layer lets the pointer through, so scrolling still works. */
+.terminal-hints { position: absolute; inset: 0; z-index: 8; pointer-events: none; outline: none; }
+.hint-box { position: absolute; border-radius: 3px; background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: 0 0 0 1px var(--accent); }
+.hint-label { position: absolute; inset: 0 auto 0 0; display: flex; align-items: center; border-radius: 3px; background: var(--accent); color: var(--on-accent); font-weight: 700; line-height: 1; text-transform: uppercase; }
+.hint-typed { opacity: .55; }
+.hint-help { position: absolute; top: var(--s1); right: var(--s2); padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--fg); font: var(--text-section)/1.2 var(--ui); }
+.hint-help[data-low] { top: auto; bottom: var(--s1); }
+.hint-help[hidden] { display: none; }
+@media (forced-colors: active) {
+  .hint-box { outline: 1px solid Highlight; }
+  .hint-label { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
 /* Command cards (docs/plans/UI-PLAN.md, slice 11): an overlay on the terminal's rows, drawn by
    terminal-cards.js. At Off and in forced colours it is not shown and the short command marks stay. The
    colours come from the terminal's own scheme, set on the layer. Only its buttons take the pointer. */

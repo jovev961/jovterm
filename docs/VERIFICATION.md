@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Keyboard hints (2026-12-22)
+
+- `npm run check` (159 files) and every unit test (437 passed, 5 skipped for other systems) on Windows 11. `tests/terminal-hints.test.cjs` covers each kind of item, near misses (dates, times, versions, MAC addresses, words), items inside others, labels, and cells over wrapped rows, wide characters, emoji and the edges of the view.
+- `npm run verify:terminal` (extended with step 11; passed), and `npm run verify:terminal -- --hints` for that step alone, in about 15 seconds. Real keys: the shortcut opens and closes the hints; a hash, URL, address and path are copied exactly; Shift opens the path menu and copies an address; the boxes lie on their text; labels move with new output and leave with it; Ctrl+Shift+F closes the hints and opens Find; two-letter labels narrow and Backspace goes back; nothing reaches the shell.
+- `npm run verify:shortcuts` passed.
+- Found on the way: `logicalLine` counted an emoji as one character while matches count two, so a path after an emoji had its link one cell off. Fixed.
+- Captures, looked at in the three themes: `screenshots/ui/terminal-hints-{dark,light,midnight}.png` and `terminal-hints-typed-dark.png`.
+- Not checked: macOS and Linux in the running app, Serial, SSH and container blocks, opening a URL in the real browser, an input method, a screen reader, forced colours. No benchmark was run. `design-taste-frontend` is not available on this machine; `docs/DESIGN.md` was used.
+
 ## Block shortcuts (2026-12-22)
 
 - `npm run check` and `npm test` on Windows 11. `tests/shortcuts.test.cjs` runs the block scopes with `platform` set to `win32`, `linux` and `darwin`: defaults without clashes, one key in two blocks, an app shortcut over a block's key and back, Replace leaving other blocks alone, and every block action handled by its block. `tests/browser.test.cjs` covers the page keys and their short list of commands.

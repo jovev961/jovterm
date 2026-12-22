@@ -1119,6 +1119,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       observer.disconnect();
       session.cards.dispose();
       session.marks.dispose();
+      endHints(term);
       term.dispose();
       forgetPhoneTool(id);
       window.jov.close(id).catch(report);
@@ -1904,6 +1905,8 @@ function stepCommand(terminal, direction) {
 
 window.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;
+  const hint = hintKey(event);
+  if (hint === 'taken') return;
   if (event.code === 'Escape' && !$('find-bar').hidden && $('find-bar').contains(event.target)) {
     event.preventDefault();
     hideFind();
@@ -1921,7 +1924,7 @@ window.addEventListener('keydown', event => {
     return;
   }
   const terminal = (activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term;
-  const inTerminal = Boolean(terminal?.element?.contains(event.target));
+  const inTerminal = hint === 'closed' || Boolean(terminal?.element?.contains(event.target));
   const { scope } = shortcutById.get(id);
   if (scope === 'terminal' && !inTerminal) return;
   // Copy, paste, undo and word movement keep working in text fields when an app shortcut uses their keys.

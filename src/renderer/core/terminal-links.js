@@ -89,10 +89,9 @@ function logicalLine(buffer, row, limit = 8192) {
       const cell = line.getCell(x);
       if (!cell || cell.getWidth() === 0) continue;
       const chars = cell.getChars() || ' ';
-      for (const char of chars) {
-        text += char;
-        cells.push({ x: x + 1, y: y + 1 });
-      }
+      text += chars;
+      // One entry per UTF-16 unit, as matches count them: an emoji is two.
+      for (let unit = 0; unit < chars.length; unit++) cells.push({ x: x + 1, y: y + 1 });
     }
   }
   const trimmed = text.replace(/\s+$/, '');
