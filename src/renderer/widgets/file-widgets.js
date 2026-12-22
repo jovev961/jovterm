@@ -1166,7 +1166,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const fileApi = fileServiceFor(record, signal);
   const config = record.config;
   const remote = config.remote;
-  const { fileParent, fileName } = filePathsFor(remote);
+  const { fileParent, fileName, sameFilePath } = filePathsFor(remote);
   const content = fileElement('div', 'widget-content file-pane file-viewer');
   const panel = widgetPanel(pane, 'Viewer settings');
   const region = fileElement('div', 'file-document');
@@ -1190,6 +1190,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   });
   content.append(panel.element, region, empty.element, ...(gate ? [gate.element] : []), status.element);
   pane.append(content);
+  pane.classList.add('viewer-block');
 
   const watcher = remote ? { set() {} } : followFileDirectories(fileApi, () => refresh(), true);
   const observer = new ResizeObserver(() => { host?.layout(); drawAnnotation(); });
@@ -1214,6 +1215,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   let blame = null;
   let blameTicket = 0;
   let blameLoading = false;
+  let openTicket = 0;
   // A line to show once the text is on screen, as { line, column } (from a file path in a terminal).
   let pendingLine = Number.isSafeInteger(initialData?.line) && initialData.line > 0
     ? { line: initialData.line, column: Number.isSafeInteger(initialData.column) && initialData.column > 0 ? initialData.column : 1 } : undefined;
@@ -1401,7 +1403,10 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     loadMonaco().then(() => {
       if (signal.aborted || host) return;
       host = createFileEditorHost({ pane, onChange: edited, onView: drawAnnotation });
+      // The loading state may hold the focus and is about to hide.
+      const held = empty.element.contains(document.activeElement);
       render();
+      if (held) focusDocument();
     }, error => {
       if (signal.aborted) return;
       editorError = errorText(error);
@@ -1442,7 +1447,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     reloadButton.hidden = openWithButton.hidden = revealButton.hidden = !config.path;
     // Local-only tools: the native picker, Git, Windows shell actions and change following.
     // Git history works over SSH through the Git block; annotate does not yet.
-    if (remote) openButton.hidden = annotateButton.hidden = openWithButton.hidden = revealButton.hidden = followSwitch.hidden = true;
+    if (remote) openButton.hidden = quickButton.hidden = annotateButton.hidden = openWithButton.hidden = revealButton.hidden = followSwitch.hidden = true;
     panel.button.hidden = !file;
     if (!file) panel.close();
     region.hidden = !file;
@@ -1533,13 +1538,45 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       if (saving || dirty() && !await fileApi.fsConfirmDiscard()) return;
       const next = await fileApi.preview(fileParent(config.path || '') || currentDirectory(tab));
       if (signal.aborted || !next) return;
-      generation++;
-      queued = queuedDiscard = false;
-      viewing = 'read';
-      follow = false;
-      apply(next);
-      watcher.set(visible ? [next.path] : []);
+      replaceFile(next);
     } catch (error) { message = errorText(error); showStatus(); }
+  }
+
+  // Shows another file in this block.
+  function replaceFile(next) {
+    generation++;
+    queued = queuedDiscard = false;
+    viewing = 'read';
+    follow = false;
+    pendingLine = undefined;
+    apply(next);
+    watcher.set(visible ? [next.path] : []);
+    layoutChanged();
+  }
+
+  // Opens a file chosen in Quick Open. It is read before unsaved edits are given up, so a file that cannot be
+  // read leaves this one as it was.
+  async function openPath(target) {
+    const ticket = ++openTicket;
+    try {
+      if (!sameFilePath(target, config.path)) {
+        const next = await fileApi.fsRead(target);
+        const current = () => visible && !signal.aborted && !saving && ticket === openTicket;
+        if (!current() || dirty() && !await fileApi.fsConfirmDiscard() || !current()) return;
+        replaceFile(next);
+      }
+      focusDocument();
+    } catch (error) {
+      if (signal.aborted || ticket !== openTicket) return;
+      message = errorText(error);
+      showStatus();
+    }
+  }
+
+  function openQuick() {
+    if (!remote) { quick.open(); return; }
+    message = 'Quick Open works with files on this computer.';
+    showStatus();
   }
 
   async function save() {
@@ -1580,6 +1617,12 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   }
 
   const openButton = toolButton('open', 'Open file…', pick);
+  const quickButton = keyed(toolButton('quickOpen', 'Quick Open…', openQuick), 'viewer.quick-open');
+  const quick = createQuickOpen({
+    pane, onOpen: openPath, onClose: focusDocument,
+    // An empty block searches from the tab's terminal folder.
+    locations: () => [config.path || localTerminalDirectory(tab)].filter(Boolean),
+  });
   const readButton = toolButton('source', 'Source', () => setMode('read'), true);
   const markdownButton = toolButton('markdownLine', 'Rendered Markdown', () => setMode('markdown'), false);
   const saveButton = keyed(toolButton('save', 'Save', save), 'viewer.save');
@@ -1618,18 +1661,20 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     } catch (error) { message = errorText(error); showStatus(); }
   }, 'Reload from disk');
   const findButton = toolButton('search', 'Find and Replace (Ctrl+F)', openFind);
-  paneTools(pane).append(openButton, readButton, markdownButton, saveButton, annotateButton, findButton, panel.button);
+  paneTools(pane).append(openButton, quickButton, readButton, markdownButton, saveButton, annotateButton, findButton, panel.button);
   panel.element.append(wrapSwitch, followSwitch, uiActions(reloadButton, formatButton, copyButton, historyButton),
     uiActions(openWithButton, revealButton));
   pane.addEventListener('file-annotate', () => { if (file && !annotateButton.hidden) toggleAnnotate(); });
+  pane.addEventListener('file-quick-open', openQuick);
   function focusDocument() {
     if (file && isText() && host?.mounted && viewing === 'read') host.focus();
     else (file && !(isText() && !host) ? (reading.hidden ? rendered : reading) : empty).focus();
   }
-  // Save is taken before the editor sees the key, so a changed shortcut wins over the editor's own.
+  // Save and Quick Open are taken before the editor sees the key, so a changed shortcut wins over the editor's own.
   content.addEventListener('keydown', event => {
-    if (blockShortcut(event, 'viewer') !== 'viewer.save') return;
-    save();
+    const action = { 'viewer.save': save, 'viewer.quick-open': openQuick }[blockShortcut(event, 'viewer')];
+    if (!action) return;
+    action();
     event.preventDefault();
     event.stopPropagation();
   }, true);
@@ -1644,6 +1689,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   function suspend() {
     visible = false;
     panel.close();
+    quick.close();
     generation++;
     dropBlame();
     watcher.set([]);
