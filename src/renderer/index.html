@@ -364,7 +364,7 @@
   </header>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="Settings categories">
-      <button data-settings="appearance">Appearance</button><button data-settings="widgetbar">Widget bar</button><button data-settings="terminal">Terminal</button><button data-settings="editor">Editor</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard</button><button data-settings="about">About</button>
+      <button data-settings="appearance">Appearance</button><button data-settings="widgetbar">Widget bar</button><button data-settings="terminal">Terminal</button><button data-settings="editor">Editor</button><button data-settings="connections">Library</button><button data-settings="phone">Phone</button><button data-settings="shortcuts">Keyboard</button><button data-settings="permissions" hidden>Permissions</button><button data-settings="about">About</button>
     </nav>
     <div class="settings-content">
       <section data-setting-page="appearance"><h3>Appearance</h3>
@@ -441,6 +441,12 @@
         <output id="shortcut-status" class="form-status shortcut-status" role="status"></output>
         <div id="shortcut-list"></div>
       </section>
+      <section data-setting-page="permissions" hidden><h3>Permissions</h3>
+        <div class="setting-row"><span>Screen Recording<small>Lets programs in a terminal, such as Claude Code, take screenshots and record the screen.</small></span><span class="setting-controls"><span class="library-count" id="permission-screen-state" role="status"></span><button id="permission-screen-repair" type="button" aria-label="Repair Screen Recording" hidden>Repair…</button><button id="permission-screen-open" type="button" aria-label="Open Screen Recording in System Settings">System Settings…</button></span></div>
+        <div class="setting-row"><span>Accessibility<small>Lets programs in a terminal control the mouse and keyboard.</small></span><span class="setting-controls"><span class="library-count" id="permission-accessibility-state" role="status"></span><button id="permission-accessibility-repair" type="button" aria-label="Repair Accessibility" hidden>Repair…</button><button id="permission-accessibility-open" type="button" aria-label="Open Accessibility in System Settings">System Settings…</button></span></div>
+        <div class="setting-row"><span>On in System Settings but not allowed here?<small>After an update, macOS can keep the switch on for the previous version and refuse this one. Repair resets it so you can allow JovTerm again. Quit and reopen JovTerm after a change.</small></span></div>
+        <div id="permission-source" class="setting-row" hidden><span>Running from source<small>macOS may count these permissions for the app that started JovTerm, such as your terminal, so Repair works only in the installed app.</small></span></div>
+      </section>
       <section data-setting-page="about" hidden><h3>About</h3>
         <div class="setting-row"><span>JovTerm<small id="app-version">Version</small></span><span class="setting-controls"><button id="open-repo" type="button">GitHub</button></span></div>
         <div class="setting-row"><span>Updates<small id="update-state">Not checked yet.</small></span><span class="setting-controls"><button id="update-check" type="button">Check for Updates</button><button id="update-install" class="primary" type="button" hidden>Restart to Update</button></span></div>
@@ -503,5 +509,6 @@
 <script src="widgets/jira/jira-widget.js" defer></script>
 <script src="core/phone.js" defer></script>
 <script src="core/dockly.js" defer></script>
+<script src="core/permissions.js" defer></script>
 <script src="core/renderer.js" defer></script>
 </html>

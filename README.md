@@ -89,6 +89,10 @@ xattr -dr com.apple.quarantine /Applications/JovTerm.app
 
 or open it, and when macOS refuses, choose **Open Anyway** in System Settings › Privacy & Security. The installed app keeps its data in `~/Library/Application Support/jovterm`, and `npm start` in `~/Library/Application Support/jovterm-dev`. Settings → Phone shares chosen terminals with your iPhone or iPad through Tailscale (see [docs/plans/IOS-PLAN.md](docs/plans/IOS-PLAN.md)), and **Show terminals in Dockly** lists your terminals on a [Dockly](https://github.com/Dharma-09/dockly) desk phone, where a tap brings one to the front. Two more switches, off until you turn them on, let it read a terminal's last lines, and start Claude Code, run a finished block again or open a bookmark on this computer; it never types into a terminal (see [docs/plans/DOCKLY-PLAN.md](docs/plans/DOCKLY-PLAN.md)). System Monitor, Process Manager and the Network block read this Mac without root; CPU temperature and GPU load are not available (see [docs/plans/MACOS-PLAN.md](docs/plans/MACOS-PLAN.md)).
 
+### Screen Recording and Accessibility
+
+Programs in a JovTerm terminal, such as Claude Code taking a screenshot, use JovTerm's own macOS permissions. Because the app is ad-hoc signed, macOS treats each new version as a different app: after an update the switch in System Settings can still be on while access is refused. Settings → Permissions shows what is really allowed, and **Repair…** resets the old entry so you can allow JovTerm again. Then quit and reopen JovTerm.
+
 ## Release an update
 
 Installed copies check [GitHub Releases](https://github.com/jovev961/jovterm/releases) at launch and every six hours (Settings › About can turn this off or check now). A newer version downloads in the background and installs when you restart or quit. On macOS this needs JovTerm in a folder you can write to, such as Applications; a copy running from the disk image does not update.
