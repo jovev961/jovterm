@@ -54,6 +54,7 @@ const shortcutActions = [
   { id: 'terminal.previous-command', group: 2, title: 'Terminal: Go to Previous Command', chord: 'Mod+ArrowUp', scope: 'terminal' },
   { id: 'terminal.next-command', group: 2, title: 'Terminal: Go to Next Command', chord: 'Mod+ArrowDown', scope: 'terminal' },
   { id: 'terminal.copy-output', group: 2, title: 'Terminal: Copy Last Command Output', chord: null },
+  { id: 'terminal.hints', group: 2, title: 'Terminal: Copy by Label…', chord: 'Mod+Shift+KeyH', scope: 'terminal' },
   { id: 'terminal.zoom-in', group: 2, title: 'Terminal: Zoom In', chord: 'Mod+Equal', scope: 'terminal', also: ['Mod+Shift+Equal', 'Mod+NumpadAdd', 'Mod+Shift+NumpadAdd'] },
   { id: 'terminal.zoom-out', group: 2, title: 'Terminal: Zoom Out', chord: 'Mod+Minus', scope: 'terminal', also: ['Mod+Shift+Minus', 'Mod+NumpadSubtract', 'Mod+Shift+NumpadSubtract'] },
   { id: 'terminal.zoom-reset', group: 2, title: 'Terminal: Reset Zoom', chord: 'Mod+Digit0', scope: 'terminal', also: ['Mod+Shift+Digit0', 'Mod+Numpad0', 'Mod+Shift+Numpad0'] },

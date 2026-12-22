@@ -6,7 +6,8 @@
 // (states, sticky line, Put at Prompt, the alternate screen, clearing and Effects off), the scrollback
 // setting, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths, and typing in several blocks.
 // Uses an isolated profile and writes captures to screenshots/ui/ (screenshots/macos/ on macOS).
-// Run with `npm run verify:terminal`.
+// Also checks keyboard hints (Ctrl+Shift+H) with real keys.
+// Run with `npm run verify:terminal`; `npm run verify:terminal -- --hints` runs only the keyboard hints.
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -87,6 +88,127 @@ const windows = process.platform === 'win32';
       await js(`[...$("widget-menu").querySelectorAll("button")].find(row => row.textContent === ${JSON.stringify(choose)}).click()`);
     };
     const blocks = type => `[...active.page.querySelectorAll('.pane')].filter(pane => workspaceWidgets.get(pane)?.record.type === '${type}')`;
+    // 11. Keyboard hints: labels over the items on screen, copied or opened by real keys that never reach the shell.
+    const checkHints = async () => {
+      const mod = process.platform === 'darwin' ? 'meta' : 'control';
+      const press = async (keyCode, modifiers = []) => {
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+        if (/^[a-z]$/i.test(keyCode) && !modifiers.includes(mod)) win.webContents.sendInputEvent({ type: 'char', keyCode, modifiers });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+        await wait(60);
+      };
+      const term = 'terminals.get(hintPane.dataset.id).term';
+      const open = 'Boolean(openHints)';
+      const show = async () => {
+        await js(`${term}.focus()`);
+        await press('H', [mod, 'shift']);
+        try { await until(open, 40); } catch (error) {
+          console.error(await js(`(() => { const b = ${term}.buffer.active; return JSON.stringify({ status: $('status').textContent, focus: document.activeElement.className, view: b.viewportY, base: b.baseY,
+            rows: Array.from({ length: ${term}.rows }, (_, y) => b.getLine(b.viewportY + y)?.translateToString(true)).filter(Boolean) }); })()`));
+          throw error;
+        }
+      };
+      const type = async (text, modifiers) => {
+        const label = await js(`openHints.labels.get(${JSON.stringify(text)})`);
+        assert.ok(label, 'labelled: ' + text);
+        for (const letter of label) await press(letter, modifiers);
+      };
+      const row = `(() => { const b = ${term}.buffer.active; return b.getLine(b.baseY + b.cursorY).translateToString(true); })()`;
+      // A tab of its own, so nothing the other checks left behind matters.
+      const clip = await clipboard.readText();
+      await js('window.hintsFrom = active; addTab(); window.hintPane = active.current; void 0');
+      await until('activeSession()?.state === "running" && activeSession().marks.active');
+      await wait(1500);
+      await run('hintPane', (windows ? 'Set-Location ' : 'cd ') + "'" + project + "'");
+      await run('hintPane', 'echo "commit 5315de6a at https://example.com/x?a=1 on 10.0.0.1:8080 in src/app.js:12:3"');
+      await until(`${term}.buffer.active && terminals.get(hintPane.dataset.id).marks.atPrompt`);
+      const before = await js(row);
+      const ran = await js('terminals.get(hintPane.dataset.id).marks.commands().length');
+      for (const theme of ['dark', 'light', 'midnight']) {
+        await js(`$('theme').value = '${theme}'; $('theme').dispatchEvent(new Event('change'));`);
+        await show();
+        await shot('terminal-hints-' + theme);
+        await press('Escape');
+        assert.equal(await js(open), false, 'Escape closes');
+      }
+      await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);
+      // Each box lies on the cells that hold its text.
+      await show();
+      const off = await js(`(() => { const t = ${term}, screen = hintPane.querySelector('.xterm-screen').getBoundingClientRect(), b = t.buffer.active;
+        const boxes = [...hintPane.querySelectorAll('.hint-box')].filter(box => box.querySelector('.hint-label'));
+        return boxes.filter(box => { const at = box.getBoundingClientRect(), w = screen.width / t.cols, h = screen.height / t.rows;
+          const text = b.getLine(b.viewportY + Math.round((at.top - screen.top) / h)).translateToString(false, Math.round((at.left - screen.left) / w), Math.round((at.right - screen.left) / w));
+          return ![...openHints.labels.keys()].some(item => item.startsWith(text.trimEnd())) && box.append('<' + text + '>') === undefined; }).map(box => box.textContent); })()`);
+      assert.deepEqual(off, [], 'boxes lie on their text');
+      for (const text of ['5315de6a', 'https://example.com/x?a=1', '10.0.0.1:8080', 'src/app.js:12:3']) {
+        if (!await js(open)) await show();
+        await clipboard.writeText('nothing');
+        await type(text);
+        await until(`$('status').textContent === ${JSON.stringify('Copied ' + text)}`, 40);
+        assert.equal(await clipboard.readText(), text);
+        assert.equal(await js(open), false);
+        assert.ok(await js(`${term}.element.contains(document.activeElement)`), 'the terminal has the focus again');
+      }
+      // Shift opens: a path shows its menu, an address is copied.
+      await show();
+      await type('src/app.js:12:3', ['shift']);
+      await until('$("widget-menu").matches(":popover-open")');
+      assert.ok(await js('[...$("widget-menu").querySelectorAll("button")].some(item => item.textContent === "Open in File Viewer")'));
+      await js('$("widget-menu").hidePopover()');
+      await show();
+      await type('10.0.0.1:8080', ['shift']);
+      await until('$("status").textContent === "Copied 10.0.0.1:8080"', 40);
+      // Labels follow their text when output moves it, and go with it.
+      await show();
+      const label = await js('openHints.labels.get("5315de6a")');
+      const lowest = () => js('Math.max(...openHints.shown.filter(hint => hint.text === "5315de6a").map(hint => hint.spans[0].row))');
+      const baseY = () => js(`${term}.buffer.active.viewportY`);
+      const [firstRow, firstBase] = [await lowest(), await baseY()];
+      await js(`new Promise(done => ${term}.write('\\r\\n'.repeat(${term}.rows - 3), done))`);
+      await wait(200);
+      assert.equal(await js(open), true);
+      assert.equal(await js('openHints.labels.get("5315de6a")'), label);
+      assert.ok(await baseY() > firstBase, 'the screen scrolled');
+      assert.equal(await lowest(), firstRow - (await baseY() - firstBase));
+      await js(`new Promise(done => ${term}.write('\\r\\n'.repeat(${term}.rows), done))`);
+      await until('!openHints', 40);
+      // A shortcut closes the hints and still runs; the hints' own shortcut only closes them.
+      await run('hintPane', 'echo "commit 5315de6a"');
+      await show();
+      await press('H', [mod, 'shift']);
+      assert.equal(await js(open), false, 'the shortcut again closes');
+      await show();
+      await press('F', [mod, 'shift']);
+      assert.equal(await js(open), false);
+      await until('!$("find-bar").hidden', 40);
+      await js('hideFind()');
+      // The find bar gives its height back: the terminal resizes, which closes hints, and ConPTY repaints.
+      await wait(800);
+      // More than 26 items get two letters; one letter narrows them and Backspace goes back.
+      await js(`new Promise(done => ${term}.write('\\r\\n' + Array.from({ length: 40 }, (_, index) => 5000 + index).join(' ') + ' ', done))`);
+      await show();
+      const count = () => js('hintPane.querySelectorAll(".hint-label").length');
+      const all = await count();
+      assert.ok(all >= 40);
+      await press('j');
+      const some = await count();
+      assert.ok(some > 0 && some < all, 'one letter narrows the labels');
+      await shot('terminal-hints-typed-dark');
+      await press('Backspace');
+      assert.equal(await count(), all);
+      await type('5017');
+      await until('$("status").textContent === "Copied 5017"', 40);
+      // Nothing was typed into the shell or run.
+      assert.equal(await js('terminals.get(hintPane.dataset.id).marks.commands().length'), ran + 1, 'only the echo above ran');
+      await js(`${term}.input("\\r")`);
+      await wait(500);
+      assert.equal(await js(row), before, 'the prompt is empty');
+      await js('closeTab(active)');
+      await until('!document.contains(hintPane)', 40);
+      await js('activate(hintsFrom); void 0');
+      await clipboard.writeText(clip);
+      await wait(300);
+    };
     win.webContents.once('did-finish-load', async () => {
       try {
         win.setSize(1280, 800);
@@ -96,6 +218,11 @@ const windows = process.platform === 'win32';
         await until('activeSession().marks.active');
         // A shell with slow startup files reads input only once its first prompt is drawn.
         await wait(1500);
+        if (process.argv.includes('--hints')) {
+          await checkHints();
+          console.log('PASS terminal hints');
+          return;
+        }
         // 1. Real commands: success with output, a program's exit code, and a failure.
         const fail = windows ? 'cmd /c exit 3' : 'sh -c "exit 3"';
         const missing = windows ? 'Get-Item jov-missing-item' : 'ls jov-missing-item';
@@ -437,6 +564,7 @@ const windows = process.platform === 'win32';
         assert.equal(await js('active.broadcast'), undefined, 'one block alone is no group');
         assert.equal(await js('shellPane.hasAttribute("data-broadcast") || Boolean(shellPane.querySelector(".broadcast-tool"))'), false);
         assert.equal(await js('$("broadcast-status").hidden'), true);
+        await checkHints();
         // Zoomed for the captures below.
         await zoomKey('=');
         await zoomKey('=');

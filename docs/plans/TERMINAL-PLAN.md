@@ -11,7 +11,7 @@ The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9
 | T3 | Paste check: confirm multi-line pastes and show the lines first | Implemented 2026-12-17 |
 | T4 | Type in several panes at once (broadcast input to chosen panes of a tab) | Implemented 2026-12-17 |
 | T5 | Terminal settings: scrollback length, per-pane zoom (Ctrl+= / Ctrl+- / Ctrl+0), Unicode 11 widths | Implemented 2026-12-17 |
-| T6 | Keyboard hints: label hashes, paths, URLs and IP addresses on screen and copy one by its label | Planned |
+| T6 | Keyboard hints: label hashes, paths, URLs and IP addresses on screen and copy one by its label | Implemented 2026-12-22 |
 | T7 | WebGL renderer and inline images (sixel, iTerm2) as options | Planned; needs benchmarks first |
 | K1 | Shortcut registry: every app shortcut gets an action id, a default chord and a scope | Implemented 2026-12-21 |
 | K2 | Settings → Keyboard: rebind, unbind and reset, with conflict and reservation checks | Implemented 2026-12-21 |
@@ -89,9 +89,18 @@ The sheet (`src/renderer/core/terminal-paste.js`, `#paste-dialog`) names the she
 - **Ending.** A closed block, or one replaced by a connection switch, leaves the group; one block alone ends it. Closing the tab ends it.
 - Not copied: snippet inserts, the Run of a command block, and input from a paired phone, which goes to its own terminal's PTY directly.
 
-## T6, T7
+## T6 · Keyboard hints (implemented 2026-12-22)
 
-- **T6 Keyboard hints.** A key labels matches on screen (Git hashes, paths, URLs, IP addresses, numbers); typing a label copies the match, Shift opens it.
+`src/renderer/core/terminal-hints.js`. Ctrl+Shift+H (⌘⇧H; `terminal.hints`, or Terminal: Copy by Label… in the palette) labels the items on the screen of the focused terminal or Serial block, in full-screen programs too.
+
+- **Items.** http(s) URLs, the paths T2 finds, UUIDs, IPv4 and IPv6 addresses with a port or prefix, hashes (7 to 64 hex characters with a digit and a letter) and numbers of 4 or more digits that are not part of a date, decimal or version. Where kinds overlap the first in this order wins. URLs behind OSC 8 link text are not listed.
+- **Labels.** One letter each up to 26 texts, else two each (at most 676), so none is the start of another. The lowest item gets the easiest key, and equal texts share a label.
+- **Keys.** A label copies its text as printed. With Shift on the last letter a URL opens in the browser and a path shows the Ctrl+click menu (T2) with the same checks; anything else, and paths in container shells and Serial blocks, is copied. Backspace takes a letter back; a letter without a label is ignored; any other key, a click, a resize or losing the focus closes. A JovTerm shortcut closes the hints and still runs; a Ctrl or Alt key meant for the program only closes them.
+- **Input.** The overlay takes the focus while it is open, so keys, input methods and typing groups (T4) never reach a program. A program that asked for focus reports sees the focus leave and come back.
+- **Output meanwhile.** Each frame xterm draws moves the labels with their text. New texts get none, and the hints close when no labelled text is left.
+
+## T7
+
 - **T7 Renderer and images.** The WebGL addon and the image addon are optional and off by default until the benchmark shows their cost.
 
 ## K · Custom keyboard shortcuts

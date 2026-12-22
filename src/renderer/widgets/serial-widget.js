@@ -360,6 +360,7 @@ function initializeSerial({ pane, record, signal }) {
       removeClosed();
       observer.disconnect();
       widgetTerminals.delete(paneId);
+      endHints(term);
       term.dispose();
     },
   };

@@ -989,6 +989,7 @@ const commands = [
   command('terminal.next-command', 'down', () => jumpCommand(1)),
   command('terminal.clear', 'clear', () => clearTerminal()),
   command('terminal.copy-output', 'copy', () => copyLastOutput()),
+  command('terminal.hints', 'tag', () => startHints((activeSession() || widgetTerminals.get(active.current?.dataset.id))?.term, activeSession())),
   command('terminal.zoom-in', 'zoom-in', () => zoomTerminal(active.current, 1)),
   command('terminal.zoom-out', 'zoom-out', () => zoomTerminal(active.current, -1)),
   command('terminal.zoom-reset', 'search', () => zoomTerminal(active.current, 0)),
