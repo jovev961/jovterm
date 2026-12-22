@@ -49,6 +49,7 @@ const glyphs = {
   grid: '<path d="M4 4h5v5H4zm7 0h5v5h-5zM4 11h5v5H4zm9.5 0v5M11 13.5h5"/>',
   overview: '<rect x="2.5" y="3.5" width="6.5" height="5.5" rx="1.2"/><rect x="11" y="3.5" width="6.5" height="5.5" rx="1.2"/><rect x="2.5" y="11" width="15" height="5.5" rx="1.2"/><path d="M10.75 11v5.5"/>',
   run: '<path d="M6.5 4.5v11l9-5.5Z"/>',
+  claude: '<path d="M10 3v14M3 10h14M5 5l10 10M15 5 5 15"/>',
   snippet: '<path d="m7 6-4 4 4 4m6-8 4 4-4 4"/>',
   project: '<path d="M3 5h5l2 2h7v9H3V5Z"/><path d="m8 10.5 1.6 1.5L8 13.5m3.4 0h1.6"/>',
   options: '<circle cx="5" cy="10" r=".6"/><circle cx="10" cy="10" r=".6"/><circle cx="15" cy="10" r=".6"/>',
@@ -943,7 +944,7 @@ function resetWidgetBar() {
 
 // The Library page counts what each library dialog holds.
 function renderLibrarySettings() {
-  const counts = { projects, commands: savedCommands, snippets, workspaces, ssh: sshProfiles, backgrounds: backgroundLibrary };
+  const counts = { projects, commands: savedCommands, snippets, bookmarks, workspaces, ssh: sshProfiles, backgrounds: backgroundLibrary };
   for (const [key, values] of Object.entries(counts)) $('library-count-' + key).textContent = values.length ? values.length + ' saved' : 'None yet';
 }
 
@@ -971,6 +972,7 @@ const commands = [
   command('tab.new', 'plus', () => newTab()),
   command('tab.new-terminal', 'terminal', () => addTab()),
   command('tab.launchpad', 'plus', () => addTab({}, launchpadRecord())),
+  command('tab.claude', 'claude', () => openClaudeDialog()),
   command('block.actions', 'stack', () => {
     const bounds = active.current.getBoundingClientRect();
     openWidgetMenu(active, active.current, bounds.left + 8, bounds.top + 8);
@@ -1056,6 +1058,7 @@ const commands = [
   command('projects.manage', 'project', () => openProjects()),
   command('snippets.insert', 'snippet', () => openPalette('snippets')),
   command('snippets.manage', 'snippet', () => openSnippets()),
+  command('bookmarks.manage', 'link', () => openBookmarks()),
   command('block.run', 'run', () => runBlock()),
   command('terminal.connection', 'remote', () => changeTerminalConnection()),
   command('commands.manage', 'run', () => openCommands()),
@@ -1095,6 +1098,7 @@ function commandResults() {
     return matching([...shells, ...widgets, ...saved, ...connections]);
   }
   const folders = projects.map(entry => ['Open project: ' + entry.name, entry.icon, '', () => openProject(entry), entry.directory]);
+  const links = bookmarkRows(linkedEntries(bookmarks), 'Open bookmark: ');
   const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
   // Git actions for the file in the focused File Viewer.
   const viewer = workspaceWidgets.get(active.current)?.record;
@@ -1108,7 +1112,7 @@ function commandResults() {
   ] : [];
   const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
   const shells = shownProfiles().map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]);
-  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...saved, ...widgets, ...connections, ...layouts, ...openTabRows('Go to ')]);
+  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...links, ...saved, ...widgets, ...connections, ...layouts, ...openTabRows('Go to ')]);
 }
 
 // The open tabs of every live workspace, then the workspaces themselves, to jump to. A workspace that has
@@ -2019,6 +2023,7 @@ function initChrome() {
   $('settings-projects').onclick = () => { $('preferences').close(); openProjects(); };
   $('settings-commands').onclick = () => { $('preferences').close(); openCommands(); };
   $('settings-snippets').onclick = () => { $('preferences').close(); openSnippets(); };
+  $('settings-bookmarks').onclick = () => { $('preferences').close(); openBookmarks(); };
   $('settings-backgrounds').onclick = () => { $('preferences').close(); openBackgroundLibrary(); };
   $('widget-bar-command').onclick = () => { $('preferences').close(); openCommands(); };
   $('widget-bar-reset').onclick = () => resetWidgetBar();

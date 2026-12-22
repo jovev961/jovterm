@@ -6,6 +6,7 @@ const { isIP } = require('node:net');
 const pty = require('node-pty');
 const { isId, which, encodeScript, posixQuote, searchEnv, sshProgram: sshProgramFor } = require('./util');
 const shells = require('./shells');
+const { claudeSpec, claudeLaunch, claudeTranscriptExists } = require('./claude-launch');
 
 const outputIntervalMs = 4;
 const outputBatchLimit = 16 * 1024;
@@ -184,6 +185,13 @@ module.exports = function registerTerminals({ handle, send }) {
   }
 
   async function definition(options) {
+    // A Claude block on this PC: resumes its conversation once Claude Code has written it, else starts it.
+    if (options.claude !== undefined) {
+      if (options.ssh || options.container) throw new Error('Claude blocks run on this PC.');
+      const spec = claudeSpec(options.claude);
+      const resume = await claudeTranscriptExists(spec.sessionId);
+      return claudeLaunch(await which('claude') || await which('claude', true), { ...spec, resume });
+    }
     if (options.command !== undefined) {
       if (options.container) {
         const { id, shell } = options.container;
@@ -310,6 +318,8 @@ module.exports = function registerTerminals({ handle, send }) {
       while (closing.size && performance.now() < end) await new Promise(resolve => setTimeout(resolve, 50));
     },
     pids: () => [...sessions.values()].map(entry => entry.session.pid),
+    // The process a session runs, for the Dockly link to match Claude Code sessions to their terminal.
+    pidOf: id => sessions.get(id)?.session.pid ?? null,
     kind: id => sessions.get(id)?.kind,
     setTap(value) { tap = value; },
     // For phone sharing: the size of a running session, and input typed on a phone into a shared one.

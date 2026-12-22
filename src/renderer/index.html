@@ -163,6 +163,32 @@
     </footer>
   </form>
 </dialog>
+<dialog id="bookmark-dialog" class="sheet library" aria-labelledby="bookmark-heading" aria-describedby="bookmark-description">
+  <form id="bookmark-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="bookmark-heading">Bookmarks</h2><p id="bookmark-description">Web addresses you open often, such as a dev server or a project's dev and prod hosts.</p></div>
+      <button type="button" data-dismiss="bookmark-dialog" data-icon="close" title="Close" aria-label="Close bookmarks"></button>
+    </header>
+    <div class="library-body">
+      <div class="library-side">
+        <button id="bookmark-new" class="library-new" type="button"><span data-icon="plus"></span>New bookmark</button>
+        <jov-list id="bookmark-list" aria-label="Saved bookmarks" data-empty="No bookmarks yet."></jov-list>
+      </div>
+      <div class="sheet-fields">
+        <label class="row">Name <input id="bookmark-name" name="bookmark-name" maxlength="48" placeholder="Web app (dev)…"></label>
+        <div class="row"><label for="bookmark-url">Address</label><div class="field-row"><input id="bookmark-url" name="bookmark-url" class="mono" spellcheck="false" maxlength="2048" placeholder="localhost:4200…"><button id="bookmark-open" type="button">Open</button></div></div>
+        <label class="row">Project <select id="bookmark-project" name="bookmark-project"></select></label>
+        <p class="form-note">A bare host opens with https, or with http on this PC and private networks. Bookmarks are saved as plain text on this computer; leave tokens out of addresses.</p>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button id="bookmark-delete" class="danger" type="button">Delete</button>
+      <output id="bookmark-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="bookmark-dialog">Close</button>
+      <button class="primary" type="submit">Save Bookmark</button>
+    </footer>
+  </form>
+</dialog>
 <dialog id="overview" class="sheet overview" aria-labelledby="overview-heading" aria-describedby="overview-description">
   <header class="sheet-head">
     <div><h2 id="overview-heading">Overview</h2><p id="overview-description">Every open and saved workspace with its tabs. Choose a tab to go there.</p></div>
@@ -293,6 +319,28 @@
     </footer>
   </form>
 </dialog>
+<dialog id="claude-dialog" class="sheet" closedby="any" aria-labelledby="claude-heading" aria-describedby="claude-description">
+  <form id="claude-form" autocomplete="off" novalidate>
+    <header class="sheet-head">
+      <div><h2 id="claude-heading">New Claude session</h2><p id="claude-description">Claude Code in a new tab, in a project's folder or a workspace.</p></div>
+      <button type="button" data-dismiss="claude-dialog" data-icon="close" title="Close" aria-label="Close"></button>
+    </header>
+    <div class="sheet-fields">
+      <div class="row"><label for="claude-target">Where</label><select id="claude-target" name="claude-target" aria-describedby="claude-folder"></select><small id="claude-folder" class="row-hint"></small></div>
+      <label class="row">Model <select id="claude-model" name="claude-model"></select></label>
+      <label class="row">Effort <select id="claude-effort" name="claude-effort"></select></label>
+      <label class="row">Permissions <select id="claude-mode" name="claude-mode"></select></label>
+      <label class="row">Name <input id="claude-name" name="claude-name" maxlength="40" placeholder="Shown on the tab (optional)"></label>
+      <label class="row stacked">First message <textarea id="claude-prompt" name="claude-prompt" rows="3" maxlength="2000" placeholder="Optional. Claude starts on it right away."></textarea></label>
+      <p class="form-note">The block keeps only its session, never the conversation. When the workspace reopens, Resume continues it.</p>
+    </div>
+    <footer class="sheet-foot">
+      <output id="claude-status" class="form-status" role="status"></output>
+      <button type="button" data-dismiss="claude-dialog">Close</button>
+      <button class="primary" type="submit">Start Claude</button>
+    </footer>
+  </form>
+</dialog>
 <dialog id="backgrounds-dialog" class="sheet backgrounds" closedby="any" aria-labelledby="backgrounds-heading" aria-describedby="backgrounds-description">
   <header class="sheet-head">
     <div><h2 id="backgrounds-heading">Saved backgrounds</h2><p id="backgrounds-description">Images and videos you added stay on this PC until you delete them.</p></div>
@@ -369,6 +417,7 @@
         <div class="setting-row"><span>Projects<small>Folders with their own commands, snippets and workspaces.</small></span><span class="setting-controls"><span class="library-count" id="library-count-projects"></span><button id="settings-projects" type="button" aria-label="Manage projects">Manage…</button></span></div>
         <div class="setting-row"><span>Saved commands<small>Commands that run as blocks, from the palette or the widget bar.</small></span><span class="setting-controls"><span class="library-count" id="library-count-commands"></span><button id="settings-commands" type="button" aria-label="Manage saved commands">Manage…</button></span></div>
         <div class="setting-row"><span>Snippets<small>Text to insert into a terminal, with or without running it.</small></span><span class="setting-controls"><span class="library-count" id="library-count-snippets"></span><button id="settings-snippets" type="button" aria-label="Manage snippets">Manage…</button></span></div>
+        <div class="setting-row"><span>Bookmarks<small>Web addresses, alone or for a project, opened in a Browser block or your browser.</small></span><span class="setting-controls"><span class="library-count" id="library-count-bookmarks"></span><button id="settings-bookmarks" type="button" aria-label="Manage bookmarks">Manage…</button></span></div>
         <div class="setting-row"><span>Workspaces<small>Saved tab and block layouts.</small></span><span class="setting-controls"><span class="library-count" id="library-count-workspaces"></span><button id="settings-workspaces" type="button" aria-label="Manage workspaces">Manage…</button></span></div>
         <div class="setting-row"><span>SSH profiles<small>Hosts for terminals, files, Git and Docker over OpenSSH.</small></span><span class="setting-controls"><span class="library-count" id="library-count-ssh"></span><button id="settings-ssh" type="button" aria-label="Manage SSH profiles">Manage…</button></span></div>
         <div class="setting-row"><span>Backgrounds<small>Saved images and videos for the window and tabs.</small></span><span class="setting-controls"><span class="library-count" id="library-count-backgrounds"></span><button id="settings-backgrounds" type="button" aria-label="Manage saved backgrounds">Manage…</button></span></div>
@@ -382,7 +431,9 @@
         <h4>Paired devices</h4><ul id="phone-devices" class="phone-list"></ul>
         <h4>Recent activity</h4><ul id="phone-activity" class="phone-list phone-log"></ul>
         <h4>Dockly</h4>
-        <label><span>Show terminals in Dockly<small>Dockly, a desk dashboard on this computer, lists your terminals with their folder and whether a command is running, passed, failed or needs attention, and a tap brings one to the front. It never sees terminal output and cannot type. The link listens on this computer only.</small></span><input id="dockly-link" name="dockly-link" type="checkbox" role="switch"></label>
+        <label><span>Show terminals in Dockly<small>Dockly, a desk dashboard on this computer, lists your terminals with their folder and whether a command is running, passed, failed or needs attention, and a tap brings one to the front. It cannot type. The link listens on this computer only.</small></span><input id="dockly-link" name="dockly-link" type="checkbox" role="switch"></label>
+        <label><span>Let Dockly read the last lines<small>Opening a terminal on the Dockly card shows the last 20 lines it shows, read-only, on your paired phones. Off: Dockly never sees terminal output.</small></span><input id="dockly-tail" name="dockly-tail" type="checkbox" role="switch"></label>
+        <label><span>Let Dockly start Claude and restart terminals<small>A paired phone can open Claude Code in a new tab of a project or open workspace, run an exited shell or a finished block again, and open a bookmark on this PC. It picks only from what JovTerm lists.</small></span><input id="dockly-actions" name="dockly-actions" type="checkbox" role="switch"></label>
         <div class="setting-row"><span>Status<small id="dockly-status" aria-live="polite">Off.</small></span></div>
       </section>
       <section data-setting-page="shortcuts" hidden><h3>Keyboard</h3>
@@ -421,6 +472,8 @@
 <script src="core/overview.js" defer></script>
 <script src="core/commands.js" defer></script>
 <script src="core/projects.js" defer></script>
+<script src="core/claude.js" defer></script>
+<script src="core/bookmarks.js" defer></script>
 <script src="widgets/monitoring.js" defer></script>
 <script src="widgets/file-editor.js" defer></script>
 <script src="widgets/file-widgets.js" defer></script>

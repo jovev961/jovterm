@@ -34,14 +34,16 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('share:activity', listener);
     return () => ipcRenderer.removeListener('share:activity', listener);
   },
-  // Dockly link: Dockly lists terminals and focuses one; the renderer answers with plain metadata only.
+  // Dockly link: Dockly lists terminals and focuses one; with their own switches it reads a terminal's last lines,
+  // restarts a finished block or opens a Claude block. Main checks every answer again.
   docklyStatus: () => ipcRenderer.invoke('dockly:status'),
   docklyEnable: on => ipcRenderer.invoke('dockly:enable', on),
-  docklyCollectReply: (requestId, state) => ipcRenderer.invoke('dockly:collect-reply', requestId, state),
-  onDocklyCollect: callback => {
-    const listener = (_, requestId) => callback(requestId);
-    ipcRenderer.on('dockly:collect', listener);
-    return () => ipcRenderer.removeListener('dockly:collect', listener);
+  docklyOption: (name, on) => ipcRenderer.invoke('dockly:option', name, on),
+  docklyAnswer: (requestId, answer) => ipcRenderer.invoke('dockly:answer', requestId, answer),
+  onDocklyAsk: callback => {
+    const listener = (_, requestId, kind, payload) => callback(requestId, kind, payload);
+    ipcRenderer.on('dockly:ask', listener);
+    return () => ipcRenderer.removeListener('dockly:ask', listener);
   },
   onDocklyFocus: callback => {
     const listener = (_, id) => callback(id);
