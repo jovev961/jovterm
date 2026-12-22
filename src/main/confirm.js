@@ -7,6 +7,7 @@ const bin = process.platform === 'win32' ? 'the Recycle Bin' : 'the Trash';
 const kinds = {
   'delete-command': name => ({ title: 'Delete command', message: 'Delete ' + name + '?', detail: 'Blocks already open keep running. The command leaves the library and the widget bar.', action: 'Delete' }),
   'delete-snippet': name => ({ title: 'Delete snippet', message: 'Delete ' + name + '?', action: 'Delete' }),
+  'delete-bookmark': name => ({ title: 'Delete bookmark', message: 'Delete ' + name + '?', action: 'Delete' }),
   'delete-project': name => ({ title: 'Delete project', message: 'Delete ' + name + '?', detail: 'The folder on disk is not touched. Its linked commands and snippets stay in the library.', action: 'Delete' }),
   'delete-workspace': name => ({ title: 'Delete workspace', message: 'Delete ' + name + '?', detail: 'Open workspaces are not closed.', action: 'Delete' }),
   'delete-background': name => ({ title: 'Delete background', message: 'Delete ' + name + '?', detail: 'Tabs that show it now go back to the default. The file is removed from this PC.', action: 'Delete' }),
@@ -20,6 +21,18 @@ const kinds = {
     detail: 'JovTerm starts a server on this computer only and writes its address and a key to its data folder, where Dockly reads them. ' +
       'Dockly then sees each terminal\'s name, folder and whether a command is running, passed, failed or needs attention, and can bring one to the front. ' +
       'It never sees terminal output and cannot type.',
+    action: 'Turn On',
+  }),
+  'dockly-tail': () => ({
+    title: 'Dockly', message: 'Let Dockly read the last lines of a terminal?',
+    detail: 'When you open a terminal on the Dockly card, Dockly asks for the last 20 lines it shows and draws them on your paired phones. ' +
+      'Anything on screen, such as a token printed by a command, can then be read there. Dockly still cannot type.',
+    action: 'Turn On',
+  }),
+  'dockly-actions': () => ({
+    title: 'Dockly', message: 'Let Dockly start Claude sessions and restart terminals?',
+    detail: 'A paired phone can then open Claude Code in a new tab of one of your projects or open workspaces, run an exited shell or a finished block again, and open one of your bookmarks on this PC. ' +
+      'It chooses only from what JovTerm lists, never a folder or command of its own, and Claude keeps asking before it acts unless the phone picks Accept edits or Plan.',
     action: 'Turn On',
   }),
   'share-enable': () => ({

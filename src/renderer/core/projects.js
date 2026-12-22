@@ -68,6 +68,8 @@ function projectOptions(project, x, y, source) {
   rows.push(
     actionRow('terminal', 'Open Terminal', () => openProject(project, 'terminal')),
     actionRow('folder', 'Open File Explorer', () => openProject(project, 'explorer')),
+    actionRow('claude', 'New Claude Session…', () => openClaudeDialog('project:' + project.id)),
+    ...bookmarks.filter(entry => entry.project === project.id).map(entry => actionRow('link', 'Open ' + entry.name, () => openBookmark(entry), entry.url)),
     ...savedCommands.filter(entry => entry.project === project.id).map(entry => actionRow(entry.icon, 'Run ' + entry.name, () => {
       openProject(project, 'switch');
       if (currentProject() === project) launchCommand(entry);
@@ -132,7 +134,7 @@ function initProjects() {
     },
     changed(entry, deleted) {
       if (deleted) {
-        for (const [values, key] of [[savedCommands, 'commandBlocks'], [snippets, 'snippets']]) {
+        for (const [values, key] of [[savedCommands, 'commandBlocks'], [snippets, 'snippets'], [bookmarks, 'bookmarks']]) {
           for (const item of values.filter(value => value.project === entry.id)) saveNamed(values, key, { ...item, project: undefined });
         }
       }
