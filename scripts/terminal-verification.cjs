@@ -57,7 +57,8 @@ const windows = process.platform === 'win32';
     // Ctrl+click (Cmd+click) on the last output row of a terminal that holds `needle`, as a user would:
     // hover first so xterm finds the link, then click. A block that is still gliding to its new place
     // (the layout morph) is measured once it has arrived.
-    const ctrlClick = async (pane, needle) => {
+    // Ctrl+click (Cmd+click) on printed text; for a path that exists, then the row `choose` of the menu it shows.
+    const ctrlClick = async (pane, needle, choose) => {
       await until(`!document.getAnimations().some(animation => animation.id === 'morph')`);
       const point = JSON.parse(await js(`JSON.stringify((() => {
         const term = terminals.get(${pane}.dataset.id).term;
@@ -79,6 +80,11 @@ const windows = process.platform === 'win32';
       await wait(300);
       win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
       win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
+      if (!choose) return;
+      await until('$("widget-menu").matches(":popover-open")');
+      const rows = JSON.parse(await js('JSON.stringify([...$("widget-menu").querySelectorAll("button")].map(row => row.textContent))'));
+      assert.ok(rows.includes(choose) && rows.includes('Copy Path'), rows.join(' | '));
+      await js(`[...$("widget-menu").querySelectorAll("button")].find(row => row.textContent === ${JSON.stringify(choose)}).click()`);
     };
     const blocks = type => `[...active.page.querySelectorAll('.pane')].filter(pane => workspaceWidgets.get(pane)?.record.type === '${type}')`;
     win.webContents.once('did-finish-load', async () => {
@@ -220,7 +226,7 @@ const windows = process.platform === 'win32';
         asked.splice(0);
         await run('shellPane', (windows ? 'Set-Location ' : 'cd ') + "'" + project + "'");
         await run('shellPane', 'echo "src/app.js:12:3"');
-        await ctrlClick('shellPane', 'src/app.js:12:3');
+        await ctrlClick('shellPane', 'src/app.js:12:3', 'Open in File Viewer');
         await until(blocks('preview') + '.length === 1');
         await js(`window.viewerPane = ${blocks('preview')}[0]; void 0`);
         assert.equal(asked.length, 1);
@@ -245,7 +251,7 @@ const windows = process.platform === 'win32';
         // The same file again: the open viewer moves to the new line, and nothing is asked twice.
         await js('focusPane(active, shellPane); void 0');
         await run('shellPane', 'echo "src/app.js:30"');
-        await ctrlClick('shellPane', 'src/app.js:30');
+        await ctrlClick('shellPane', 'src/app.js:30', 'Open in File Viewer');
         await until('viewerPane.textContent.includes("Line 30")');
         assert.equal(await js(blocks('preview') + '.length'), 1);
         assert.equal(await js('fileEditorFor(viewerPane).selectionText()'), 'line 30 of app.js');
@@ -253,7 +259,7 @@ const windows = process.platform === 'win32';
         // A folder opens in File Explorer, after its own confirmation.
         await js('focusPane(active, shellPane); void 0');
         await run('shellPane', 'echo "./src/"');
-        await ctrlClick('shellPane', './src/');
+        await ctrlClick('shellPane', './src/', 'Open in JovTerm');
         await until(blocks('explorer') + '.length === 1');
         assert.match(asked[1].message, /Open this folder in File Explorer/);
         await until(blocks('explorer') + '[0].textContent.includes("app.js")');

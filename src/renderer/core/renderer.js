@@ -788,7 +788,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
   const observer = new ResizeObserver(() => {
     if (host.clientWidth && host.clientHeight) fit.fit();
   });
-  const session = { id, tab, term, observer, fit, profile, remote, container, signal, directory: options.directory, state: 'Starting' };
+  // `shell`: an interactive shell, not a block that runs one program (a saved command or Claude Code).
+  const session = { id, tab, term, observer, fit, profile, remote, container, signal, directory: options.directory, state: 'Starting', shell: record.type === 'terminal' };
   // Keys, composition and pastes mark input as typed, so a group of blocks copies only those (terminal-broadcast.js).
   watchTypedInput(host, session);
   // Command marks (OSC 133): the prompt, output and exit code of each command, for jumping and copying.
@@ -805,12 +806,12 @@ function initializeTerminal({ tab, pane, record, signal, waiting }) {
     copy: command => copyCommand(session, command),
     put: command => putAtPrompt(session, command),
   });
-  // File paths in the output open in File Viewer or File Explorer on Ctrl+click. Container shells have no
-  // file provider yet.
+  // Ctrl+click on a file path in the output shows what to do with it (open, show, run). Container shells have
+  // no file provider yet.
   if (!container) {
     term.registerLinkProvider(pathLinkProvider(term, {
       primary: primaryKey,
-      open: (link, row) => openTerminalPath(tab, session, id, link, row),
+      open: (link, row, event) => openTerminalPath(tab, session, id, link, row, event),
     }));
   }
   if (command) Object.assign(session, { name: options.name, icon: options.icon });
@@ -1184,21 +1185,64 @@ function jumpCommand(direction) {
   session.marks.jump(direction);
 }
 
-// A file path Ctrl+clicked in a terminal. Local paths go through the main process, which asks before
-// opening anything outside the granted folders; over SSH an absolute path opens on the same host.
-async function openTerminalPath(tab, session, id, link, row) {
+// A file path Ctrl+clicked in a terminal shows what to do with it at the pointer. Local paths go through the
+// main process, which finds the real file and asks before opening anything outside the granted folders; over
+// SSH an absolute path opens on the same host.
+async function openTerminalPath(tab, session, id, link, row, event) {
+  const x = event?.clientX ?? 0;
+  const y = event?.clientY ?? 0;
+  const copy = text => window.jov.writeClipboard(text).catch(report);
+  const fail = error => report(new Error(errorText(error)));
   try {
     if (session.remote) {
       if (!link.path.startsWith('/')) return report(new Error('Only absolute paths open from an SSH terminal.'), true);
       const name = link.path.split('/').filter(Boolean).at(-1) || link.path;
-      return openViewerAt(tab, { name, path: link.path }, link, session.remote);
+      return showMenu($('widget-menu'), [
+        actionRow('file', 'Open in File Viewer', () => openViewerAt(tab, { name, path: link.path }, link, session.remote)),
+        actionRow('copy', 'Copy Path', () => copy(link.path)),
+      ], x, y);
     }
-    const base = session.marks.directoryAt(row) || session.directory;
-    const result = await window.jov.openTerminalPath(id, { path: link.path, base });
-    if (!result || !tabs.includes(tab)) return;
-    if (result.kind === 'folder') addWidget(tab, explorerRecord({ directory: result.path }));
-    else openViewerAt(tab, result.file, link);
-  } catch (error) { report(new Error(errorText(error))); }
+    const request = { path: link.path, base: session.marks.directoryAt(row) || session.directory };
+    const found = await window.jov.inspectTerminalPath(id, request);
+    if (!found || !tabs.includes(tab) || session.signal.aborted) return;
+    const open = () => window.jov.openTerminalPath(id, request).then(result => {
+      if (!result || !tabs.includes(tab)) return;
+      if (result.kind === 'folder') addWidget(tab, explorerRecord({ directory: result.path }));
+      else openViewerAt(tab, result.file, link);
+    }).catch(fail);
+    const action = name => window.jov.terminalPathAction(id, request, name);
+    const rows = [];
+    if (found.program) {
+      const line = runPathCommand(found.path, session.profile);
+      const run = actionRow('run', 'Run in This Terminal', () => runAtPrompt(session, line));
+      run.disabled = !line || !canRunAtPrompt(session);
+      rows.push(run);
+    }
+    if (found.kind === 'folder') {
+      rows.push(actionRow('folder', 'Open in JovTerm', open));
+      rows.push(actionRow('external', 'Open in ' + fileManagerName, () => action('reveal').catch(fail)));
+    } else {
+      rows.push(actionRow('file', 'Open in File Viewer', open));
+      rows.push(actionRow('open', 'Open With…', () => action('open-with')
+        .then(granted => granted && window.jov.fsOpenWith(granted.path)).catch(fail)));
+      rows.push(actionRow('folder', 'Show in ' + fileManagerName, () => action('reveal').catch(fail)));
+    }
+    rows.push(actionRow('copy', 'Copy Path', () => copy(found.path)));
+    showMenu($('widget-menu'), rows, x, y);
+  } catch (error) { fail(error); }
+}
+
+// Run in This Terminal types a program's quoted path and Enter, only into a shell waiting at its prompt
+// (or one that does not mark its prompt). The path is the real one the main process found, never the
+// printed text.
+function canRunAtPrompt(session) {
+  return session.state === 'running' && session.shell && (!session.marks.active || session.marks.atPrompt);
+}
+
+function runAtPrompt(session, line) {
+  if (!line || session.signal.aborted || !canRunAtPrompt(session)) return;
+  session.term.focus();
+  window.jov.input(session.id, line + '\r').catch(report);
 }
 
 // Shows a file at a line: in a File Viewer of this tab that already has it, or in a new one.
