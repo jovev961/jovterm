@@ -171,7 +171,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         await until(() => js(`Array.from(window.lx.querySelectorAll('.file-row .file-label')).some(node => node.textContent === 'local.txt')`));
         await js(`window.lx.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 300 }))`);
         await menuClick('Paste Here');
-        await until(() => fs.access(path.join(localDir, 'deploy.sh')).then(() => true, () => false));
+        await until(() => fs.stat(path.join(localDir, 'deploy.sh')).then(file => file.size > 0, () => false));
         assert.equal(await fs.readFile(path.join(localDir, 'deploy.sh'), 'utf8'), '#!/bin/sh\nset -e\necho deploying\n');
         await until(() => js(`Array.from(window.lx.querySelectorAll('.file-row .file-label')).some(node => node.textContent === 'deploy.sh')`));
         await shot('copy-to-pc');
@@ -244,12 +244,12 @@ require.cache[modulePath].exports = Object.assign(options => {
         assert.deepEqual({ ...sftp.stats(), connections: undefined }, { connections: undefined, leases: 2, prompts: 0 });
         await shot('viewer-dark');
         await js(`fileEditorFor(viewer).replaceText('# Server notes\\n\\n- rotate logs\\n- renew certificate\\n- update kernel\\n')`);
-        await js(`viewer.querySelector('[aria-label="Save (Ctrl+S)"]').click()`);
+        await js(`viewer.querySelector('[aria-label="Save"]').click()`);
         await until(async () => (await fs.readFile(path.join(home, 'notes.md'), 'utf8')).includes('update kernel'));
         await wait(1100);
         await fs.writeFile(path.join(home, 'notes.md'), 'changed by someone else\n');
         await js(`(host => host.replaceText(host.value() + 'mine\\n'))(fileEditorFor(viewer))`);
-        await js(`viewer.querySelector('[aria-label="Save (Ctrl+S)"]').click()`);
+        await js(`viewer.querySelector('[aria-label="Save"]').click()`);
         await until(() => js(`viewer.querySelector('.widget-status').textContent.includes('changed on the server')`));
         assert.equal(await fs.readFile(path.join(home, 'notes.md'), 'utf8'), 'changed by someone else\n');
         await shot('viewer-stale');
@@ -310,5 +310,9 @@ require.cache[modulePath].exports = Object.assign(options => {
 })().catch(error => { console.error(error); app.exit(1); });
 
 app.on('quit', () => {
-  for (const folder of [root, otherRoot, localDir]) if (folder) require('node:fs').rmSync(folder, { recursive: true, force: true });
+  for (const folder of [root, otherRoot, localDir]) if (folder) {
+    // The scripted servers may still hold a folder for a moment on Windows. A leftover temporary folder is no failure.
+    try { require('node:fs').rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    catch (error) { console.warn('Temporary folder left behind: ' + error.message); }
+  }
 });

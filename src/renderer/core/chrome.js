@@ -161,12 +161,6 @@ function fillProfileSelect(select) {
 function primaryKey(event) {
   return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
-// The letter or digit of a chord, in lower case. Option on macOS types another character (Option+1 is ¡), so
-// there the physical key decides; elsewhere the layout does, which keeps AltGr characters out of Ctrl+Alt chords.
-function chordKey(event) {
-  const physical = mac && event.altKey ? /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] : undefined;
-  return (physical || event.key).toLowerCase();
-}
 // Shortcut text is written with Ctrl; macOS shows the Cmd symbols. Ctrl+Tab stays Ctrl on every platform.
 function shortcutLabel(text) {
   if (!mac || typeof text !== 'string') return text;
@@ -454,11 +448,13 @@ function uiSegmented(label, options, selected, onChange) {
   const element = uiElement('div', 'ui-segmented');
   element.setAttribute('role', 'group');
   element.setAttribute('aria-label', label);
-  const buttons = options.map(([value, text, title]) => {
+  // An option is [value, text, title, shortcut id]; the last two are optional.
+  const buttons = options.map(([value, text, title, shortcut]) => {
     const node = button(text, () => {
       if (element.value !== value) { set(value); onChange(value); }
       else if (element.hasAttribute('data-compact')) showSegmentedMenu(element, node);
     }, title || text);
+    if (shortcut) keyed(node, shortcut).dataset.tooltip = title || text;
     node.dataset.value = value;
     node.append(icon('down'));
     return node;
@@ -473,7 +469,7 @@ function uiSegmented(label, options, selected, onChange) {
   }
   element.addEventListener('keydown', event => {
     const index = buttons.indexOf(document.activeElement);
-    if (index < 0) return;
+    if (index < 0 || event.ctrlKey || event.altKey || event.metaKey) return;
     const keys = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1 };
     if (!(event.key in keys)) return;
     event.preventDefault();
@@ -599,6 +595,12 @@ function showHeaderMenu(bar, more) {
   if (!rows.length) return;
   const bounds = more.getBoundingClientRect();
   showMenu($('header-menu'), rows, bounds.left, bounds.bottom + 4);
+}
+
+// Shows an action's current keys in a control's tooltip.
+function keyed(node, id) {
+  node.dataset.shortcut = id;
+  return node;
 }
 
 function toolButton(name, label, action, pressed) {
@@ -995,18 +997,18 @@ const commands = [
   command('terminal.open-folder', 'folder', () => openFolder()),
   command('file.open', 'file', () => pickPreview()),
   ['Git: Commit…', 'branch', '', () => launchWidget('git')],
-  ['Git: Show Log', 'branch', 'Alt+9 in Git', () => gitCommand('log')],
+  command('git.log', 'branch', () => gitCommand('log')),
   ['Git: Branches…', 'branch', '', () => gitCommand('branches')],
-  ['Git: New Branch…', 'plus', 'Ctrl+Alt+N in Git', () => gitCommand('new-branch')],
-  ['Git: Update Project…', 'update', 'Ctrl+T in Git', () => gitCommand('update')],
-  ['Git: Push', 'push', 'Ctrl+Shift+K in Git', () => gitCommand('push')],
+  command('git.new-branch', 'plus', () => gitCommand('new-branch')),
+  command('git.update', 'update', () => gitCommand('update')),
+  command('git.push', 'push', () => gitCommand('push')),
   ['Git: Fetch', 'fetch', '', () => gitCommand('fetch')],
   ['Git: Show Console', 'console', '', () => gitCommand('console')],
   ['Git: Resolve Conflicts…', 'merge', '', () => gitCommand('resolve')],
   ['Git: Stash Changes…', 'stack', '', () => gitCommand('stash')],
-  ['Git: Show Stashes', 'stack', 'Alt+8 in Git', () => gitCommand('stashes')],
+  command('git.stashes', 'stack', () => gitCommand('stashes')),
   ['Git: New Changelist…', 'plus', '', () => gitCommand('new-changelist')],
-  ['Git: Move to Another Changelist…', 'stack', 'F6 in Git', () => gitCommand('move-changelist')],
+  command('git.move-changelist', 'stack', () => gitCommand('move-changelist')),
   ['Git: Set Active Changelist…', 'stack', '', () => gitCommand('active-changelist')],
   ['Git: Choose Repository…', 'project', '', () => gitCommand('repositories')],
   ['Git: Interactive Rebase…', 'edit', '', () => gitCommand('rebase')],
@@ -1015,35 +1017,35 @@ const commands = [
   ['Git: Push All Tags', 'push', '', () => gitCommand('push-tags')],
   ['Git: Clone…', 'fetch', '', () => gitCommand('clone')],
   ['Git: Create Repository', 'plus', '', () => gitCommand('init')],
-  ['Docker: Show Containers', 'docker', 'Alt+1 in Docker', () => dockerCommand('containers')],
-  ['Docker: Show Images', 'docker', 'Alt+2 in Docker', () => dockerCommand('images')],
-  ['Docker: Show Volumes', 'volume', 'Alt+3 in Docker', () => dockerCommand('volumes')],
-  ['Docker: Show Networks', 'network', 'Alt+4 in Docker', () => dockerCommand('networks')],
+  command('docker.containers', 'docker', () => dockerCommand('containers')),
+  command('docker.images', 'docker', () => dockerCommand('images')),
+  command('docker.volumes', 'volume', () => dockerCommand('volumes')),
+  command('docker.networks', 'network', () => dockerCommand('networks')),
   ['Docker: Pull Image', 'fetch', 'Docker', () => dockerCommand('pull')],
   ['Docker: Build Image', 'build', 'Docker', () => dockerCommand('build')],
   ['Docker: New Volume', 'volume', 'Docker', () => dockerCommand('new-volume')],
   ['Docker: New Network', 'network', 'Docker', () => dockerCommand('new-network')],
-  ['GitHub: Show Pull Requests', 'pullRequest', 'Alt+1 in GitHub', () => githubCommand('pulls')],
-  ['GitHub: Show Issues', 'issue', 'Alt+2 in GitHub', () => githubCommand('issues')],
-  ['GitHub: Show Actions Runs', 'workflow', 'Alt+3 in GitHub', () => githubCommand('actions')],
-  ['GitHub: Show Notifications', 'bell', 'Alt+4 in GitHub', () => githubCommand('inbox')],
-  ['GitHub: New Pull Request…', 'plus', 'Ctrl+Alt+N in GitHub', () => githubCommand('new-pull')],
-  ['GitHub: Show Files Changed', 'compare', 'Ctrl+Alt+F in GitHub', () => githubCommand('files')],
+  command('github.pulls', 'pullRequest', () => githubCommand('pulls')),
+  command('github.issues', 'issue', () => githubCommand('issues')),
+  command('github.actions', 'workflow', () => githubCommand('actions')),
+  command('github.inbox', 'bell', () => githubCommand('inbox')),
+  command('github.new-pull', 'plus', () => githubCommand('new-pull')),
+  command('github.files', 'compare', () => githubCommand('files')),
   ['GitHub: Open Repository in Browser', 'external', '', () => githubCommand('open-repository')],
-  ['Jira: Show Board', 'board', 'Alt+1 in Jira', () => jiraCommand('board')],
-  ['Jira: Show Assigned to Me', 'ticket', 'Alt+2 in Jira', () => jiraCommand('assigned')],
-  ['Jira: Show Reported by Me', 'ticket', 'Alt+3 in Jira', () => jiraCommand('reported')],
-  ['Jira: Show a Project', 'ticket', 'Alt+4 in Jira', () => jiraCommand('project')],
-  ['Jira: Search with JQL', 'search', 'Alt+5 in Jira', () => jiraCommand('jql')],
-  ['Jira: New Work Item…', 'plus', 'Ctrl+Alt+N in Jira', () => jiraCommand('new')],
+  command('jira.board', 'board', () => jiraCommand('board')),
+  command('jira.assigned', 'ticket', () => jiraCommand('assigned')),
+  command('jira.reported', 'ticket', () => jiraCommand('reported')),
+  command('jira.project', 'ticket', () => jiraCommand('project')),
+  command('jira.jql', 'search', () => jiraCommand('jql')),
+  command('jira.new', 'plus', () => jiraCommand('new')),
   ['Jira: Open Site in Browser', 'external', '', () => jiraCommand('open-site')],
-  ['Network: Show Ports', 'network', 'Alt+1 in Network', () => networkCommand('ports')],
-  ['Network: Show Connections', 'network', 'Alt+2 in Network', () => networkCommand('connections')],
-  ['Network: Show Interfaces', 'network', 'Alt+3 in Network', () => networkCommand('interfaces')],
+  command('network.ports', 'network', () => networkCommand('ports')),
+  command('network.connections', 'network', () => networkCommand('connections')),
+  command('network.interfaces', 'network', () => networkCommand('interfaces')),
   ['Network: Test Reachability…', 'pulse', 'Ping a host or test a port', () => networkCommand('probe')],
-  ['Browser: Open Address…', 'globe', 'Ctrl+L in Browser', () => browserCommand('address')],
-  ['Browser: Reload', 'refresh', 'F5 in Browser', () => browserCommand('reload')],
-  ['Browser: Find in Page', 'search', 'Ctrl+F in Browser', () => browserCommand('find')],
+  command('browser.address', 'globe', () => browserCommand('address')),
+  command('browser.reload', 'refresh', () => browserCommand('reload')),
+  command('browser.find', 'search', () => browserCommand('find')),
   command('browser.fullscreen', 'fullscreen', () => browserCommand('fullscreen')),
   command('block.launcher', 'grid', () => openPalette('blocks')),
   command('overview.open', 'overview', () => openOverview()),
@@ -1164,7 +1166,7 @@ function renderCommands() {
     row.setAttribute('role', 'option');
     row.tabIndex = -1;
     row.onmousedown = event => event.preventDefault();
-    const keys = id ? shortcutText(id) : shortcutLabel(shortcut);
+    const keys = id ? paletteKeys(id) : shortcutLabel(shortcut);
     if (keys) row.append(uiElement('kbd', '', keys));
     list.append(row);
   }

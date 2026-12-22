@@ -38,12 +38,12 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
   const heading = uiElement('span', 'github-review-title');
   const fileSelect = uiSelect('Changed file', [], undefined, value => showFile(files.findIndex(file => file.path === value)));
   fileSelect.classList.add('github-review-select');
-  const previous = iconButton('up', 'Previous file (Alt+Up)', () => step(-1));
-  const next = iconButton('down', 'Next file (Alt+Down)', () => step(1));
+  const previous = keyed(iconButton('up', 'Previous file', () => step(-1)), 'github.previous-file');
+  const next = keyed(iconButton('down', 'Next file', () => step(1)), 'github.next-file');
   const totals = uiElement('span', 'github-review-totals');
   const reload = iconButton('refresh', 'Read the files and comments again', () => load(true));
   const browser = iconButton('external', 'Open Files changed in Browser', () => openUrl(pull?.url ? pull.url + '/files' : ''));
-  const reviewButton = Object.assign(button('Review…', () => openSheet(), 'Submit a review (Ctrl+Alt+R)'), { className: 'primary github-review-submit' });
+  const reviewButton = Object.assign(keyed(button('Review…', () => openSheet(), 'Submit a review'), 'github.review'), { className: 'primary github-review-submit' });
   bar.append(back, heading, fileSelect, previous, next, totals, reload, browser, reviewButton);
   const nav = uiElement('nav', 'github-review-files');
   nav.setAttribute('aria-label', 'Changed files');
@@ -463,14 +463,15 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (event.altKey && !event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      event.preventDefault();
-      step(event.key === 'ArrowUp' ? -1 : 1);
-    } else if (primaryKey(event) && event.altKey && chordKey(event) === 'r') {
-      event.preventDefault();
-      event.stopPropagation();
-      openSheet();
+      return;
     }
+    const action = blockShortcut(event, 'github');
+    if (action === 'github.previous-file') step(-1);
+    else if (action === 'github.next-file') step(1);
+    else if (action === 'github.review') openSheet();
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
   });
 
   return {

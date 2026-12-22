@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Block shortcuts (2026-12-22)
+
+- `npm run check` and `npm test` on Windows 11. `tests/shortcuts.test.cjs` runs the block scopes with `platform` set to `win32`, `linux` and `darwin`: defaults without clashes, one key in two blocks, an app shortcut over a block's key and back, Replace leaving other blocks alone, and every block action handled by its block. `tests/browser.test.cjs` covers the page keys and their short list of commands.
+- `npm run verify:shortcuts` (extended; passed) uses real key events in a Docker block: the default view key, a changed one, the old key left free, the tooltip and palette, and an app shortcut that covers the key and gives it back; a changed Git key is checked in its tooltip. It retries a capture when Electron answers `UnknownVizError`, which happened on the first frame after its reload.
+- `verify:git`, `verify:git-ssh`, `verify:docker`, `verify:network`, `verify:github`, `verify:jira`, `verify:browser`, `verify:widgets` and `verify:sftp` passed with the default keys. Their synthetic key events now carry the physical key.
+- `verify:sftp` read a downloaded file before its contents arrived, and its clean-up could end in an error box; both are fixed in the harness.
+- Captures: `screenshots/ui/shortcuts-blocks.png` and `shortcuts-blocks-{dark,light,midnight}.png`.
+- Not checked: macOS and Linux in the running app, changed Browser keys inside a page, changed keys on a non-US keyboard. No benchmark was run.
+
 ## Browser block: full screen (2026-12-21)
 
 - `npm run check` (150 files) and `npm test` (407 passed, 5 skipped for other systems) on Windows 11. `tests/browser.test.cjs` covers which contents may go full screen, the order Escape leaves in, one block at a time, a window that was already full screen, an exit by the system, an exit asked for during the macOS animation, closing the block and turning the setting off. `tests/shortcuts.test.cjs` covers the `browser` scope and both defaults.

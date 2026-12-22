@@ -390,6 +390,7 @@ function gitStashView(host) {
 
   // Keyboard: arrows, Home and End move; Enter applies; Delete drops; Tab reaches the files.
   viewport.onkeydown = event => {
+    if (blockShortcut(event, 'git')) return;
     const key = event.key;
     if (key === 'ArrowDown') choose(selected + 1, true);
     else if (key === 'ArrowUp') choose(selected - 1, true);
@@ -405,9 +406,11 @@ function gitStashView(host) {
     event.preventDefault();
   };
   details.addEventListener('keydown', event => {
-    if (event.key === 'F7' && !event.ctrlKey && !event.altKey) {
-      if (!changed.diffView.step(event.shiftKey ? -1 : 1)) changed.step(event.shiftKey ? -1 : 1);
-    } else if (event.altKey && !event.ctrlKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) changed.step(event.key === 'ArrowLeft' ? -1 : 1);
+    const action = blockShortcut(event, 'git');
+    const direction = action?.startsWith('git.previous-') ? -1 : 1;
+    if (action === 'git.previous-change' || action === 'git.next-change') {
+      if (!changed.diffView.step(direction)) changed.step(direction);
+    } else if (action === 'git.previous-file' || action === 'git.next-file') changed.step(direction);
     else return;
     event.preventDefault();
     event.stopPropagation();

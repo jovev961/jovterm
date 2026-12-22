@@ -15,7 +15,7 @@ The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9
 | T7 | WebGL renderer and inline images (sixel, iTerm2) as options | Planned; needs benchmarks first |
 | K1 | Shortcut registry: every app shortcut gets an action id, a default chord and a scope | Implemented 2026-12-21 |
 | K2 | Settings → Keyboard: rebind, unbind and reset, with conflict and reservation checks | Implemented 2026-12-21 |
-| K3 | Block shortcuts (Docker Alt+1–4, Git F4, Browser Ctrl+F, …) in the registry | Planned |
+| K3 | Block shortcuts (Docker Alt+1–4, Git F4, Browser Ctrl+F, …) in the registry | Implemented 2026-12-22 |
 | K4 | Export and import of custom shortcuts | Planned |
 | F0 | File Viewer editor engine (see F) | Decided 2026-12-17: Monaco |
 | F1 | Editor in File Viewer: one editing surface with line numbers, highlighting, theme and font from JovTerm | Implemented 2026-12-17 |
@@ -96,16 +96,16 @@ The sheet (`src/renderer/core/terminal-paste.js`, `#paste-dialog`) names the she
 
 ## K · Custom keyboard shortcuts
 
-K1 and K2 are implemented in `src/renderer/core/shortcuts.js`; each block's own keys are still in its widget file (K3). As built, where it differs from the plan below:
+K1, K2 and K3 are implemented in `src/renderer/core/shortcuts.js`. As built, where it differs from the plan below:
 
 - The table is in its own file, not `chrome.js`, and groups actions by topic (Tabs and workspaces, Blocks, Terminal, Window and library). It also lists palette actions that have no default key, such as Settings, New workspace and Clear, so they can get one.
-- Settings → Keyboard lists the blocks' own keys under "Inside a block", read only. A new app shortcut that uses one of them says which blocks lose it.
+- Settings → Keyboard lists the blocks' keys that cannot be changed under "Inside a block", read only. A new shortcut that uses one of them says which blocks lose it.
 - A saved change always wins over a default. An action whose key is taken shows "Not working: … uses these keys".
 - The terminal warning covers every chord a terminal program reads, not only the listed ones. Copy terminal selection on Ctrl+C is worded differently: it copies only while something is selected and otherwise leaves ^C to the program.
 - In a text field outside the terminal, keys that edit text (Ctrl+A/C/V/X/Z, word movement) keep editing even when an app shortcut uses them.
 - Key names follow the keyboard layout (`navigator.keyboard.getLayoutMap`), because chords are matched on the physical key.
 - Browser blocks forward the current app chords from the page (`browser:shortcuts`).
-- The scope `browser` (2026-12-21, for Browser: Full Screen on F11) is the first block scope in the table: the action runs only while a Browser block is the current block, so terminals and other blocks keep the key. The other block shortcuts are still K3.
+- The scope `browser` (2026-12-21, for Browser: Full Screen on F11) is the first block scope in the table: the action runs only while a Browser block is the current block, so terminals and other blocks keep the key. Full Screen also works when the block is current but does not have the focus.
 
 **K1 · Registry.** One table in `chrome.js` gives each action an id (`tab.new`, `block.split-right`, `terminal.previous-command`, …), a title, a default chord and a scope: `app` (anywhere), `terminal` (a focused terminal) or a block type (`git`, `docker`, `browser`, …). The global handler, palette hints, tooltips and the shortcut list read from it, so a rebound key shows everywhere. Chords are stored platform-neutral, with `Mod` for Ctrl on Windows and ⌘ on macOS, and matched on the physical key (`event.code`), as `chordKey` does today.
 
@@ -120,7 +120,13 @@ A program outside JovTerm that grabs a key globally (PowerToys, AutoHotkey) cann
 
 Each changed row has Reset; the footer has Reset All. Only changes are stored, in a new localStorage key `keybindings` (`{ version: 1, bindings: { id: chord | null } }`), validated on load: unknown ids are kept for newer versions, invalid chords fall back to the default, and a stored chord that now collides keeps the first action and marks the other as conflicting in the list instead of dropping it.
 
-**K3 · Block shortcuts** move into the registry with their block scope, so the conflict check covers them too.
+**K3 · Block shortcuts (implemented 2026-12-22).** The command keys of Git, Docker, GitHub, Jira, Network, Browser, File Explorer and File Viewer (Save) are in the table with their block as scope and a section each in Settings → Keyboard.
+
+- Keys conflict only where both could answer: two blocks can share a key, and so can a block and a terminal.
+- An app shortcut may cover a block's key after a warning. The block's action is not erased: its row says what covers it, and it works again when the app shortcut moves. A block action that wants an app shortcut's key asks to replace it.
+- Each block keeps its own listener and asks `blockShortcut(event, scope)`, so when a key applies (which view, not while writing a message) has not changed. Commit and Commit and Push still work only in the message field.
+- Not changeable: list navigation, Escape, single letters (rebase, Jira's M), Ctrl+Enter and Ctrl+S in forms and in the merge, rebase and diff editors, and Monaco's own keys. The K2 check knows the ones with a modifier.
+- Letters and digits in Docker, GitHub, Jira and Network now match by physical key like every other shortcut.
 
 **K4 · Export and import** of the `keybindings` value as a JSON file, validated like the stored value.
 

@@ -301,7 +301,7 @@ require.cache[modulePath].exports = options => {
         assert.ok(ran.includes('compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yml up -d'));
 
         // Images view (Alt+2), removal by tag.
-        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true }))`);
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', altKey: true }))`);
         await until(async () => (await rows()).length === 7);
         assert.equal(await js('dockerPane.querySelector(".pane-meta").textContent'), '7 images');
         await click('busybox:1.36');
@@ -396,7 +396,7 @@ require.cache[modulePath].exports = options => {
         await until(() => js('dockerPane.querySelector(".docker-build").hidden'));
 
         // Volumes view (Alt+3): users from docker ps mounts, sizes on request, create, removal asks first.
-        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', altKey: true }))`);
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', altKey: true }))`);
         await until(async () => (await rows()).length === 4);
         assert.match((await rows()).at(-1), /scratch.*Unused/);
         await click('shop_pgdata');
@@ -427,7 +427,7 @@ require.cache[modulePath].exports = options => {
         answer = 0;
 
         // Networks view (Alt+4): subnets and attached containers; Docker's own networks cannot be removed.
-        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '4', altKey: true }))`);
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '4', code: 'Digit4', altKey: true }))`);
         await until(async () => (await rows()).length === 5);
         assert.match((await rows())[0], /lab.*10\.42\.0\.0\/24/);
         await click('shop_default');
@@ -459,7 +459,7 @@ require.cache[modulePath].exports = options => {
         win.setSize(700, 560);
         await shot('docker-networks-compact');
         win.setSize(1280, 800);
-        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '1', altKey: true }))`);
+        await js(`dockerPane.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true }))`);
         await until(async () => (await rows()).length === 6);
         await until(() => docker.stats().usageLeases === 1 && docker.stats().usageReaders === 1);
 

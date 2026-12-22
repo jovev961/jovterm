@@ -3,7 +3,7 @@
 // The Network block: listening ports, connections and adapters on this PC or a Linux SSH host, plus ping
 // and TCP port checks. Sockets and adapters come from the shared monitoring collector (one sampler per
 // context, polled only while a visible block reads it); checks go through network:probe in main.
-const networkViews = [['ports', 'Ports', 'Listening ports (Alt+1)'], ['connections', 'Connections', 'Connections (Alt+2)'], ['interfaces', 'Interfaces', 'Network adapters (Alt+3)']];
+const networkViews = [['ports', 'Ports', 'Listening ports', 'network.ports'], ['connections', 'Connections', 'Connections', 'network.connections'], ['interfaces', 'Interfaces', 'Network adapters', 'network.interfaces']];
 const networkRowHeight = 28;
 const networkStates = {
   listen: 'Listening', established: 'Established', 'syn-sent': 'SYN sent', 'syn-received': 'SYN received',
@@ -566,7 +566,7 @@ function initializeNetwork(environment) {
   const observer = new ResizeObserver(([entry]) => { viewportHeight = entry.contentRect.height; schedule(); });
   viewport.addEventListener('scroll', schedule, { passive: true });
   table.addEventListener('keydown', event => {
-    if (event.target !== table) return;
+    if (event.target !== table || blockShortcut(event, 'network')) return;
     if ((event.key === 'Delete' || (event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu')) {
       if (event.key === 'Delete') { event.preventDefault(); endSelection(); return; }
       event.preventDefault();
@@ -591,9 +591,8 @@ function initializeNetwork(environment) {
     if (!selected) choose(0, true);
   });
   pane.addEventListener('keydown', event => {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const view = networkViews[Number(chordKey(event)) - 1]?.[0];
-    if (!view) return;
+    const view = blockShortcut(event, 'network')?.slice('network.'.length);
+    if (!networkViews.some(([name]) => name === view)) return;
     event.preventDefault();
     setView(view);
   });

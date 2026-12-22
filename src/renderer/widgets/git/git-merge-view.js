@@ -14,8 +14,8 @@ function gitMergeView({ onApply, onCancel, onAccept, onDirty = () => {} }) {
   const element = uiElement('div', 'git-merge');
   element.tabIndex = -1;
   const bar = uiElement('div', 'git-diff-bar git-merge-bar');
-  const previous = iconButton('up', 'Previous change (Shift+F7)', () => step(-1));
-  const next = iconButton('down', 'Next change (F7)', () => step(1));
+  const previous = keyed(iconButton('up', 'Previous change', () => step(-1)), 'git.previous-change');
+  const next = keyed(iconButton('down', 'Next change', () => step(1)), 'git.next-change');
   const reference = uiSegmented('Compare the result with', [['yours', 'Yours'], ['theirs', 'Theirs']], 'yours', value => { shownReference = value; layoutPanes(); });
   reference.classList.add('git-merge-reference');
   const summary = uiElement('span', 'git-diff-summary');
@@ -462,7 +462,9 @@ function gitMergeView({ onApply, onCancel, onAccept, onDirty = () => {} }) {
   }
 
   element.addEventListener('keydown', event => {
-    if (event.key === 'F7' && !event.ctrlKey && !event.altKey) step(event.shiftKey ? -1 : 1);
+    const action = blockShortcut(event, 'git');
+    if (action === 'git.previous-change') step(-1);
+    else if (action === 'git.next-change') step(1);
     else if (event.key === 'Enter' && primaryKey(event) && !event.altKey && !event.shiftKey) apply();
     else if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey) onCancel();
     else return;

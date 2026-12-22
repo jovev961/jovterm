@@ -285,8 +285,8 @@ function editorFontOptions() {
 }
 
 // One host per File Viewer. Needs Monaco loaded (`loadMonaco`). `onChange` runs after each edit,
-// `onSave` for Ctrl+S (⌘S) inside the editor, `onView` after scrolling or layout changes.
-function createFileEditorHost({ pane, onChange, onSave, onView }) {
+// `onView` after scrolling or layout changes.
+function createFileEditorHost({ pane, onChange, onView }) {
   const monaco = window.monaco;
   let model = null;
   let editor = null;
@@ -358,10 +358,6 @@ function createFileEditorHost({ pane, onChange, onSave, onView }) {
         renderLineHighlight: 'line', smoothScrolling: false, links: false, contextmenu: true,
         mouseWheelZoom: false, padding: { top: 4, bottom: 4 }, tabSize: 4, detectIndentation: true,
         stickyScroll: { enabled: false }, ariaLabel: 'File contents', ...editorOptions(),
-      });
-      editor.addAction({
-        id: 'jovterm.save', label: 'Save', keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-        run: () => onSave?.(),
       });
       listeners.push(editor.onDidScrollChange(() => onView?.()), editor.onDidLayoutChange(() => onView?.()),
         editor.onDidChangeHiddenAreas(() => onView?.()));

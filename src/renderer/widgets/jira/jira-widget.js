@@ -9,8 +9,8 @@
 // jira-picker.js and jira-board.js; the list reuses the GitHub block's virtualized list structure.
 const jiraRowHeight = 44;
 const jiraViews = [
-  ['board', 'Board', 'A Jira board (Alt+1)'], ['assigned', 'Assigned', 'Assigned to me (Alt+2)'], ['reported', 'Reported', 'Reported by me (Alt+3)'],
-  ['project', 'Project', 'A project (Alt+4)'], ['jql', 'JQL', 'Search with JQL (Alt+5)'],
+  ['board', 'Board', 'A Jira board', 'jira.board'], ['assigned', 'Assigned', 'Assigned to me', 'jira.assigned'], ['reported', 'Reported', 'Reported by me', 'jira.reported'],
+  ['project', 'Project', 'A project', 'jira.project'], ['jql', 'JQL', 'Search with JQL', 'jira.jql'],
 ];
 const jiraStates = { new: 'To do', indeterminate: 'In progress', done: 'Done' };
 const jiraInstall = 'https://developer.atlassian.com/cloud/acli/guides/install-' + (platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : 'linux') + '/';
@@ -125,7 +125,7 @@ function initializeJira({ tab, pane, record, signal }) {
   const searchField = uiElement('label', 'pane-search');
   searchField.append(icon('search'), search);
   pane.querySelector('.pane-title').after(switcher, boardChip, sprintChip, projectChip, filter, searchField);
-  const newItem = toolButton('plus', 'New Work Item (Ctrl+Alt+N)', () => openForm());
+  const newItem = keyed(toolButton('plus', 'New Work Item', () => openForm()), 'jira.new');
   const openSite = toolButton('external', 'Open Jira in Browser', () => openUrl(info?.url));
   const refresh = toolButton('refresh', 'Refresh', () => load(true));
   paneTools(pane).append(newItem, openSite, refresh, panel.button);
@@ -1213,7 +1213,7 @@ function initializeJira({ tab, pane, record, signal }) {
   const observer = new ResizeObserver(([entry]) => { viewportHeight = entry.contentRect.height; schedule(); });
   viewport.addEventListener('scroll', schedule, { passive: true });
   list.addEventListener('keydown', event => {
-    if (event.target !== list) return;
+    if (event.target !== list || blockShortcut(event, 'jira')) return;
     const current = focusIndex >= 0 ? focusIndex : items.findIndex(row => row.key === selected);
     if (event.key === 'Enter' && current >= 0) {
       event.preventDefault();
@@ -1248,15 +1248,11 @@ function initializeJira({ tab, pane, record, signal }) {
     if (focusIndex < 0) choose(0, true);
   });
   pane.addEventListener('keydown', event => {
-    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      const view = { 1: 'board', 2: 'assigned', 3: 'reported', 4: 'project', 5: 'jql' }[chordKey(event)];
-      if (!view) return;
-      event.preventDefault();
-      setView(view);
-    } else if (primaryKey(event) && event.altKey && !event.shiftKey && chordKey(event) === 'n') {
-      event.preventDefault();
-      openForm();
-    }
+    const action = blockShortcut(event, 'jira')?.slice('jira.'.length);
+    if (jiraViews.some(([value]) => value === action)) setView(action);
+    else if (action === 'new') openForm();
+    else return;
+    event.preventDefault();
   });
   const onCommand = event => {
     const command = event.detail;

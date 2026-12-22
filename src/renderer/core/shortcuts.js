@@ -1,4 +1,4 @@
-// Keyboard shortcuts (docs/plans/TERMINAL-PLAN.md, K1 and K2). One table names every action that can have a
+// Keyboard shortcuts (docs/plans/TERMINAL-PLAN.md, K1 to K3). One table names every action that can have a
 // shortcut, with its default. The key handler in renderer.js, the palette, tooltips, the overview, Browser
 // blocks and Settings → Keyboard all read the chords from here, so a changed key shows everywhere.
 //
@@ -8,12 +8,16 @@
 const chordModifiers = ['Mod', 'Ctrl', 'Alt', 'Shift'];
 const chordCodes = /^(?:Key[A-Z]|Digit\d|F(?:[1-9]|1\d|2[0-4])|Numpad(?:\d|Add|Subtract|Multiply|Divide|Decimal|Enter)|Arrow(?:Up|Down|Left|Right)|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Equal|Minus|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|IntlBackslash|IntlRo|IntlYen)$/;
 
-const shortcutGroups = ['Tabs and workspaces', 'Blocks', 'Terminal', 'Window and library'];
+// The blocks with shortcuts of their own, by scope, as people see them named.
+const blockScopes = { git: 'Git', docker: 'Docker', github: 'GitHub', jira: 'Jira', network: 'Network', browser: 'Browser', explorer: 'File Explorer', viewer: 'File Viewer' };
+const shortcutGroups = ['Tabs and workspaces', 'Blocks', 'Terminal', 'Window and library', ...Object.values(blockScopes)];
+const blockActions = (scope, rows) => rows.map(([id, title, chord, more]) =>
+  ({ id: scope + '.' + id, group: 4 + Object.keys(blockScopes).indexOf(scope), title: blockScopes[scope] + ': ' + title, chord, scope, ...more }));
 
 // Fields: id (saved, never renamed), group, title, default chord (null: none until the user sets one).
-// `scope` is `app` (anywhere, the default), `terminal` (only while a terminal has focus) or `browser` (only while
-// a Browser block is the current block, so other blocks and programs keep the key). `darwin` is a different default
-// on macOS. `also` lists extra chords that work while the default is in place and give way to
+// `scope` is `app` (anywhere, the default), `terminal` (only while a terminal has focus) or a block of `blockScopes`
+// (only while that block has focus, so two blocks can use one key). A block's own listener asks `blockShortcut` which
+// action a key means, and decides whether it applies there. `darwin` is a different default on macOS. `also` lists extra chords that work while the default is in place and give way to
 // any other action. `passes` marks an action that leaves the key to the program when it has nothing to do.
 const shortcutActions = [
   { id: 'tab.new', group: 0, title: 'New tab', chord: 'Mod+Shift+KeyT' },
@@ -42,8 +46,6 @@ const shortcutActions = [
   { id: 'block.focus-down', group: 1, title: 'Focus block below', chord: 'Mod+Shift+ArrowDown' },
   ...Array.from({ length: 9 }, (_, index) => (
     { id: 'block.focus-' + (index + 1), group: 1, title: 'Focus block ' + (index + 1), chord: 'Mod+Shift+Digit' + (index + 1) })),
-  // macOS uses F11 to show the desktop.
-  { id: 'browser.fullscreen', group: 1, title: 'Browser: Full Screen', chord: 'F11', darwin: 'Mod+Shift+Enter', scope: 'browser' },
 
   { id: 'terminal.find', group: 2, title: 'Find in terminal', chord: 'Mod+Shift+KeyF' },
   { id: 'terminal.copy', group: 2, title: 'Copy terminal selection', chord: 'Mod+Shift+KeyC', passes: true },
@@ -72,20 +74,82 @@ const shortcutActions = [
   { id: 'status-bar.toggle', group: 3, title: 'Toggle status bar', chord: null },
   { id: 'zen.toggle', group: 3, title: 'Toggle distraction-free mode', chord: 'Mod+Shift+KeyJ' },
   { id: 'settings.open', group: 3, title: 'Settings', chord: null },
+
+  ...blockActions('git', [
+    ['commit', 'Commit', 'Mod+Enter', { also: ['Mod+NumpadEnter'] }],
+    ['commit-push', 'Commit and Push', 'Mod+Alt+Enter', { also: ['Mod+Alt+NumpadEnter'] }],
+    ['message', 'Write Commit Message', 'Mod+KeyK'],
+    ['update', 'Update Project…', 'Mod+KeyT'],
+    ['push', 'Push', 'Mod+Shift+KeyK'],
+    ['new-branch', 'New Branch…', 'Mod+Alt+KeyN'],
+    ['changes', 'Show Changes', 'Alt+Digit0'],
+    ['log', 'Show Log', 'Alt+Digit9'],
+    ['stashes', 'Show Stashes', 'Alt+Digit8'],
+    ['previous-change', 'Previous Change', 'Shift+F7'],
+    ['next-change', 'Next Change', 'F7'],
+    ['previous-file', 'Previous File', 'Alt+ArrowLeft'],
+    ['next-file', 'Next File', 'Alt+ArrowRight'],
+    ['open-file', 'Open File', 'F4'],
+    ['move-changelist', 'Move to Another Changelist…', 'F6'],
+  ]),
+  ...blockActions('docker', [
+    ['containers', 'Show Containers', 'Alt+Digit1'],
+    ['images', 'Show Images', 'Alt+Digit2'],
+    ['volumes', 'Show Volumes', 'Alt+Digit3'],
+    ['networks', 'Show Networks', 'Alt+Digit4'],
+  ]),
+  ...blockActions('github', [
+    ['pulls', 'Show Pull Requests', 'Alt+Digit1'],
+    ['issues', 'Show Issues', 'Alt+Digit2'],
+    ['actions', 'Show Actions Runs', 'Alt+Digit3'],
+    ['inbox', 'Show Notifications', 'Alt+Digit4'],
+    ['new-pull', 'New Pull Request…', 'Mod+Alt+KeyN'],
+    ['files', 'Show Files Changed', 'Mod+Alt+KeyF'],
+    ['review', 'Submit Review…', 'Mod+Alt+KeyR'],
+    ['previous-file', 'Previous Changed File', 'Alt+ArrowUp'],
+    ['next-file', 'Next Changed File', 'Alt+ArrowDown'],
+  ]),
+  ...blockActions('jira', [
+    ['board', 'Show Board', 'Alt+Digit1'],
+    ['assigned', 'Show Assigned to Me', 'Alt+Digit2'],
+    ['reported', 'Show Reported by Me', 'Alt+Digit3'],
+    ['project', 'Show a Project', 'Alt+Digit4'],
+    ['jql', 'Search with JQL', 'Alt+Digit5'],
+    ['new', 'New Work Item…', 'Mod+Alt+KeyN'],
+  ]),
+  ...blockActions('network', [
+    ['ports', 'Show Ports', 'Alt+Digit1'],
+    ['connections', 'Show Connections', 'Alt+Digit2'],
+    ['interfaces', 'Show Interfaces', 'Alt+Digit3'],
+  ]),
+  ...blockActions('browser', [
+    ['address', 'Open Address…', 'Mod+KeyL'],
+    ['find', 'Find in Page', 'Mod+KeyF'],
+    ['reload', 'Reload', 'F5', { also: ['Mod+KeyR'] }],
+    ['back', 'Back', 'Alt+ArrowLeft'],
+    ['forward', 'Forward', 'Alt+ArrowRight'],
+    // macOS uses F11 to show the desktop.
+    ['fullscreen', 'Full Screen', 'F11', { darwin: 'Mod+Shift+Enter' }],
+  ]),
+  ...blockActions('explorer', [
+    ['filter', 'Filter Files', 'Mod+KeyF'],
+    ['back', 'Previous Folder', 'Alt+ArrowLeft'],
+  ]),
+  ...blockActions('viewer', [
+    ['save', 'Save', 'Mod+KeyS'],
+  ]),
 ];
 const shortcutById = new Map(shortcutActions.map(action => [action.id, action]));
 
-// Keys that belong to a block while it has focus and cannot be changed yet (K3). The palette catalog names the
-// others ("Alt+1 in Docker"); these have no palette action. A new shortcut that uses one of them says so.
+// Keys inside a block that cannot be changed: the editor's own, and the ones that finish a form or act on a row.
+// A new shortcut that uses one of them says so.
 const blockShortcuts = [
   ['Move focused tab', 'Alt+← in Tabs'], ['Move focused tab', 'Alt+→ in Tabs'],
-  ['Save file', 'Ctrl+S in File Viewer'], ['Find in file', 'Ctrl+F in File Viewer'], ['Replace in file', 'Ctrl+H in File Viewer'],
+  ['Find in file', 'Ctrl+F in File Viewer'], ['Replace in file', 'Ctrl+H in File Viewer'],
   ['Go to line', 'Ctrl+G in File Viewer'], ['Add next match', 'Ctrl+D in File Viewer'], ['Toggle comment', 'Ctrl+/ in File Viewer'],
-  ['Filter files', 'Ctrl+F in File Explorer'], ['Previous folder', 'Alt+← in File Explorer'],
-  ['Commit', 'Ctrl+Enter in Git'], ['Commit and push', 'Ctrl+Alt+Enter in Git'], ['Write commit message', 'Ctrl+K in Git'], ['Show changes', 'Alt+0 in Git'],
-  ['Previous file', 'Alt+← in Git'], ['Next file', 'Alt+→ in Git'], ['Open file', 'F4 in Git'], ['Next change', 'F7 in Git'],
-  ['Back', 'Alt+← in Browser'], ['Forward', 'Alt+→ in Browser'], ['Reload', 'Ctrl+R in Browser'],
-  ['Post comment', 'Ctrl+Enter in GitHub'], ['Post comment', 'Ctrl+Enter in Jira'],
+  ['Save your version', 'Ctrl+S in Git'], ['Apply merge or start rebase', 'Ctrl+Enter in Git'], ['Copy commit hash', 'Ctrl+C in Git'],
+  ['Move commit up in a rebase', 'Alt+↑ in Git'], ['Move commit down in a rebase', 'Alt+↓ in Git'],
+  ['Post comment', 'Ctrl+Enter in GitHub'], ['Post comment', 'Ctrl+Enter in Jira'], ['Save host', 'Ctrl+S in SSH Hosts'],
 ];
 
 const namedKeys = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', PageUp: 'Page Up', PageDown: 'Page Down',
@@ -136,7 +200,7 @@ function chordLabel(chord, platform, layout) {
   return modifierLabel(held, platform) + keyName(code, layout);
 }
 
-// Reads the "Ctrl+Alt+N" form the palette catalog uses for block keys.
+// Reads the "Ctrl+Alt+N" form `blockShortcuts` uses.
 function textChord(text, platform) {
   const held = text.split('+');
   const key = held.pop();
@@ -199,15 +263,30 @@ function readShortcuts(value, platform) {
   return custom;
 }
 
+const scopeOf = action => action.scope || 'app';
+const inBlock = action => Object.hasOwn(blockScopes, scopeOf(action));
+
+// Whether two actions can be reached by the same key press. Two blocks never have focus together, and neither do
+// a terminal and a block.
+function scopesOverlap(first, second) {
+  const [one, other] = [scopeOf(first), scopeOf(second)];
+  return one === other || one === 'app' || other === 'app';
+}
+
 // Gives every action its chord. Changed shortcuts are placed first, so a default that a later version adds
 // never takes a key the user chose. An action whose key is taken keeps it in `chord` but names the winner in
-// `clash` and does not answer to it. `chords` maps each working chord to its action.
+// `clash` and does not answer to it. `chords` maps each working app and terminal chord to its action, and `blocks`
+// holds the same map for each block.
 function resolveShortcuts(custom, platform) {
   const bindings = new Map();
   const chords = new Map();
+  const blocks = new Map(Object.keys(blockScopes).map(scope => [scope, new Map()]));
+  const owner = (action, chord) => [chords, ...blocks.values()].map(map => map.get(chord)).find(id => id && scopesOverlap(action, shortcutById.get(id)));
+  // A terminal and an app action share one map, where the first keeps the key.
+  const put = (action, chord) => (inBlock(action) ? blocks.get(action.scope) : chords).set(chord, action.id);
   const place = (action, chord) => {
-    const clash = chord ? chords.get(chord) : undefined;
-    if (chord && !clash) chords.set(chord, action.id);
+    const clash = chord ? owner(action, chord) : undefined;
+    if (chord && !clash) put(action, chord);
     bindings.set(action.id, { chord, clash, changed: chord !== defaultChord(action, platform) });
   };
   for (const action of shortcutActions) if (custom.has(action.id)) place(action, custom.get(action.id));
@@ -217,27 +296,41 @@ function resolveShortcuts(custom, platform) {
     if (changed || clash) continue;
     for (const extra of action.also || []) {
       const chord = canonicalChord(extra, platform);
-      if (!chords.has(chord)) chords.set(chord, action.id);
+      if (!owner(action, chord)) put(action, chord);
     }
   }
-  return { bindings, chords };
+  return { bindings, chords, blocks };
 }
 
+// The other actions that answer to a chord where this one would.
+function chordHolders(id, chord, { bindings }) {
+  const action = shortcutById.get(id);
+  return [...bindings].filter(([other, binding]) => other !== id && chord && binding.chord === chord && !binding.clash && scopesOverlap(action, shortcutById.get(other)))
+    .map(([other]) => shortcutById.get(other));
+}
+
+// An app shortcut may cover a block's key: the block's action keeps its key for later and says who has it now.
+const covers = (action, other) => !inBlock(action) && inBlock(other);
+
 // What giving `chord` to an action would mean: `refused` (it cannot be used), `taken` (the action that has it now)
-// and `warnings` (it works, at a cost). `fixed` lists the blocks' own keys as [title, block, chord].
-function checkShortcut(id, chord, { bindings }, fixed, platform, layout) {
+// and `warnings` (it works, at a cost). `fixed` lists the blocks' unchangeable keys as [title, block, chord].
+function checkShortcut(id, chord, current, fixed, platform, layout) {
   const refused = refusedChord(chord, platform);
   if (refused) return { refused, warnings: [] };
   const label = chordLabel(chord, platform, layout);
-  const taken = [...bindings].find(([other, binding]) => other !== id && binding.chord === chord && !binding.clash)?.[0];
-  const warnings = [];
   const action = shortcutById.get(id);
-  if (action.scope !== 'browser' && terminalChord(chord, platform)) {
+  const holders = chordHolders(id, chord, current);
+  const taken = holders.find(other => !covers(action, other))?.id;
+  const warnings = [];
+  if (!inBlock(action) && terminalChord(chord, platform)) {
     if (action.passes) warnings.push('Programs in the terminal get ' + label + ' only while nothing is selected.');
     else warnings.push('Programs in the terminal will no longer get ' + label + '.');
   }
-  const reaches = block => action.scope === 'browser' ? block === 'Browser' : action.scope !== 'terminal';
-  const blocks = [...new Set(fixed.filter(([, block, key]) => key === chord && reaches(block)).map(([, block]) => block))];
+  const reaches = block => inBlock(action) ? block === blockScopes[action.scope] : action.scope !== 'terminal';
+  const blocks = [...new Set([
+    ...fixed.filter(([, block, key]) => key === chord && reaches(block)).map(([, block]) => block),
+    ...holders.filter(other => covers(action, other)).map(other => blockScopes[other.scope]),
+  ])];
   if (blocks.length) {
     const names = blocks.length > 1 ? blocks.slice(0, -1).join(', ') + ' and ' + blocks.at(-1) : blocks[0];
     warnings.push(names + (blocks.length > 1 ? ' use ' : names === 'Tabs' ? ' use ' : ' uses ') + label + ' too and will no longer get it.');
@@ -245,10 +338,28 @@ function checkShortcut(id, chord, { bindings }, fixed, platform, layout) {
   return { refused: '', taken, warnings };
 }
 
+// The saved changes after an action gets a chord (null: none). An action that had it loses it, unless it is a
+// block's and the new owner is an app action, which only covers it.
+function withChord(custom, current, id, chord, platform) {
+  const next = new Map(custom);
+  const action = shortcutById.get(id);
+  const holders = chordHolders(id, chord, current);
+  for (const other of holders) {
+    if (covers(action, other)) continue;
+    if (defaultChord(other, platform) === null) next.delete(other.id);
+    else next.set(other.id, null);
+  }
+  // A default is saved too when a block's changed key would otherwise win over it.
+  const contested = holders.some(other => covers(action, other) && custom.has(other.id));
+  if (chord === defaultChord(action, platform) && !contested) next.delete(id);
+  else next.set(id, chord);
+  return next;
+}
+
 // The parts below run in the window only.
 
 let customShortcuts = new Map();
-let shortcuts = { bindings: new Map(), chords: new Map() };
+let shortcuts = { bindings: new Map(), chords: new Map(), blocks: new Map() };
 let keyboardLayout;
 
 function shortcutText(id) {
@@ -267,19 +378,43 @@ function shortcutFor(event) {
   return chord && shortcuts.chords.get(chord);
 }
 
-// The palette catalog's "Alt+1 in Docker" hints and `blockShortcuts`, as [title, block, chord].
+// The action a key means inside a block, or undefined. In a text field, keys that edit text stay with the field;
+// Alt with an arrow moves by word on macOS only.
+function blockShortcut(event, scope) {
+  const chord = eventChord(event, platform);
+  const id = chord && shortcuts.blocks.get(scope)?.get(chord);
+  if (!id) return undefined;
+  if (editingChord(chord) && (mac || chord.startsWith('Mod+')) && event.target?.closest?.('input, textarea, [contenteditable], .monaco-editor')) return undefined;
+  return id;
+}
+
+// An action's keys for the palette, with the block they work in.
+function paletteKeys(id) {
+  const keys = shortcutText(id);
+  const block = blockScopes[shortcutById.get(id).scope];
+  return keys && block ? keys + ' in ' + block : keys;
+}
+
+// `blockShortcuts` as [title, block, chord].
 function fixedShortcuts() {
-  const rows = [...blockShortcuts, ...commands.map(([title, , text]) => [title, text])];
-  return rows.flatMap(([title, text]) => {
+  return blockShortcuts.flatMap(([title, text]) => {
     const [, keys, block] = /^(\S+) in (.+)$/.exec(text) || [];
     const chord = keys && textChord(keys, platform);
     return chord ? [[title, block, chord]] : [];
   });
 }
 
-// The app chords that go to the window while a web page has focus. Copying and text editing stay with the page.
+// The chords that go to the window while a web page has focus: the app's, except copying and text editing, and
+// the Browser block's own.
 function pageShortcuts() {
-  return [...shortcuts.chords].filter(([chord, id]) => id !== 'terminal.copy' && shortcutById.get(id).scope !== 'terminal' && !editingChord(chord)).map(([chord]) => chord);
+  const own = [...shortcuts.blocks.get('browser')].filter(([, id]) => !pageCommands[id]);
+  return [...[...shortcuts.chords].filter(([chord, id]) => id !== 'terminal.copy' && shortcutById.get(id).scope !== 'terminal' && !editingChord(chord)), ...own].map(([chord]) => chord);
+}
+
+// The Browser block's keys that act on the page, which keeps the focus.
+const pageCommands = { 'browser.back': 'back', 'browser.forward': 'forward', 'browser.reload': 'reload' };
+function pageKeys() {
+  return Object.fromEntries([...shortcuts.blocks.get('browser')].filter(([, id]) => pageCommands[id]).map(([chord, id]) => [chord, pageCommands[id]]));
 }
 
 function applyShortcuts() {
@@ -291,7 +426,7 @@ function applyShortcuts() {
   $('font-note').textContent = zoom.every(Boolean) ? zoom[0] + ' and ' + zoom[1] + ' change one block\'s size until it closes; ' + zoom[2] + ' resets it.'
     : 'Zoom In and Zoom Out in the command palette change one block\'s size until it closes.';
   renderBroadcastStatus();
-  window.jov.browserShortcuts(pageShortcuts()).catch(report);
+  window.jov.browserShortcuts(pageShortcuts(), pageKeys()).catch(report);
 }
 
 function storeShortcuts(next) {
@@ -303,16 +438,8 @@ function storeShortcuts(next) {
   applyShortcuts();
 }
 
-// Gives an action a chord (null: none) and takes it from the action that had it.
 function setShortcut(id, chord) {
-  const next = new Map(customShortcuts);
-  const assign = (target, value) => {
-    if (value === defaultChord(shortcutById.get(target), platform)) next.delete(target);
-    else next.set(target, value);
-  };
-  if (chord) for (const [other, binding] of shortcuts.bindings) if (other !== id && binding.chord === chord && !binding.clash) assign(other, null);
-  assign(id, chord);
-  storeShortcuts(next);
+  storeShortcuts(withChord(customShortcuts, shortcuts, id, chord, platform));
 }
 
 // Settings → Keyboard. One row records at a time; a chord that needs a decision waits in that row's note.
@@ -322,7 +449,8 @@ function shortcutRow(action) {
   const { chord, changed, clash } = shortcuts.bindings.get(action.id);
   const row = uiElement('li', 'shortcut-row');
   row.dataset.id = action.id;
-  const text = uiElement('span', 'shortcut-title', action.title);
+  // Under a block's own heading its name is not repeated.
+  const text = uiElement('span', 'shortcut-title', inBlock(action) ? action.title.slice(blockScopes[action.scope].length + 2) : action.title);
   const keys = button('', () => recordShortcut(row), 'Change shortcut for ' + action.title);
   keys.className = 'shortcut-key';
   delete keys.dataset.tooltip;
@@ -360,16 +488,17 @@ function renderShortcuts(focusId) {
     items.append(...rows);
     sections.push(uiElement('h4', '', title), ...(note ? [uiElement('p', 'form-note', note)] : []), items);
   };
+  const blockNote = 'These work while the block has focus.';
   shortcutGroups.forEach((title, group) => section(title, shortcutActions
     .filter(action => action.group === group && matches(title, action.title, chordLabel(shortcuts.bindings.get(action.id).chord, platform, keyboardLayout)))
-    .map(shortcutRow)));
+    .map(shortcutRow), group > 3 ? blockNote : ''));
   const fixed = [...fixedShortcuts().map(([title, block, chord]) => [title, block, chordLabel(chord, platform, keyboardLayout)]),
     ...(mac ? [['Copy, paste', 'Terminal', '⌘C / ⌘V']] : [])];
   section('Inside a block', fixed.filter(row => matches('inside a block', ...row)).map(([title, block, keys]) => {
     const row = uiElement('li', 'shortcut-row');
-    row.append(uiElement('span', 'shortcut-title', title.replace(/^[\w ]+: /, '')), uiElement('small', 'shortcut-block', block), uiElement('kbd', '', keys));
+    row.append(uiElement('span', 'shortcut-title', title), uiElement('small', 'shortcut-block', block), uiElement('kbd', '', keys));
     return row;
-  }), 'These work while that block has focus and cannot be changed yet.');
+  }), 'These also work while that block has focus. They belong to its editor, forms and lists and cannot be changed.');
   if (!sections.length) sections.push(uiElement('p', 'library-empty', 'No action or key matches.'));
   list.replaceChildren(...sections);
   $('shortcut-reset-all').disabled = !shortcutActions.some(action => shortcuts.bindings.get(action.id).changed);
@@ -426,15 +555,20 @@ function recordKey(row, event) {
   if (names.length) row.querySelector('.shortcut-key').replaceChildren(uiElement('kbd', '', modifierLabel(names, platform) + '…'));
 }
 
+// Whether a block's changed shortcut sits on a default the user wants back.
+function contestedDefault(id, chord) {
+  return chordHolders(id, chord, shortcuts).some(other => covers(shortcutById.get(id), other) && shortcuts.bindings.get(other.id).changed);
+}
+
 // Saves a chord that is free. One that is taken or has a cost is explained first, with the choice to go on.
 function offerChord(row, chord) {
   const { id } = row.dataset;
   const { refused, taken, ...found } = checkShortcut(id, chord, shortcuts, fixedShortcuts(), platform, keyboardLayout);
-  const warnings = chord === defaultChord(shortcutById.get(id), platform) ? [] : found.warnings;
+  const warnings = chord === defaultChord(shortcutById.get(id), platform) && !contestedDefault(id, chord) ? [] : found.warnings;
   row.querySelector('.shortcut-key').replaceChildren(uiElement('kbd', '', chordLabel(chord, platform, keyboardLayout)));
   if (refused) return shortcutNote(row, refused, 'error');
   // Keeping the key an action already has needs no question.
-  if (chord === shortcuts.bindings.get(id).chord && !taken) return stopRecording(true);
+  if (chord === shortcuts.bindings.get(id).chord && !shortcuts.bindings.get(id).clash) return stopRecording(true);
   if (!taken && !warnings.length) return applyChord(row, chord);
   const text = [taken ? 'Already used by ' + shortcutById.get(taken).title + '.' : '', ...warnings].filter(Boolean).join(' ');
   const note = shortcutNote(row, uiElement('span', '', text), 'warning');
@@ -457,11 +591,15 @@ function applyChord(row, chord) {
   shortcutStatus((chord ? title + ' is now ' + shortcutText(id) + '.' : title + ' has no shortcut.') + (lost ? ' ' + shortcutById.get(lost).title + ' has none.' : ''));
 }
 
+function checkTaken(action, chord) {
+  return contestedDefault(action.id, chord) || chordHolders(action.id, chord, shortcuts).some(other => !covers(action, other));
+}
+
 // Reset gives the default back, asking first when another action uses those keys now.
 function resetShortcut(row) {
   const action = shortcutById.get(row.dataset.id);
   const chord = defaultChord(action, platform);
-  const taken = chord && [...shortcuts.bindings].some(([other, binding]) => other !== action.id && binding.chord === chord && !binding.clash);
+  const taken = checkTaken(action, chord);
   if (!taken) return applyChord(row, chord);
   stopRecording();
   recording = { row };
@@ -507,4 +645,4 @@ function initShortcuts() {
   $('preferences').addEventListener('close', () => { stopRecording(); shortcutStatus(''); });
 }
 
-if (typeof module !== 'undefined') module.exports = { shortcutActions, shortcutGroups, canonicalChord, eventChord, chordLabel, textChord, refusedChord, terminalChord, editingChord, defaultChord, readShortcuts, resolveShortcuts, checkShortcut };
+if (typeof module !== 'undefined') module.exports = { shortcutActions, shortcutGroups, canonicalChord, eventChord, chordLabel, textChord, refusedChord, terminalChord, editingChord, defaultChord, readShortcuts, resolveShortcuts, checkShortcut, withChord, blockScopes };

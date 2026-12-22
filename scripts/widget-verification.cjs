@@ -171,7 +171,7 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         await js(`fileEditorFor(active.current).model.undo()`);
         assert.equal(await js('dirtyFilePanes.has(active.current)'), false, 'undoing back to the saved text is clean');
         await js(`fileEditorFor(active.current).model.redo()`);
-        await action('active.current', 'Save (Ctrl+S)');
+        await action('active.current', 'Save');
         await until('active.current.querySelector(".widget-status").textContent.includes("Saved")');
         assert.ok((await fs.readFile(file, 'utf8')).includes('Edited'));
         await js(`active.current.querySelector('input[name="wrap-lines"]').click()`);

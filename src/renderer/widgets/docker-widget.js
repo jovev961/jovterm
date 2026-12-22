@@ -4,8 +4,8 @@
 // an SSH host (the CLI there, one ssh process per command). It reads only while visible; one shared
 // `docker events` reader per engine in main refreshes it, and nothing polls.
 const dockerRowHeight = 28;
-const dockerViews = [['containers', 'Containers', 'Containers (Alt+1)'], ['images', 'Images', 'Images (Alt+2)'],
-  ['volumes', 'Volumes', 'Volumes (Alt+3)'], ['networks', 'Networks', 'Networks (Alt+4)']];
+const dockerViews = [['containers', 'Containers', 'Containers', 'docker.containers'], ['images', 'Images', 'Images', 'docker.images'],
+  ['volumes', 'Volumes', 'Volumes', 'docker.volumes'], ['networks', 'Networks', 'Networks', 'docker.networks']];
 const dockerViewNames = dockerViews.map(([view]) => view);
 const dockerNetworkDrivers = ['bridge', 'overlay', 'macvlan', 'ipvlan'];
 const dockerLogTails = [100, 300, 1000, 5000];
@@ -1023,7 +1023,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   const observer = new ResizeObserver(([entry]) => { viewportHeight = entry.contentRect.height; schedule(); });
   viewport.addEventListener('scroll', schedule, { passive: true });
   table.addEventListener('keydown', event => {
-    if (event.target !== table) return;
+    if (event.target !== table || blockShortcut(event, 'docker')) return;
     const current = focusIndex >= 0 ? focusIndex : items.findIndex(item => item.kind !== 'group' && keyOf(item) === selected[config.view]);
     const item = items[current];
     if ((event.key === 'Enter' || event.key === ' ') && item?.kind === 'group') {
@@ -1056,9 +1056,8 @@ function initializeDocker({ tab, pane, record, signal }) {
     }
   });
   pane.addEventListener('keydown', event => {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const view = { 1: 'containers', 2: 'images', 3: 'volumes', 4: 'networks' }[chordKey(event)];
-    if (!view) return;
+    const view = blockShortcut(event, 'docker')?.slice('docker.'.length);
+    if (!dockerViewNames.includes(view)) return;
     event.preventDefault();
     setView(view);
   });

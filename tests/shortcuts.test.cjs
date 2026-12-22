@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { shortcutActions, shortcutGroups, canonicalChord, eventChord, chordLabel, textChord, refusedChord, terminalChord, editingChord, defaultChord, readShortcuts, resolveShortcuts, checkShortcut } = require('../src/renderer/core/shortcuts.js');
+const { shortcutActions, shortcutGroups, canonicalChord, eventChord, chordLabel, textChord, refusedChord, terminalChord, editingChord, defaultChord, readShortcuts, resolveShortcuts, checkShortcut, withChord, blockScopes } = require('../src/renderer/core/shortcuts.js');
 
 const platforms = ['win32', 'linux', 'darwin'];
 const key = (code, held = '', extra = {}) => ({ code, ctrlKey: held.includes('c'), altKey: held.includes('a'), shiftKey: held.includes('s'), metaKey: held.includes('m'), ...extra });
@@ -128,22 +128,67 @@ test('a new chord is checked against actions, blocks, programs and the system', 
   assert.equal(check('settings.open', 'Mod+Shift+KeyD').taken, 'block.split-right');
   assert.equal(check('block.split-right', 'Mod+Shift+KeyD').taken, undefined, 'its own key is not a conflict');
   assert.ok(check('settings.open', 'Alt+F4').refused);
+  assert.equal(check('tab.new', 'Mod+KeyT').taken, undefined, 'an app shortcut only covers a block key');
   assert.deepEqual(check('tab.new', 'Mod+KeyT').warnings, ['Programs in the terminal will no longer get Ctrl+T.', 'Git uses Ctrl+T too and will no longer get it.']);
-  assert.match(check('tab.new', 'Alt+Digit1').warnings[1], /^Docker and Jira use Alt\+1 too/);
+  assert.match(check('tab.new', 'Alt+Digit1').warnings[1], /^Docker, Jira, GitHub and Network use Alt\+1 too/);
   assert.deepEqual(check('terminal.clear', 'Mod+KeyT').warnings.length, 1, 'a terminal shortcut leaves blocks alone');
   assert.match(check('terminal.copy', 'Mod+KeyC').warnings[0], /only while nothing is selected/);
 });
 
 test('full screen belongs to the Browser block, with another key on macOS', () => {
-  assert.equal(resolveShortcuts(new Map(), 'win32').chords.get('F11'), 'browser.fullscreen');
-  assert.equal(resolveShortcuts(new Map(), 'linux').chords.get('F11'), 'browser.fullscreen');
-  const mac = resolveShortcuts(new Map(), 'darwin').chords;
+  assert.equal(resolveShortcuts(new Map(), 'win32').blocks.get('browser').get('F11'), 'browser.fullscreen');
+  assert.equal(resolveShortcuts(new Map(), 'linux').blocks.get('browser').get('F11'), 'browser.fullscreen');
+  const mac = resolveShortcuts(new Map(), 'darwin').blocks.get('browser');
   assert.equal(mac.has('F11'), false);
   assert.equal(mac.get('Mod+Shift+Enter'), 'browser.fullscreen');
-  const fixed = [['Reload', 'Browser', 'F5'], ['Refresh', 'Git', 'F5'], ['Open file', 'Git', 'F4']];
+  const fixed = [['Something', 'Browser', 'F8'], ['Refresh', 'Git', 'F8']];
   const check = chord => checkShortcut('browser.fullscreen', chord, resolveShortcuts(new Map(), 'win32'), fixed, 'win32').warnings;
   assert.deepEqual(check('F4'), [], 'terminals and other blocks keep the key');
-  assert.deepEqual(check('F5'), ['Browser uses F5 too and will no longer get it.']);
+  assert.deepEqual(check('F8'), ['Browser uses F8 too and will no longer get it.']);
+});
+
+test('blocks share keys with each other and with the terminal, not with the app', () => {
+  for (const platform of platforms) {
+    const { blocks } = resolveShortcuts(new Map(), platform);
+    assert.equal(blocks.get('docker').get('Alt+Digit1'), 'docker.containers');
+    assert.equal(blocks.get('jira').get('Alt+Digit1'), 'jira.board');
+    assert.equal(blocks.get('git').get('Mod+NumpadEnter'), 'git.commit');
+    assert.equal(blocks.get('browser').get('Mod+KeyR'), 'browser.reload');
+  }
+  const mac = resolveShortcuts(new Map(), 'darwin');
+  assert.equal(mac.chords.get('Mod+KeyK'), 'terminal.clear');
+  assert.equal(mac.blocks.get('git').get('Mod+KeyK'), 'git.message');
+  const now = resolveShortcuts(new Map(), 'win32');
+  const check = (id, chord) => checkShortcut(id, chord, now, [], 'win32');
+  assert.deepEqual(check('docker.images', 'Mod+KeyT'), { refused: '', taken: undefined, warnings: [] }, 'Git and the terminal keep Ctrl+T');
+  assert.equal(check('docker.images', 'Alt+Digit3').taken, 'docker.volumes');
+  assert.equal(check('git.log', 'Mod+Shift+KeyD').taken, 'block.split-right');
+  assert.ok(check('git.log', 'KeyL').refused);
+});
+
+test('an app shortcut covers a block key, which works again afterwards', () => {
+  const changes = withChord(new Map(), resolveShortcuts(new Map(), 'win32'), 'tab.new', 'Mod+KeyT', 'win32');
+  assert.deepEqual([...changes], [['tab.new', 'Mod+KeyT']], 'nothing is saved for the block');
+  const covered = resolveShortcuts(changes, 'win32');
+  assert.deepEqual(covered.bindings.get('git.update'), { chord: 'Mod+KeyT', clash: 'tab.new', changed: false });
+  assert.equal(covered.blocks.get('git').has('Mod+KeyT'), false);
+  const back = withChord(changes, covered, 'tab.new', 'Mod+Shift+KeyT', 'win32');
+  assert.equal(back.size, 0);
+  assert.equal(resolveShortcuts(back, 'win32').blocks.get('git').get('Mod+KeyT'), 'git.update');
+});
+
+test('Replace takes a key from the action that has it and leaves other blocks alone', () => {
+  const none = resolveShortcuts(new Map(), 'win32');
+  assert.deepEqual([...withChord(new Map(), none, 'docker.images', 'Alt+Digit1', 'win32')], [['docker.containers', null], ['docker.images', 'Alt+Digit1']]);
+  const changes = withChord(new Map(), none, 'git.log', 'Mod+Shift+KeyD', 'win32');
+  assert.deepEqual([...changes], [['block.split-right', null], ['git.log', 'Mod+Shift+KeyD']]);
+  // Taking the key back covers the block's changed key, although it is the default.
+  const again = withChord(changes, resolveShortcuts(changes, 'win32'), 'block.split-right', 'Mod+Shift+KeyD', 'win32');
+  const now = resolveShortcuts(custom(Object.fromEntries(again)), 'win32');
+  assert.equal(now.chords.get('Mod+Shift+KeyD'), 'block.split-right');
+  assert.equal(now.bindings.get('git.log').clash, 'block.split-right');
+  // An app default added later gives way to a block key the user chose.
+  assert.equal(resolveShortcuts(custom({ 'git.log': 'Mod+Shift+KeyD' }), 'win32').bindings.get('block.split-right').clash, 'git.log');
 });
 
 test('the page loads the table first and has the Keyboard page', () => {
@@ -158,7 +203,20 @@ test('every action has something to run, and every palette id is in the table', 
   const read = file => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'core', file), 'utf8');
   const catalog = new Set([...read('chrome.js').matchAll(/^  command\('([^']+)'/gm)].map(match => match[1]));
   const runs = new Set([...read('renderer.js').split('const shortcutRuns = {')[1].split('\n};')[0].matchAll(/^  '([a-z.-]+)': /gm)].map(match => match[1]));
-  for (const { id } of shortcutActions) assert.ok(catalog.has(id) || runs.has(id) || /^block\.focus-\d$/.test(id), id);
+  for (const { id, scope } of shortcutActions) if (!blockScopes[scope]) assert.ok(catalog.has(id) || runs.has(id) || /^block\.focus-\d$/.test(id), id);
   const ids = new Set(shortcutActions.map(action => action.id));
   for (const id of [...catalog, ...runs]) assert.ok(ids.has(id), id);
+});
+
+test('every block action is handled by its block', () => {
+  const widgets = path.join(__dirname, '..', 'src', 'renderer', 'widgets');
+  const files = fs.readdirSync(widgets, { recursive: true }).filter(name => name.endsWith('.js'));
+  const source = files.map(name => fs.readFileSync(path.join(widgets, name), 'utf8')).join('\n');
+  for (const scope of Object.keys(blockScopes)) assert.ok(source.includes("blockShortcut(event, '" + scope + "')"), scope);
+  for (const { id, scope } of shortcutActions) if (blockScopes[scope]) {
+    const name = id.slice(scope.length + 1);
+    assert.ok(source.includes("'" + id + "'") || source.includes("'" + name + "'") || new RegExp('\\b' + name + ':').test(source), id);
+  }
+  const ids = new Set(shortcutActions.map(action => action.id));
+  for (const [, id] of source.matchAll(/keyed\([^\n]*?, '([a-z]+\.[a-z-]+)'\)/g)) assert.ok(ids.has(id), id);
 });

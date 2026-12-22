@@ -59,11 +59,11 @@ function gitBandPath(width, y1, y2, y3, y4) {
 function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit = () => {}, onSave = () => {} }) {
   const element = uiElement('div', 'git-diff');
   const bar = uiElement('div', 'git-diff-bar');
-  const previous = iconButton('up', 'Previous change (Shift+F7)', () => step(-1));
-  const next = iconButton('down', 'Next change (F7)', () => step(1));
-  const openButton = iconButton('edit', 'Open in File Viewer (F4)', () => onOpenFile());
-  const previousFile = iconButton('left', 'Previous file (Alt+Left)', () => onStep(-1));
-  const nextFile = iconButton('right', 'Next file (Alt+Right)', () => onStep(1));
+  const previous = keyed(iconButton('up', 'Previous change', () => step(-1)), 'git.previous-change');
+  const next = keyed(iconButton('down', 'Next change', () => step(1)), 'git.next-change');
+  const openButton = keyed(iconButton('edit', 'Open in File Viewer', () => onOpenFile()), 'git.open-file');
+  const previousFile = keyed(iconButton('left', 'Previous file', () => onStep(-1)), 'git.previous-file');
+  const nextFile = keyed(iconButton('right', 'Next file', () => onStep(1)), 'git.next-file');
   const viewer = uiSelect('Viewer', [['split', 'Side-by-side'], ['unified', 'Unified']], config.viewer, value => { config.viewer = value; layout(true); onChange(); });
   const whitespace = uiSelect('Whitespace', [['none', 'Do not ignore'], ['trim', 'Trim whitespace'], ['all', 'Ignore whitespace']], config.whitespace, value => { config.whitespace = value; compute(true); onChange(); });
   const highlight = uiSelect('Highlight', [['words', 'Highlight words'], ['lines', 'Highlight lines'], ['none', 'Do not highlight']], config.highlight, value => { config.highlight = value; render(); onChange(); });
@@ -561,7 +561,7 @@ function gitDiffView({ config, onOpenFile, onStep, onChange, inclusion, onEdit =
     glideTo((glide ? sharedTarget : shared) + event.deltaY * unit);
   }, { passive: false });
   const keyScroll = event => {
-    if (!model || isUnified() || event.altKey || event.ctrlKey || event.metaKey || event.target === editor) return;
+    if (!model || isUnified() || event.altKey || event.ctrlKey || event.metaKey || event.target === editor || blockShortcut(event, 'git')) return;
     const base = glide ? sharedTarget : shared;
     const page = Math.max(gitDiffRow, right.scroller.clientHeight - gitDiffRow);
     const targets = { ArrowDown: base + gitDiffRow * 2, ArrowUp: base - gitDiffRow * 2, PageDown: base + page, PageUp: base - page, Home: 0, End: sharedMax() };
