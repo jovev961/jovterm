@@ -237,7 +237,7 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
         assert.equal(await js('document.querySelectorAll("#sidebar, .activity").length'), 0);
         assert.equal(await js('$("status-bar").hidden'), true);
         assert.deepEqual(await js('[...document.querySelectorAll("[data-widget-type]")].map(node => node.dataset.widgetType)'),
-          ['terminal', 'explorer', 'preview', 'monitor', 'processes', 'command', 'git', 'docker', 'ssh', 'serial', 'network', 'github', 'jira', 'projects']);
+          ['terminal', 'explorer', 'preview', 'monitor', 'processes', 'command', 'claude', 'git', 'docker', 'ssh', 'serial', 'network', 'github', 'jira', 'projects']);
         await until('active.page.querySelector(".pane-path")?.textContent');
 
         // Automatic placement splits the roomiest block along its longer side.
@@ -416,7 +416,7 @@ const shots = path.join(__dirname, '..', 'screenshots', 'wave');
 
         // Widget bar order and visibility persist, and a hidden widget can come back.
         await js('moveWidgetType("monitor", "terminal"); hideWidgetType("preview", true)');
-        assert.deepEqual(await js('widgetBarTypes()'), ['monitor', 'terminal', 'explorer', 'processes', 'command', 'git', 'docker', 'ssh', 'serial', 'network', 'github', 'jira', 'projects']);
+        assert.deepEqual(await js('widgetBarTypes()'), ['monitor', 'terminal', 'explorer', 'processes', 'command', 'claude', 'git', 'docker', 'ssh', 'serial', 'network', 'github', 'jira', 'projects']);
         // Settings → Widget bar shows the same order, lists the removed item under Available, and adds it back at the end.
         await js('openSettings("widgetbar")');
         assert.deepEqual(await js('[[...$("widget-bar-shown").children].map(row => row.dataset.widgetRow).slice(0, 3), [...$("widget-bar-hidden").children].map(row => row.dataset.widgetRow)]'),

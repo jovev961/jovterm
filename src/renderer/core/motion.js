@@ -20,8 +20,9 @@ function placeTabPills() {
   pillFrame = 0;
   if (settings.effects === 'off') return;
   for (const strip of [$('space-tabs'), $('tabs')]) {
-    const item = strip.querySelector(':scope > :has(> [aria-selected="true"])');
-    if (!item?.offsetWidth) {
+    // The tab row also holds the hidden tabs of the other workspaces, each with its own selected one.
+    const item = [...strip.querySelectorAll(':scope > :has(> [aria-selected="true"])')].find(node => node.offsetWidth);
+    if (!item) {
       strip.style.setProperty('--pill-w', '0px');
       continue;
     }
@@ -399,4 +400,4 @@ function morphLayout(tab, change) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, morphFrame, dockScale, setRunState, startRun, glideRow };
+if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, placeTabPills, morphFrame, dockScale, setRunState, startRun, glideRow };

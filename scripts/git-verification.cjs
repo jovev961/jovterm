@@ -805,6 +805,16 @@ let gitService;
           win.setSize(700, 560);
           await wait(200);
           assert.equal(await js('gitPane.querySelector(".git-stash .git-log-main").classList.contains("stacked")'), true);
+          // A header out of room moves its tools into More, or folds the views; it never cuts a view off.
+          assert.deepEqual(await js(`(() => {
+            const bar = gitPane.querySelector('.pane-bar');
+            const views = bar.querySelector(':scope > .git-views');
+            const shown = [...views.children].filter(node => node.offsetWidth);
+            const box = views.getBoundingClientRect();
+            const tools = bar.querySelector('.pane-actions').getBoundingClientRect();
+            return [shown.some(node => node.textContent.trim() === 'Stashes'), shown.every(node => node.scrollWidth <= node.clientWidth),
+              bar.scrollWidth <= bar.clientWidth, box.right <= tools.left, box.left >= bar.getBoundingClientRect().left];
+          })()`), [true, true, true, true, true], theme + ' compact header');
           await shot('git-stash-' + theme + '-compact');
         }
         await js(`$('theme').value = 'dark'; $('theme').dispatchEvent(new Event('change'));`);

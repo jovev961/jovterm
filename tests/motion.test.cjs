@@ -2,11 +2,32 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { effectLevels, effectLevel, morphFrame, dockScale, setRunState, startRun, glideRow } = require('../src/renderer/core/motion.js');
+const { effectLevels, effectLevel, placeTabPills, morphFrame, dockScale, setRunState, startRun, glideRow } = require('../src/renderer/core/motion.js');
 
 test('the Effects level falls back to Full for anything unknown', () => {
   for (const level of effectLevels) assert.equal(effectLevel(level), level);
   for (const value of [undefined, null, '', 'FULL', 'none', 1, {}]) assert.equal(effectLevel(value), 'full');
+});
+
+test('the selection key goes to the tab in view, not to the hidden selected tab of another workspace', () => {
+  const item = (offsetLeft, offsetWidth) => ({ offsetLeft, offsetWidth });
+  const strip = items => {
+    const placed = {};
+    return { placed, style: { setProperty: (name, value) => { placed[name] = value; } }, hasAttribute: () => true, querySelector: () => items[0], querySelectorAll: () => items };
+  };
+  const strips = { 'space-tabs': strip([item(10, 90)]), tabs: strip([item(0, 0), item(120, 80)]) };
+  const names = ['$', 'settings', 'getComputedStyle'];
+  const saved = names.map(name => global[name]);
+  Object.assign(global, { $: id => strips[id], settings: { effects: 'full' }, getComputedStyle: () => ({ getPropertyValue: () => '#ff0000' }) });
+  try {
+    placeTabPills();
+    assert.deepEqual(strips.tabs.placed, { '--pill-x': '122px', '--pill-w': '76px', '--pill-rule': '#ff0000' });
+    strips.tabs = strip([item(0, 0)]);
+    placeTabPills();
+    assert.deepEqual(strips.tabs.placed, { '--pill-w': '0px' });
+  } finally {
+    names.forEach((name, index) => { global[name] = saved[index]; });
+  }
 });
 
 test('a layout morph keeps the old edge where a block grows and slides centre to centre where it shrinks', () => {
