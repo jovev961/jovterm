@@ -675,7 +675,10 @@ function launchWidget(type) {
 // Files can request a preview in their own tab. There is no generic IPC or shell command.
 function dispatchWidgetCommand(source, tab, command, payload) {
   if (!['explorer', 'git', 'preview'].includes(source) || !tabs.includes(tab)) return;
-  if (command === 'preview.open' && payload && typeof payload.name === 'string') showPreview(tab, payload, payload.remote);
+  if (command === 'preview.open' && payload && typeof payload.name === 'string') {
+    if (payload.block) showPreview(tab, payload, payload.remote);
+    else openInViewer(tab, payload, payload.remote);
+  }
   // Show History, Show Diff with Branch and Annotate's commit link open in the file's Git block.
   if (command === 'git.file' && typeof payload?.path === 'string' && ['history', 'choose-ref'].includes(payload.action)) {
     const hash = typeof payload.hash === 'string' && /^[0-9a-f]{7,64}$/.test(payload.hash) ? payload.hash : undefined;
@@ -728,10 +731,16 @@ function registerBuiltInWidgets() {
     contextFor: fileContext,
     validate: config => {
       const remote = sshRemote(config?.remote);
+      const name = typeof config?.name === 'string' ? config.name.slice(0, 255) : 'File Viewer';
+      const check = remote ? savedRemotePath : savedFilePath;
+      const path = check(config?.path);
+      // `path` is the selected file. `files` lists all open ones when there are several; an older layout has none.
+      const files = savedOpenFiles(config?.files, { name, path }, check, remote ? undefined : sameFilePath);
       return {
-        name: typeof config?.name === 'string' ? config.name.slice(0, 255) : 'File Viewer',
+        name,
         wrap: config?.wrap === true,
-        path: remote ? savedRemotePath(config?.path) : savedFilePath(config?.path),
+        path,
+        ...(files ? { files } : {}),
         ...(remote ? { remote } : {}),
       };
     },
@@ -1209,7 +1218,7 @@ async function openTerminalPath(tab, session, id, link, row, event) {
       if (!link.path.startsWith('/')) return report(new Error('Only absolute paths open from an SSH terminal.'), true);
       const name = link.path.split('/').filter(Boolean).at(-1) || link.path;
       return showMenu($('widget-menu'), [
-        actionRow('file', 'Open in File Viewer', () => openViewerAt(tab, { name, path: link.path }, link, session.remote)),
+        actionRow('file', 'Open in File Viewer', () => openInViewer(tab, { name, path: link.path }, session.remote, { line: link.line, column: link.column })),
         actionRow('copy', 'Copy Path', () => copy(link.path)),
       ], x, y);
     }
@@ -1219,7 +1228,7 @@ async function openTerminalPath(tab, session, id, link, row, event) {
     const open = () => window.jov.openTerminalPath(id, request).then(result => {
       if (!result || !tabs.includes(tab)) return;
       if (result.kind === 'folder') addWidget(tab, explorerRecord({ directory: result.path }));
-      else openViewerAt(tab, result.file, link);
+      else openInViewer(tab, result.file, undefined, { line: link.line, column: link.column });
     }).catch(fail);
     const action = name => window.jov.terminalPathAction(id, request, name);
     const rows = [];
@@ -1256,25 +1265,22 @@ function runAtPrompt(session, line) {
   window.jov.input(session.id, line + '\r').catch(report);
 }
 
-// Shows a file at a line: in a File Viewer of this tab that already has it, or in a new one.
-function openViewerAt(tab, file, { line, column }, remote) {
-  const key = value => (remote ? value : pathKeyText(value));
-  const open = [...tab.page.querySelectorAll('.pane')].find(pane => {
+// Opens a file as a tab of a File Viewer in this tab, at a line when `position` has one: the viewer that has it
+// open already, else the one used last on the same computer or server. Without one it gets a new block.
+function openInViewer(tab, file, remote, position = {}) {
+  const same = remote ? (a, b) => a === b : sameFilePath;
+  const connection = value => (value ? sshFileKey(value) : '');
+  const viewers = [...tab.page.querySelectorAll('.pane')].filter(pane => {
     const record = workspaceWidgets.get(pane)?.record;
-    return record?.type === 'preview' && record.config.path && key(record.config.path) === key(file.path)
-      && (record.config.remote ? sshFileKey(record.config.remote) : '') === (remote ? sshFileKey(remote) : '');
-  });
-  if (open) {
-    focusPane(tab, open);
-    if (line) workspaceWidgets.get(open).reveal(line, column);
-    return;
+    return record?.type === 'preview' && connection(record.config.remote) === connection(remote);
+  }).sort((a, b) => (fileViewerUse.get(b) || 0) - (fileViewerUse.get(a) || 0));
+  const has = ({ record: { config } }) => (config.files || [config]).some(entry => entry.path && same(entry.path, file.path));
+  const target = viewers.find(pane => has(workspaceWidgets.get(pane))) || viewers[0];
+  if (target) {
+    focusPane(tab, target);
+    if (workspaceWidgets.get(target).openFile(file, position)) return;
   }
-  if (remote) {
-    const config = widgetRegistry.get('preview').validate({ name: file.name, path: file.path, wrap: false, remote });
-    if (config.remote) addWidget(tab, widgetRecord('preview', config, fileContext(config)), undefined, undefined, { connect: true, line, column });
-    return;
-  }
-  showPreview(tab, { ...file, line, column });
+  showPreview(tab, { ...file, ...position }, remote);
 }
 
 function copyLastOutput() {
@@ -1857,10 +1863,12 @@ async function pickPreview(tab = active) {
     if (file && tabs.includes(tab)) showPreview(tab, file);
   } catch (error) { report(error); }
 }
+// Opens a file in a File Viewer block of its own.
 function showPreview(tab, file, remote) {
   const config = widgetRegistry.get('preview').validate({ name: file.name, path: file.path, wrap: false, remote });
   if (remote && !config.remote) return;
-  addWidget(tab, widgetRecord('preview', config, fileContext(config)), undefined, undefined, remote ? { connect: true } : file);
+  addWidget(tab, widgetRecord('preview', config, fileContext(config)), undefined, undefined,
+    remote ? { connect: true, line: file.line, column: file.column } : file);
 }
 
 // What a shortcut does when it is not simply its palette action. Returning false leaves the key to the page or

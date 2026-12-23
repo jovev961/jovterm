@@ -243,6 +243,15 @@ require.cache[modulePath].exports = Object.assign(options => {
         assert.equal(launched.length, 1);
         assert.deepEqual({ ...sftp.stats(), connections: undefined }, { connections: undefined, leases: 2, prompts: 0 });
         await shot('viewer-dark');
+        // A second server file opens as a tab of the same block, over the same lease.
+        const openRow = name => js(`Array.from(window.ex.querySelectorAll('.file-row')).find(node => node.textContent.includes('${name}')).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+        await openRow('deploy.sh');
+        await until(() => js(`fileEditorFor(viewer).value().includes('echo deploying')`));
+        assert.deepEqual(await js(`[active.page.querySelectorAll('.viewer-block').length, viewer.querySelectorAll('.file-tab').length]`), [1, 2]);
+        assert.equal(sftp.stats().leases, 2);
+        await openRow('notes.md');
+        await until(() => js(`fileEditorFor(viewer).value().includes('Server notes')`));
+        assert.equal(await js(`viewer.querySelectorAll('.file-tab').length`), 2, 'an open file is selected, not opened twice');
         await js(`fileEditorFor(viewer).replaceText('# Server notes\\n\\n- rotate logs\\n- renew certificate\\n- update kernel\\n')`);
         await js(`viewer.querySelector('[aria-label="Save"]').click()`);
         await until(async () => (await fs.readFile(path.join(home, 'notes.md'), 'utf8')).includes('update kernel'));

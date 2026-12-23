@@ -20,7 +20,7 @@ The terminal block is JovTerm's core, but beyond folder tracking (OSC 7, OSC 9;9
 | F0 | File Viewer editor engine (see F) | Decided 2026-12-17: Monaco |
 | F1 | Editor in File Viewer: one editing surface with line numbers, highlighting, theme and font from JovTerm | Implemented 2026-12-17 |
 | F2 | Editing features: multi-cursor, folding, brackets, minimap, find and replace with regex, Go to Line, comment toggle, indentation | Monaco's defaults and a Minimap setting implemented 2026-12-17; render whitespace and indentation conversion: #48; the K2 conflict check for all of Monaco's keys (its main ones are listed): #49 |
-| F3 | Several files per File Viewer block (file tabs) and Quick Open (Ctrl+P) inside the block's folder | Quick Open implemented 2026-12-22; file tabs: #50 |
+| F3 | Several files per File Viewer block (file tabs) and Quick Open (Ctrl+P) inside the block's folder | Implemented: Quick Open 2026-12-22, file tabs 2026-12-23 |
 | F4 | Git in the gutter: added, changed and deleted line marks; Annotate as a gutter column | #52 |
 | F5 | Code intelligence that needs no server: JavaScript and TypeScript completion and errors, JSON schema checks | Implemented 2026-12-17 behind Settings → Editor → Code intelligence (off by default); JSON schemas: #53 |
 | F6 | Markdown preview beside the source, scrolling together | #54 |
@@ -161,7 +161,7 @@ Loading and lifetime: `loadMonaco` adds Monaco's AMD loader (`node_modules/monac
 
 **F3 · Several files.** A strip of file tabs inside the block (unsaved dot, middle-click closes, closing an unsaved file asks), and Quick Open (Ctrl+P while the block is focused) listing files under the block's granted folder. The layout saves the open paths, never contents.
 
-Quick Open is implemented (2026-12-22): a popup under the block's header, nearest files first, opening in the same block. Decisions: every typed word must appear in the path (as in the palette, no fuzzy matching); the list is read each time it opens instead of being indexed and watched; a file with no granted folder around it offers Choose Folder…; SSH files are left out, because there is no granted folder there and a recursive SFTP walk is slow. File tabs are #50.
+Quick Open is implemented (2026-12-22): a popup under the block's header, nearest files first, opening as a file tab in the same block. Decisions: every typed word must appear in the path (as in the palette, no fuzzy matching); the list is read each time it opens instead of being indexed and watched; a file with no granted folder around it offers Choose Folder…; SSH files are left out, because there is no granted folder there and a recursive SFTP walk is slow. File tabs are implemented (2026-12-23): files from Explorer, Git and terminal paths open in the File Viewer used last in the tab, wrap stays per block, and only the selected file is watched.
 
 **F4 · Git in the gutter.** Added, changed and deleted line marks from the Git service against HEAD, refreshed on save and on repository events; clicking one shows the old lines with Revert Change. Annotate moves into the editor's gutter.
 

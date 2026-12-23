@@ -51,7 +51,7 @@ Local Explorer and Viewer are implemented. Verification covers bounded directory
 | Widget | State | Service and default behavior |
 | --- | --- | --- |
 | Terminal | Implemented widget | Terminal sessions; launch when opened. Hidden attached shells stay live by policy. |
-| File Viewer | Implemented on this PC and over SFTP | Monaco editor for text files (loaded on first use, one model per block), bounded image, Markdown and hex views, find and replace, JSON/XML formatting, log follow, external-change checks, Annotate, Quick Open (this PC only), and optional Code intelligence (Settings → Editor). |
+| File Viewer | Implemented on this PC and over SFTP | Monaco editor for text files (loaded on first use), several files per block as file tabs, bounded image, Markdown and hex views, find and replace, JSON/XML formatting, log follow, external-change checks, Annotate, Quick Open (this PC only), and optional Code intelligence (Settings → Editor). |
 | File Explorer | Implemented local widget | Independent widget directory, virtualized details and lazy tree, favorites, file operations, optional terminal directory following, and leased filesystem events. |
 | SSH manager | Implemented as the SSH Hosts block, beside the dialog and connection menu | Profiles listed, filtered and edited inline; Terminal, Files and Git open on a host; open blocks per host counted from the layout; import of single-host aliases from `~/.ssh/config`. Connects only on explicit action. |
 | System Monitor | Implemented locally | Configurable groups for CPU, CPU cores, CPU hardware, memory and swap, disk, network, and GPU. Shared sampler and bounded history. Hardware availability depends on Windows counters and firmware. |
