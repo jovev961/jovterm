@@ -1,8 +1,8 @@
 'use strict';
 // File Viewer's editor: Monaco, the VS Code editor, used unmodified from npm through its public API.
 // It loads with the AMD loader the first time a File Viewer shows a text file, never at startup, and one
-// copy serves every viewer in the window. Each viewer owns one model (its text, undo history and unsaved
-// edits) for its whole life, and an editor widget only while it is visible.
+// copy serves every viewer in the window. Each viewer owns one model per open text file (its text, undo
+// history and unsaved edits) until that file is closed, and one editor widget only while it is visible.
 
 const monacoBase = '../../node_modules/monaco-editor/min/vs';
 let monacoLoad = null;
@@ -284,19 +284,18 @@ function editorFontOptions() {
   };
 }
 
-// One host per File Viewer. Needs Monaco loaded (`loadMonaco`). `onChange` runs after each edit,
-// `onView` after scrolling or layout changes.
+// One host per File Viewer, with a document for each of its open text files. `use(id)` picks the document the
+// other calls act on. Needs Monaco loaded (`loadMonaco`). `onChange` runs after each edit, `onView` after
+// scrolling or layout changes.
 function createFileEditorHost({ pane, onChange, onView }) {
   const monaco = window.monaco;
-  let model = null;
+  const documents = new Map();
+  let current = null;
   let editor = null;
-  let view = null;
-  let savedVersion = 0;
   let container = null;
   let disposed = false;
   let options = { readOnly: false, readOnlyMessage: '', wrap: false, lineNumbers: true };
   const listeners = [];
-  let modelListener = null;
   let sequence = 0;
 
   function editorOptions() {
@@ -316,57 +315,81 @@ function createFileEditorHost({ pane, onChange, onView }) {
     return editorLanguage(languageForName(name, monaco.languages.getLanguages()), Boolean(settings.editorIntelligence));
   }
 
-  function attachModel() {
-    modelListener?.dispose();
-    modelListener = model.onDidChangeContent(() => onChange?.());
+  function release(entry) {
+    entry.listener?.dispose();
+    entry.model?.dispose();
+    entry.model = entry.listener = null;
   }
 
   const host = {
-    get model() { return model; },
+    get model() { return current?.model ?? null; },
     get mounted() { return Boolean(editor); },
     // The Monaco editor while mounted, for verification harnesses.
     get editor() { return editor; },
+    // Shows another document, with its own scroll position, cursor and undo history. A new id has no text
+    // until `setDocument`.
+    use(id) {
+      if (disposed || current?.id === id) return;
+      if (editor && current?.model) current.view = editor.saveViewState();
+      current = documents.get(id);
+      if (!current) documents.set(id, current = { id, model: null, view: null, savedVersion: 0, listener: null });
+      if (!editor || !current.model) return;
+      editor.setModel(current.model);
+      if (current.view) editor.restoreViewState(current.view);
+    },
+    // Closes a document: its text, undo history and unsaved edits go.
+    drop(id) {
+      const entry = documents.get(id);
+      if (!entry) return;
+      documents.delete(id);
+      if (current === entry) {
+        editor?.setModel(null);
+        current = null;
+      }
+      release(entry);
+    },
     // Replaces the document and its undo history. A different name makes a new model so the language
     // follows the extension. `keepView` keeps the scroll position and cursor (a reload of the same file).
     setDocument(text, name, keepView = false) {
-      if (disposed) return;
+      if (disposed || !current) return;
+      const { model } = current;
       const same = model && model.uri.path.endsWith('/' + name);
       const keep = keepView && same && editor ? editor.saveViewState() : null;
       if (same) {
         if (model.getValue(monaco.editor.EndOfLinePreference.LF) !== text) model.setValue(text);
-        if (!keepView) view = null;
+        if (!keepView) current.view = null;
       } else {
-        const previous = model;
         const uri = monaco.Uri.from({ scheme: 'jov', authority: pane.dataset.id.toLowerCase(), path: '/' + (++sequence) + '/' + name });
-        model = monaco.editor.createModel(text, modelLanguage(name), uri);
-        model.setEOL(monaco.editor.EndOfLineSequence.LF);
-        attachModel();
-        editor?.setModel(model);
-        view = null;
-        previous?.dispose();
+        const next = monaco.editor.createModel(text, modelLanguage(name), uri);
+        next.setEOL(monaco.editor.EndOfLineSequence.LF);
+        editor?.setModel(next);
+        release(current);
+        current.model = next;
+        current.listener = next.onDidChangeContent(() => onChange?.());
+        current.view = null;
       }
       if (keep) editor.restoreViewState(keep);
-      savedVersion = model.getAlternativeVersionId();
+      current.savedVersion = current.model.getAlternativeVersionId();
     },
     mount(element) {
-      if (disposed || !model) return;
+      if (disposed || !current?.model) return;
       if (editor && container === element) return;
       host.unmount();
       container = element;
       editor = monaco.editor.create(element, {
-        model, theme: 'jov', automaticLayout: false, fixedOverflowWidgets: true, scrollBeyondLastLine: false,
+        model: current.model, theme: 'jov', automaticLayout: false, fixedOverflowWidgets: true, scrollBeyondLastLine: false,
         renderLineHighlight: 'line', smoothScrolling: false, links: false, contextmenu: true,
         mouseWheelZoom: false, padding: { top: 4, bottom: 4 }, tabSize: 4, detectIndentation: true,
         stickyScroll: { enabled: false }, ariaLabel: 'File contents', ...editorOptions(),
       });
       listeners.push(editor.onDidScrollChange(() => onView?.()), editor.onDidLayoutChange(() => onView?.()),
         editor.onDidChangeHiddenAreas(() => onView?.()));
-      if (view) editor.restoreViewState(view);
+      if (current.view) editor.restoreViewState(current.view);
     },
-    // Keeps the model, its undo history and unsaved edits; drops the widget.
+    // Keeps the models, their undo history and unsaved edits; drops the widget.
     unmount() {
       if (!editor) return;
-      view = editor.saveViewState();
+      if (current?.model) current.view = editor.saveViewState();
       for (const listener of listeners.splice(0)) listener.dispose();
       editor.dispose();
       editor = null;
@@ -375,19 +398,28 @@ function createFileEditorHost({ pane, onChange, onView }) {
     // Applies viewer options, and the editor settings and language that follow Code intelligence.
     configure(next) {
       options = { ...options, ...next };
-      if (model) {
+      for (const { model } of documents.values()) {
+        if (!model) continue;
         const language = modelLanguage(model.uri.path.slice(model.uri.path.lastIndexOf('/') + 1));
         if (model.getLanguageId() !== language) monaco.editor.setModelLanguage(model, language);
       }
       editor?.updateOptions(editorOptions());
     },
-    value() { return model ? model.getValue(monaco.editor.EndOfLinePreference.LF) : ''; },
-    length() { return model ? model.getValueLength() : 0; },
-    version() { return model ? model.getAlternativeVersionId() : 0; },
-    isDirty() { return Boolean(model) && model.getAlternativeVersionId() !== savedVersion; },
-    markSaved(version = host.version()) { savedVersion = version; },
+    value() { return host.model ? host.model.getValue(monaco.editor.EndOfLinePreference.LF) : ''; },
+    length() { return host.model ? host.model.getValueLength() : 0; },
+    version() { return host.model ? host.model.getAlternativeVersionId() : 0; },
+    // Both take a document's id, for a save that ends after another file was selected.
+    isDirty(id = current?.id) {
+      const entry = documents.get(id);
+      return Boolean(entry?.model) && entry.model.getAlternativeVersionId() !== entry.savedVersion;
+    },
+    markSaved(version = host.version(), id = current?.id) {
+      const entry = documents.get(id);
+      if (entry) entry.savedVersion = version;
+    },
     // Replaces all text as one undoable edit (Format).
     replaceText(text) {
+      const { model } = host;
       if (!model) return;
       model.pushStackElement();
       model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
@@ -396,6 +428,7 @@ function createFileEditorHost({ pane, onChange, onView }) {
     // Selects a line and scrolls it into the middle, as a file path from a terminal asks. False when the
     // line is past the end; the caller reports the line count.
     reveal(line) {
+      const { model } = host;
       if (!model || line > model.getLineCount()) return false;
       if (editor) {
         editor.setSelection(new monaco.Selection(line, 1, line, model.getLineMaxColumn(line)));
@@ -404,17 +437,17 @@ function createFileEditorHost({ pane, onChange, onView }) {
       }
       return true;
     },
-    lineCount() { return model ? model.getLineCount() : 0; },
+    lineCount() { return host.model ? host.model.getLineCount() : 0; },
     revealEnd() {
-      if (!editor || !model) return;
-      editor.revealLine(model.getLineCount());
+      if (!editor || !host.model) return;
+      editor.revealLine(host.model.getLineCount());
     },
     find(replace = false) {
       if (!editor) return;
       editor.focus();
       editor.getAction(replace ? 'editor.action.startFindReplaceAction' : 'actions.find')?.run();
     },
-    selectionText() { return editor && model ? model.getValueInRange(editor.getSelection()) : ''; },
+    selectionText() { return editor && host.model ? host.model.getValueInRange(editor.getSelection()) : ''; },
     focus() { editor?.focus(); },
     hasFocus() { return Boolean(editor?.hasTextFocus() || editor?.hasWidgetFocus()); },
     layout() { if (editor && container?.offsetWidth) editor.layout(); },
@@ -435,9 +468,9 @@ function createFileEditorHost({ pane, onChange, onView }) {
       if (disposed) return;
       host.unmount();
       disposed = true;
-      modelListener?.dispose();
-      model?.dispose();
-      model = null;
+      for (const entry of documents.values()) release(entry);
+      documents.clear();
+      current = null;
       fileEditorHosts.delete(host);
     },
   };

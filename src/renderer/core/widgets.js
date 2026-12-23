@@ -107,8 +107,8 @@ function mountWidget(pane, record, environment) {
       if (adapter?.focus) adapter.focus();
       else (pane.querySelector('.widget-state button') || pane.querySelector('.widget-state'))?.focus();
     },
-    // File Viewer: show a line of its file (from a file path in a terminal).
-    reveal(line, column) { adapter?.reveal?.(line, column); return Boolean(adapter?.reveal); },
+    // File Viewer: open a file as one of its tabs. False when the block has no working viewer.
+    openFile(file, position) { adapter?.openFile?.(file, position); return Boolean(adapter?.openFile); },
     hasSettings() { return adapter?.hasSettings?.() ?? Boolean(adapter?.settings); },
     settings() { adapter?.settings?.(); },
     serialize() {

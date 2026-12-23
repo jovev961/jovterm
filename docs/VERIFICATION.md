@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## File tabs in File Viewer (2026-12-23)
+
+- `npm run check` (168 files) and `npm test` (457 passed, 5 skipped for other systems) on Windows 11. `tests/file-tabs.test.cjs` covers old layouts, invalid, repeated and over-limit lists, the file selected after closing, and folders beside equal names, with Windows, macOS and Linux paths.
+- `npm run verify:widgets` (extended; passed) with real keys and mouse: Quick Open adds a tab and keeps unsaved edits, Ctrl+Page Up and Page Down switch, undo survives a switch, a save that ends after a switch lands in its own file, a change on disk to a background file shows when it is selected, middle-click on an unsaved file with Cancel and Discard, Explorer opens into the existing viewer and Open in New Block does not, a saved layout restores its tabs and holds no text, arrows and Delete in the strip, and Ctrl+W on the last file.
+- `npm run verify:sftp` (extended: a second server file opens as a tab over the same lease), `verify:terminal`, `verify:shortcuts` and `verify:git` passed.
+- The captures showed the Markdown icon as a solid block in the strip; fixed.
+- Captures, looked at: `screenshots/ui/file-tabs-{dark,light,midnight}.png` and `-compact`.
+- Not checked: macOS and Linux in the running app, a screen reader, forced colours. No benchmark was run. `design-taste-frontend` is not available on this machine; `docs/DESIGN.md` was used.
+
 ## Quick Open in File Viewer (2026-12-22)
 
 - `npm run check` (161 files) and `npm test` (446 passed, 5 skipped for other systems) on Windows 11. `tests/files.test.cjs` covers nearest-first order, skipped folders, a link out of the folder, both limits, cancelling, one search per lease and a location without a grant; `tests/file-quick-open.test.cjs` covers matching and ranking with both path separators.

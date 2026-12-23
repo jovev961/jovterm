@@ -139,6 +139,9 @@ const shortcutActions = [
   ...blockActions('viewer', [
     ['save', 'Save', 'Mod+KeyS'],
     ['quick-open', 'Quick Open…', 'Mod+KeyP'],
+    ['close-file', 'Close File', 'Mod+KeyW'],
+    ['next-file', 'Next File', 'Ctrl+PageDown'],
+    ['previous-file', 'Previous File', 'Ctrl+PageUp'],
   ]),
 ];
 const shortcutById = new Map(shortcutActions.map(action => [action.id, action]));

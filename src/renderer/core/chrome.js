@@ -1111,6 +1111,11 @@ function commandResults() {
   const pane = active.current;
   const viewedRemote = viewer?.config.remote ? { remote: viewer.config.remote } : {};
   const fileRows = quickOpen ? [['File Viewer: Quick Open…', 'quickOpen', '', () => pane.dispatchEvent(new CustomEvent('file-quick-open')), undefined, 'viewer.quick-open']] : [];
+  if (viewed) fileRows.push(['File Viewer: Close File', 'close', '', () => pane.dispatchEvent(new CustomEvent('file-close')), viewer.config.name, 'viewer.close-file']);
+  if (viewed && viewer.config.files) fileRows.push(
+    ['File Viewer: Next File', 'right', '', () => pane.dispatchEvent(new CustomEvent('file-step', { detail: 1 })), undefined, 'viewer.next-file'],
+    ['File Viewer: Previous File', 'back', '', () => pane.dispatchEvent(new CustomEvent('file-step', { detail: -1 })), undefined, 'viewer.previous-file'],
+  );
   if (viewed) fileRows.push(
     ['Git: Show History for File', 'history', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'history', ...viewedRemote }), viewer.config.name],
     ...(viewer.config.remote ? [] : [['Git: Annotate', 'annotate', '', () => pane.dispatchEvent(new CustomEvent('file-annotate')), viewer.config.name]]),

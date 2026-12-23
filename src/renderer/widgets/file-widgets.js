@@ -844,8 +844,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     }
   }
 
-  function openViewer(entry) {
-    dispatchWidgetCommand('explorer', tab, 'preview.open', { path: entry.path, name: entry.name, ...(remote ? { remote } : {}) });
+  // A file opens as a tab of the File Viewer used last in this tab; `block` asks for a block of its own.
+  function openViewer(entry, block = false) {
+    dispatchWidgetCommand('explorer', tab, 'preview.open', { path: entry.path, name: entry.name, block, ...(remote ? { remote } : {}) });
   }
 
   // Switches this block between This PC and the SSH profiles by putting a new Explorer in its place.
@@ -889,7 +890,10 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const menu = [];
     const add = (symbol, label, action) => menu.push(actionRow(symbol, label, action));
     if (entry?.directory) add('folder', 'Go to Folder', () => navigate(entry.path));
-    if (entry && !entry.directory) add('file', 'Open in File Viewer', () => openViewer(entry));
+    if (entry && !entry.directory) {
+      add('file', 'Open in File Viewer', () => openViewer(entry));
+      add('split', 'Open in New Block', () => openViewer(entry, true));
+    }
     if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history', ...(remote ? { remote } : {}) }));
     if (!remote) {
       if (entry && !entry.directory) add('open', 'Open With…', () => fileApi.fsOpenWith(entry.path).catch(error => setStatus(errorText(error))));
@@ -1036,6 +1040,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
 }
 
 const dirtyFilePanes = new Set();
+// When each File Viewer was last focused: a file opened from another block goes to the latest one.
+const fileViewerUse = new WeakMap();
+let fileViewerUses = 0;
 
 function formatFileJson(source) {
   JSON.parse(source);
@@ -1185,101 +1192,122 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   region.append(annotation, surface, reading, rendered);
   // A remote file reads once its connection is ready and checks for changes when the block is activated.
   const gate = remote && remoteFileGate(fileApi, () => { if (visible && config.path) refresh(true); }, () => {
-    message = 'The connection closed. Copy unsaved edits before reconnecting.';
+    doc.message = 'The connection closed. Copy unsaved edits before reconnecting.';
     showStatus();
   });
-  content.append(panel.element, region, empty.element, ...(gate ? [gate.element] : []), status.element);
+  const strip = createFileTabs({
+    separators: remote ? '/' : /[\\/]/,
+    onSelect: (id, focus) => { selectFile(docs.find(entry => entry.id === id)); if (focus) focusDocument(); },
+    onClose: id => closeFile(docs.find(entry => entry.id === id)),
+  });
+  content.append(strip.element, panel.element, region, empty.element, ...(gate ? [gate.element] : []), status.element);
   pane.append(content);
   pane.classList.add('viewer-block');
 
   const watcher = remote ? { set() {} } : followFileDirectories(fileApi, () => refresh(), true);
   const observer = new ResizeObserver(() => { host?.layout(); drawAnnotation(); });
-  let file = initialData && ['text', 'image', 'hex'].some(key => typeof initialData[key] === 'string') ? initialData : null;
-  // The editor host, once Monaco has loaded, and the file whose text its model holds.
+  // The editor host, once Monaco has loaded; it keeps one model per open text file.
   let host = null;
-  let documentFile = null;
   let settingDocument = false;
   let loadingEditor = false;
   let editorError = '';
-  let viewing = 'read';
   let visible = false;
-  let follow = false;
-  let stale = false;
-  let saving = false;
-  let readingDisk = false;
-  let queued = false;
-  let queuedDiscard = false;
   let generation = 0;
-  let message = '';
   let annotate = false;
   let blame = null;
   let blameTicket = 0;
   let blameLoading = false;
   let openTicket = 0;
-  // A line to show once the text is on screen, as { line, column } (from a file path in a terminal).
-  let pendingLine = Number.isSafeInteger(initialData?.line) && initialData.line > 0
-    ? { line: initialData.line, column: Number.isSafeInteger(initialData.column) && initialData.column > 0 ? initialData.column : 1 } : undefined;
+  // The files open in this block, in strip order, and the selected one. There is always at least one entry;
+  // one without a path is the empty block. `file` is what was read from disk, `documentFile` the read whose
+  // text the editor's model holds, `pendingLine` a { line, column } to show once the text is on screen.
+  // Work that waits (reads, saves) keeps its own entry, because another file may be selected meanwhile.
+  let docs = (config.files || [config]).map(openFileEntry);
+  let doc = docs.find(entry => sameFilePath(entry.path, config.path)) || docs[0];
+  if (hasContent(initialData)) doc.file = initialData;
+  doc.pendingLine = linePosition(initialData);
 
-  function dirty() { return dirtyFilePanes.has(pane); }
-  function isText() { return typeof file?.text === 'string'; }
+  function openFileEntry({ path, name }) {
+    return { id: crypto.randomUUID(), path, name, file: null, documentFile: null, viewing: 'read', follow: false, stale: false,
+      saving: false, dirty: false, closed: false, readingDisk: false, queued: false, queuedDiscard: false, message: '', pendingLine: undefined };
+  }
+  function hasContent(value) { return Boolean(value) && ['text', 'image', 'hex'].some(key => typeof value[key] === 'string'); }
+  function linePosition(value) {
+    if (!Number.isSafeInteger(value?.line) || value.line < 1) return undefined;
+    return { line: value.line, column: Number.isSafeInteger(value.column) && value.column > 0 ? value.column : 1 };
+  }
+
+  function dirty() { return doc.dirty; }
+  function setDirty(target, value) {
+    if (target.dirty === value) return;
+    target.dirty = value;
+    syncDirty();
+    strip.update(docs, doc);
+  }
+  // The pane is marked while any of its files has unsaved edits; closing the block, tab or window asks then.
+  function syncDirty() {
+    if (docs.some(entry => entry.dirty)) dirtyFilePanes.add(pane);
+    else dirtyFilePanes.delete(pane);
+  }
+  function isText() { return typeof doc.file?.text === 'string'; }
 
   // The text being edited, with \n line ends: the editor's when it holds this file, else the file's.
   function currentText() {
-    if (host && documentFile === file) return host.value();
-    return file?.text?.replace(/\r\n/g, '\n') ?? '';
+    if (host && doc.documentFile === doc.file) return host.value();
+    return doc.file?.text?.replace(/\r\n/g, '\n') ?? '';
   }
 
   // Selects a line and scrolls it into view. A preview that starts part-way through a large file
   // (its `offset`) has no line numbers to go to.
   function goToLine({ line, column = 1 }) {
-    if (!isText() || file.offset) {
-      message = file?.offset ? 'Line ' + fileNumber.format(line) + ' is outside this preview.' : message;
+    if (!isText() || doc.file.offset) {
+      doc.message = doc.file?.offset ? 'Line ' + fileNumber.format(line) + ' is outside this preview.' : doc.message;
       showStatus();
       return;
     }
-    if (viewing !== 'read') setMode('read');
-    if (!host?.mounted) { pendingLine = { line, column }; return; }
+    if (doc.viewing !== 'read') setMode('read');
+    if (!host?.mounted) { doc.pendingLine = { line, column }; return; }
     if (!host.reveal(line)) {
       const count = host.lineCount();
-      message = 'The file has ' + fileNumber.format(count) + (count === 1 ? ' line.' : ' lines.');
+      doc.message = 'The file has ' + fileNumber.format(count) + (count === 1 ? ' line.' : ' lines.');
       showStatus();
       return;
     }
-    message = 'Line ' + fileNumber.format(line) + (column > 1 ? ', column ' + fileNumber.format(column) : '');
+    doc.message = 'Line ' + fileNumber.format(line) + (column > 1 ? ', column ' + fileNumber.format(column) : '');
     showStatus();
   }
 
   function documentInfo() {
-    return [fileNumber.format(file.size) + ' B', file.encoding,
-      file.truncated ? (file.offset ? 'Last 256 KiB' : file.hex ? 'First 8 KiB' : 'First 256 KiB') : '',
-      isText() && fileReadOnlyReason(file, follow) ? 'Read only' : '',
-      dirty() ? 'Unsaved changes' : '', stale ? 'Changed on disk' : '', message].filter(Boolean).join(' · ');
+    return [fileNumber.format(doc.file.size) + ' B', doc.file.encoding,
+      doc.file.truncated ? (doc.file.offset ? 'Last 256 KiB' : doc.file.hex ? 'First 8 KiB' : 'First 256 KiB') : '',
+      isText() && fileReadOnlyReason(doc.file, doc.follow) ? 'Read only' : '',
+      dirty() ? 'Unsaved changes' : '', doc.stale ? 'Changed on disk' : '', doc.message].filter(Boolean).join(' · ');
   }
 
   function showStatus() {
-    saveButton.disabled = !dirty() || saving || stale;
-    if (file) {
+    saveButton.disabled = !dirty() || doc.saving || doc.stale;
+    if (doc.file) {
       if (isText() && !host && editorError) {
         empty.show({ symbol: 'warning', tone: 'error', title: 'The editor could not open', detail: editorError,
           actions: [button('Try Again', () => { editorError = ''; render(); }), button('Copy Text', copyText)] });
-      } else if (isText() && !host) empty.show({ symbol: 'file', tone: 'loading', title: 'Opening ' + file.name + '…' });
+      } else if (isText() && !host) empty.show({ symbol: 'file', tone: 'loading', title: 'Opening ' + doc.file.name + '…' });
       else empty.hide();
-      const routine = !message || message === 'Saving…' || message === 'Saved' || /^Line /.test(message);
-      status.set(documentInfo(), stale || !routine ? 'notice' : 'info');
+      const routine = !doc.message || doc.message === 'Saving…' || doc.message === 'Saved' || /^Line /.test(doc.message);
+      status.set(documentInfo(), doc.stale || !routine ? 'notice' : 'info');
       return;
     }
     status.set('');
     if (gate && !gate.ready) { empty.hide(); return; }
     const open = Object.assign(button('Open File…', pick), { className: 'primary' });
     if (remote) open.hidden = true;
-    if (message) empty.show({ symbol: 'warning', tone: 'error', title: 'Could not open ' + (config.name || 'the file'), detail: message, actions: [open] });
+    if (doc.message) empty.show({ symbol: 'warning', tone: 'error', title: 'Could not open ' + (doc.name || 'the file'), detail: doc.message, actions: [open] });
     else if (config.path) empty.show({ symbol: 'file', tone: 'loading', title: 'Opening ' + config.name + '…' });
     else empty.show({ symbol: 'file', title: 'No file open', detail: 'Read, edit, search or follow a text, image or binary file.', actions: [open] });
   }
 
   // Annotate is shown beside the editor for a whole text file without unsaved edits.
   function annotatable() {
-    return isText() && !file.offset && !file.truncated && !follow && viewing === 'read' && !config.wrap && !dirty() && Boolean(config.path);
+    return isText() && !doc.file.offset && !doc.file.truncated && !doc.follow && doc.viewing === 'read' && !config.wrap && !dirty() && Boolean(config.path);
   }
 
   const annotateDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
@@ -1318,7 +1346,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
 
   function syncAnnotation() {
     const on = annotate && annotatable();
-    annotateButton.hidden = Boolean(remote) || !isText() || Boolean(file.offset) || file.truncated;
+    annotateButton.hidden = Boolean(remote) || !isText() || Boolean(doc.file.offset) || doc.file.truncated;
     annotateButton.setAttribute('aria-pressed', String(annotate));
     const hidden = !on || !blame;
     if (annotation.hidden !== hidden) {
@@ -1331,21 +1359,21 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
 
   async function loadBlame() {
     const ticket = ++blameTicket;
-    const target = config.path;
+    const target = doc.path;
     blameLoading = true;
-    message = 'Reading annotations…';
+    doc.message = 'Reading annotations…';
     showStatus();
     try {
       const next = await fileApi.gitBlame(fileParent(target), { path: fileName(target) });
       if (ticket !== blameTicket || !visible || target !== config.path) return;
       blame = next;
-      message = '';
+      doc.message = '';
       syncAnnotation();
       showStatus();
     } catch (error) {
       if (ticket !== blameTicket || !visible) return;
       annotate = false;
-      message = 'Annotate: ' + errorText(error).replace(/^NOTREPO: /, '');
+      doc.message = 'Annotate: ' + errorText(error).replace(/^NOTREPO: /, '');
       syncAnnotation();
       showStatus();
     } finally {
@@ -1367,31 +1395,29 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   function toggleAnnotate() {
     annotate = !annotate;
     if (annotate && !annotatable()) {
-      if (dirty()) { annotate = false; message = 'Save or reload before annotating.'; showStatus(); syncAnnotation(); return; }
-      follow = false;
+      if (dirty()) { annotate = false; doc.message = 'Save or reload before annotating.'; showStatus(); syncAnnotation(); return; }
+      doc.follow = false;
       if (config.wrap) { config.wrap = false; layoutChanged(); }
-      viewing = 'read';
+      doc.viewing = 'read';
       render();
       return;
     }
-    if (!annotate) { dropBlame(); if (message === 'Reading annotations…') message = ''; showStatus(); }
+    if (!annotate) { dropBlame(); if (doc.message === 'Reading annotations…') doc.message = ''; showStatus(); }
     syncAnnotation();
   }
 
   // After each edit in the editor. Undoing back to the saved text counts as clean.
   function edited() {
     if (settingDocument) return;
-    if (host.isDirty()) {
-      dirtyFilePanes.add(pane);
-      if (blame) dropBlame();
-    } else dirtyFilePanes.delete(pane);
-    if (message && !stale) message = '';
+    setDirty(doc, host.isDirty());
+    if (doc.dirty && blame) dropBlame();
+    if (doc.message && !doc.stale) doc.message = '';
     syncAnnotation();
     showStatus();
   }
 
   function setMode(mode) {
-    viewing = mode;
+    doc.viewing = mode;
     render();
     if (mode === 'read') host?.focus();
     else rendered.focus();
@@ -1416,55 +1442,58 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
 
   // Puts the file's text in the editor, shows it and applies the viewer's options.
   function syncEditor() {
-    if (documentFile !== file) {
+    host.use(doc.id);
+    if (doc.documentFile !== doc.file) {
       settingDocument = true;
       try {
-        host.setDocument(file.text.replace(/\r\n/g, '\n'), file.name, documentFile?.path === file.path);
+        host.setDocument(doc.file.text.replace(/\r\n/g, '\n'), doc.file.name, doc.documentFile?.path === doc.file.path);
       } finally { settingDocument = false; }
-      documentFile = file;
+      doc.documentFile = doc.file;
     }
-    const reason = fileReadOnlyReason(file, follow);
-    host.configure({ readOnly: Boolean(reason), readOnlyMessage: reason, wrap: config.wrap, lineNumbers: !file.offset });
+    const reason = fileReadOnlyReason(doc.file, doc.follow);
+    host.configure({ readOnly: Boolean(reason), readOnlyMessage: reason, wrap: config.wrap, lineNumbers: !doc.file.offset });
     host.mount(surface);
     host.layout();
-    if (follow) host.revealEnd();
+    if (doc.follow) host.revealEnd();
   }
 
   function render() {
+    strip.update(docs, doc);
     if (!visible) return;
     const text = isText();
-    const markdown = text && /\.(md|markdown)$/i.test(file.name);
-    if (!markdown) viewing = 'read';
+    const markdown = text && /\.(md|markdown)$/i.test(doc.file.name);
+    if (!markdown) doc.viewing = 'read';
     readButton.hidden = markdownButton.hidden = !markdown;
-    readButton.setAttribute('aria-pressed', String(viewing === 'read'));
-    markdownButton.setAttribute('aria-pressed', String(viewing === 'markdown'));
-    formatButton.hidden = !file?.editable || follow || !/\.(json|xml)$/i.test(file.name);
+    readButton.setAttribute('aria-pressed', String(doc.viewing === 'read'));
+    markdownButton.setAttribute('aria-pressed', String(doc.viewing === 'markdown'));
+    formatButton.hidden = !doc.file?.editable || doc.follow || !/\.(json|xml)$/i.test(doc.file.name);
     followSwitch.hidden = copyButton.hidden = wrapSwitch.hidden = !text;
-    followSwitch.input.checked = follow;
+    followSwitch.input.checked = doc.follow;
     wrapSwitch.input.checked = config.wrap;
-    saveButton.hidden = !file?.editable || follow;
+    saveButton.hidden = !doc.file?.editable || doc.follow;
     findButton.hidden = !text;
     reloadButton.hidden = openWithButton.hidden = revealButton.hidden = !config.path;
     // Local-only tools: the native picker, Git, Windows shell actions and change following.
     // Git history works over SSH through the Git block; annotate does not yet.
     if (remote) openButton.hidden = quickButton.hidden = annotateButton.hidden = openWithButton.hidden = revealButton.hidden = followSwitch.hidden = true;
-    panel.button.hidden = !file;
-    if (!file) panel.close();
-    region.hidden = !file;
-    surface.hidden = !text || !host || viewing !== 'read';
-    reading.hidden = file?.hex === undefined;
-    rendered.hidden = !file?.image && (!markdown || viewing !== 'markdown');
+    panel.button.hidden = !doc.file;
+    if (!doc.file) panel.close();
+    region.hidden = !doc.file;
+    surface.hidden = !text || !host || doc.viewing !== 'read';
+    reading.hidden = doc.file?.hex === undefined;
+    rendered.hidden = !doc.file?.image && (!markdown || doc.viewing !== 'markdown');
     rendered.replaceChildren();
     reading.replaceChildren();
-    if (!file) { syncAnnotation(); showStatus(); return; }
-    if (file.image) {
+    if (!doc.file) { syncAnnotation(); showStatus(); return; }
+    if (doc.file.image) {
       const image = fileElement('img');
-      image.src = file.image;
-      image.alt = file.name;
-      image.onerror = () => { message = 'This image could not be decoded.'; showStatus(); };
+      image.src = doc.file.image;
+      image.alt = doc.file.name;
+      const target = doc;
+      image.onerror = () => { target.message = 'This image could not be decoded.'; if (target === doc) showStatus(); };
       rendered.append(image);
-    } else if (file.hex !== undefined) {
-      const bytes = file.hex.match(/../g) || [];
+    } else if (doc.file.hex !== undefined) {
+      const bytes = doc.file.hex.match(/../g) || [];
       const lines = [];
       for (let offset = 0; offset < bytes.length; offset += 16) {
         const row = bytes.slice(offset, offset + 16);
@@ -1475,136 +1504,218 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     } else if (text) {
       if (host) syncEditor();
       else openEditor();
-      if (viewing === 'markdown') renderFileMarkdown(rendered, currentText());
+      if (doc.viewing === 'markdown') renderFileMarkdown(rendered, currentText());
     }
     syncAnnotation();
     showStatus();
-    if (pendingLine && text && host?.mounted) {
-      const target = pendingLine;
-      pendingLine = undefined;
-      requestAnimationFrame(() => { if (visible) goToLine(target); });
+    if (doc.pendingLine && text && host?.mounted) {
+      const target = doc;
+      const position = doc.pendingLine;
+      doc.pendingLine = undefined;
+      requestAnimationFrame(() => { if (visible && target === doc) goToLine(position); });
     }
   }
 
-  function apply(next) {
-    dropBlame();
-    file = next;
-    stale = false;
-    dirtyFilePanes.delete(pane);
-    config.path = next.path;
-    config.name = next.name;
-    const title = pane.querySelector('.pane-title');
-    title.querySelector('span').textContent = next.name;
-    title.title = next.path;
-    message = '';
-    render();
+  // Puts what was read from disk in an open file's entry, and on screen when it is the selected one.
+  function apply(next, target = doc) {
+    target.file = next;
+    target.stale = false;
+    target.path = next.path;
+    target.name = next.name;
+    target.message = '';
+    setDirty(target, false);
+    if (target === doc) {
+      dropBlame();
+      // The loading state may hold the focus and is about to hide.
+      const held = empty.element.contains(document.activeElement);
+      render();
+      if (held && !(isText() && !host)) focusDocument();
+    }
+    syncFiles();
   }
 
-  async function refresh(force = false, discard = false) {
-    if (!visible || !config.path) return;
-    if (readingDisk || saving) { queued = true; queuedDiscard ||= discard; return; }
-    readingDisk = true;
+  // The block's saved config and title follow the open files: `path` and `name` are the selected file, and
+  // `files` lists them all when there are several. Contents are never saved.
+  function syncFiles() {
+    config.path = doc.path;
+    config.name = doc.path ? doc.name : 'File Viewer';
+    if (docs.length > 1) config.files = docs.map(({ name, path }) => ({ name, path }));
+    else delete config.files;
+    const title = pane.querySelector('.pane-title');
+    title.querySelector('span').textContent = config.name;
+    title.title = doc.path || '';
+    strip.update(docs, doc);
+  }
+
+  // Shows the selected file. Only it is watched, so its copy on disk is checked now.
+  function showSelected() {
+    syncFiles();
+    render();
+    watcher.set(visible && doc.path ? [doc.path] : []);
+    if (doc.path && (!gate || fileApi.connected)) refresh(!doc.file);
+    layoutChanged();
+  }
+
+  function selectFile(target) {
+    if (!target || target.closed || target === doc) return;
+    if (doc.message === 'Reading annotations…') doc.message = '';
+    dropBlame();
+    doc = target;
+    showSelected();
+  }
+
+  function stepFile(step) {
+    if (docs.length < 2) return;
+    selectFile(docs[(docs.indexOf(doc) + step + docs.length) % docs.length]);
+    focusDocument();
+  }
+
+  // Closes one file; unsaved edits are shown and asked about first. The last one leaves an empty block.
+  async function closeFile(target = doc) {
+    if (!target?.path || target.closed) return;
+    if (target.dirty || target.saving) selectFile(target);
+    if (target.saving || target.dirty && !await confirmFileClose()) return;
+    if (target.closed || target.saving || signal.aborted) return;
+    const held = strip.element.contains(document.activeElement);
+    const inside = content.contains(document.activeElement);
+    target.closed = true;
+    const index = docs.indexOf(target);
+    const next = target === doc ? fileAfterClose(docs, index) : doc;
+    docs = docs.filter(entry => entry !== target);
+    if (!docs.length) docs = [openFileEntry({})];
+    if (target === doc) {
+      dropBlame();
+      doc = next || docs[0];
+      showSelected();
+    } else {
+      syncFiles();
+      layoutChanged();
+    }
+    host?.drop(target.id);
+    syncDirty();
+    if (held && docs.length > 1) strip.focus();
+    else if (inside) focusDocument();
+  }
+
+  async function refresh(force = false, discard = false, target = doc) {
+    if (!visible || !target.path || target.closed) return;
+    if (target.readingDisk || target.saving) { target.queued = true; target.queuedDiscard ||= discard; return; }
+    target.readingDisk = true;
     const ticket = generation;
+    const following = target.follow;
+    const current = () => visible && ticket === generation && !target.closed;
     try {
-      const next = await fileApi.fsRead(config.path, follow);
-      if (!visible || ticket !== generation) return;
-      const changed = file?.revision !== next.revision;
-      if ((dirty() && !discard) || saving) {
-        if (changed) { stale = true; showStatus(); }
-      } else if (force || changed || stale) {
-        apply(next);
+      const next = await fileApi.fsRead(target.path, following);
+      if (!current()) return;
+      const changed = target.file?.revision !== next.revision;
+      if ((target.dirty && !discard) || target.saving) {
+        if (changed) target.stale = true;
+      } else if (force || changed || target.stale) {
+        apply(next, target);
       }
+      if (target === doc) showStatus();
     } catch (error) {
-      if (visible && ticket === generation) {
-        stale = Boolean(file);
-        message = errorText(error);
-        showStatus();
+      if (current()) {
+        target.stale = Boolean(target.file);
+        target.message = errorText(error);
+        if (target === doc) showStatus();
       }
     } finally {
-      readingDisk = false;
-      drainRead();
+      target.readingDisk = false;
+      drainRead(target);
     }
   }
 
-  function drainRead() {
-    if (!queued || !visible || readingDisk || saving) return;
-    const discard = queuedDiscard;
-    queued = queuedDiscard = false;
-    refresh(discard, discard);
+  function drainRead(target) {
+    if (!target.queued || !visible || target.readingDisk || target.saving) return;
+    const discard = target.queuedDiscard;
+    target.queued = target.queuedDiscard = false;
+    refresh(discard, discard, target);
   }
 
   async function pick() {
     try {
-      if (saving || dirty() && !await fileApi.fsConfirmDiscard()) return;
-      const next = await fileApi.preview(fileParent(config.path || '') || currentDirectory(tab));
-      if (signal.aborted || !next) return;
-      replaceFile(next);
-    } catch (error) { message = errorText(error); showStatus(); }
+      const next = await fileApi.preview(fileParent(doc.path || '') || currentDirectory(tab));
+      if (!signal.aborted && next) await openFile(next);
+    } catch (error) { doc.message = errorText(error); showStatus(); }
   }
 
-  // Shows another file in this block.
-  function replaceFile(next) {
-    generation++;
-    queued = queuedDiscard = false;
-    viewing = 'read';
-    follow = false;
-    pendingLine = undefined;
-    apply(next);
-    watcher.set(visible ? [next.path] : []);
-    layoutChanged();
-  }
+  const openEntry = path => docs.find(entry => entry.path && sameFilePath(entry.path, path));
 
-  // Opens a file chosen in Quick Open. It is read before unsaved edits are given up, so a file that cannot be
-  // read leaves this one as it was.
-  async function openPath(target) {
+  // Opens a file in this block: selects it when it is open already, else adds it after the selected one. A file
+  // that arrives without its contents is read first, so one that cannot be read leaves the block as it was.
+  async function openFile(next, position) {
     const ticket = ++openTicket;
     try {
-      if (!sameFilePath(target, config.path)) {
-        const next = await fileApi.fsRead(target);
-        const current = () => visible && !signal.aborted && !saving && ticket === openTicket;
-        if (!current() || dirty() && !await fileApi.fsConfirmDiscard() || !current()) return;
-        replaceFile(next);
+      const waiting = gate && !fileApi.connected;
+      if (!openEntry(next.path) && !hasContent(next) && !waiting) {
+        checkFileLimit();
+        next = await fileApi.fsRead(next.path);
+        if (signal.aborted) return;
       }
-      focusDocument();
+      // When a later open has taken the selection meanwhile, this file is only added.
+      const late = ticket !== openTicket && Boolean(doc.path);
+      let target = openEntry(next.path);
+      if (!target) {
+        checkFileLimit();
+        target = openFileEntry(next);
+        if (hasContent(next)) target.file = next;
+        docs = doc.path ? docs.toSpliced(docs.indexOf(doc) + 1, 0, target) : [target];
+        if (late) { syncFiles(); layoutChanged(); }
+      }
+      if (late) return;
+      if (position) target.pendingLine = position;
+      if (target !== doc) selectFile(target);
+      else if (position) render();
+      // On a server the file is read once the block's connection opens.
+      if (waiting && !fileApi.pending) gate.connect();
+      if (visible && pane === tab.current) focusDocument();
     } catch (error) {
-      if (signal.aborted || ticket !== openTicket) return;
-      message = errorText(error);
+      if (signal.aborted) return;
+      doc.message = errorText(error);
       showStatus();
     }
   }
 
+  function checkFileLimit() {
+    if (docs.length >= openFileLimit) throw new Error('This block has ' + openFileLimit + ' files open. Close one to open another.');
+  }
+
   function openQuick() {
     if (!remote) { quick.open(); return; }
-    message = 'Quick Open works with files on this computer.';
+    doc.message = 'Quick Open works with files on this computer.';
     showStatus();
   }
 
   async function save() {
-    if (!dirty() || !file?.editable || saving || stale || follow || !host || documentFile !== file) return;
-    if (host.length() > 1024 * 1024) { message = 'The text exceeds 1 MiB and cannot be saved.'; showStatus(); return; }
+    if (!dirty() || !doc.file?.editable || doc.saving || doc.stale || doc.follow || !host || doc.documentFile !== doc.file) return;
+    if (host.length() > 1024 * 1024) { doc.message = 'The text exceeds 1 MiB and cannot be saved.'; showStatus(); return; }
     const snapshot = host.value();
     const version = host.version();
-    const current = file;
-    saving = true;
-    message = 'Saving…';
+    const target = doc;
+    const current = target.file;
+    target.saving = true;
+    target.message = 'Saving…';
     showStatus();
     try {
       const text = current.eol === 'crlf' ? snapshot.replaceAll('\n', '\r\n') : snapshot;
       const result = await fileApi.fsWrite(current.path, text, current.revision, current.encoding);
-      file = { ...current, ...result, text };
+      if (signal.aborted) return;
+      target.file = { ...current, ...result, text };
       // The editor already holds this text, plus anything typed while saving.
-      if (documentFile === current) documentFile = file;
-      host.markSaved(version);
-      dropBlame();
-      if (host.isDirty()) dirtyFilePanes.add(pane);
-      else dirtyFilePanes.delete(pane);
-      message = 'Saved';
-      syncAnnotation();
-    } catch (error) { message = errorText(error); }
+      if (target.documentFile === current) target.documentFile = target.file;
+      host.markSaved(version, target.id);
+      setDirty(target, host.isDirty(target.id));
+      target.message = 'Saved';
+      if (target === doc) {
+        dropBlame();
+        syncAnnotation();
+      }
+    } catch (error) { target.message = errorText(error); }
     finally {
-      saving = false;
-      showStatus();
-      drainRead();
+      target.saving = false;
+      if (target === doc) showStatus();
+      drainRead(target);
     }
   }
 
@@ -1612,14 +1723,14 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
 
   function openFind() {
     if (!isText()) return;
-    if (viewing !== 'read') setMode('read');
+    if (doc.viewing !== 'read') setMode('read');
     host?.find();
   }
 
   const openButton = toolButton('open', 'Open file…', pick);
   const quickButton = keyed(toolButton('quickOpen', 'Quick Open…', openQuick), 'viewer.quick-open');
   const quick = createQuickOpen({
-    pane, onOpen: openPath, onClose: focusDocument,
+    pane, onOpen: path => openFile({ path }), onClose: focusDocument,
     // An empty block searches from the tab's terminal folder.
     locations: () => [config.path || localTerminalDirectory(tab)].filter(Boolean),
   });
@@ -1632,47 +1743,53 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const historyButton = button('Show Git History', () => { if (config.path) dispatchWidgetCommand('preview', tab, 'git.file', { path: config.path, action: 'history', ...(remote ? { remote } : {}) }); });
   const formatButton = button('Format', () => {
     try {
-      if (!host || !file?.editable || follow) return;
-      const next = /\.json$/i.test(file.name) ? formatFileJson(currentText()) : formatFileXml(currentText());
+      if (!host || !doc.file?.editable || doc.follow) return;
+      const next = /\.json$/i.test(doc.file.name) ? formatFileJson(currentText()) : formatFileXml(currentText());
       if (next.length > 1024 * 1024) throw new Error('Formatted text exceeds 1 MiB.');
       setMode('read');
       host.replaceText(next);
-    } catch (error) { message = errorText(error); showStatus(); }
+    } catch (error) { doc.message = errorText(error); showStatus(); }
   }, 'Format JSON or XML');
   const copyButton = button('Copy Text', copyText);
   const wrapSwitch = uiSwitch('Wrap lines', config.wrap, value => { config.wrap = value; render(); layoutChanged(); }, 'Long lines continue on the next row.');
   const followSwitch = uiSwitch('Follow end of file', false, value => {
     if (value && dirty()) {
       followSwitch.input.checked = false;
-      message = 'Save or reload before following.';
+      doc.message = 'Save or reload before following.';
       showStatus();
       return;
     }
-    follow = value;
-    if (follow) viewing = 'read';
+    doc.follow = value;
+    if (doc.follow) doc.viewing = 'read';
     render();
     refresh(true);
   }, 'Keeps the newest lines in view as the file grows.');
   const reloadButton = button('Reload', async () => {
+    const target = doc;
     try {
-      if (saving || dirty() && !await fileApi.fsConfirmDiscard()) return;
+      if (target.saving || target.dirty && !await fileApi.fsConfirmDiscard()) return;
       if (!visible || signal.aborted) return;
-      refresh(true, true);
-    } catch (error) { message = errorText(error); showStatus(); }
+      refresh(true, true, target);
+    } catch (error) { doc.message = errorText(error); showStatus(); }
   }, 'Reload from disk');
   const findButton = toolButton('search', 'Find and Replace (Ctrl+F)', openFind);
   paneTools(pane).append(openButton, quickButton, readButton, markdownButton, saveButton, annotateButton, findButton, panel.button);
   panel.element.append(wrapSwitch, followSwitch, uiActions(reloadButton, formatButton, copyButton, historyButton),
     uiActions(openWithButton, revealButton));
-  pane.addEventListener('file-annotate', () => { if (file && !annotateButton.hidden) toggleAnnotate(); });
+  pane.addEventListener('file-annotate', () => { if (doc.file && !annotateButton.hidden) toggleAnnotate(); });
   pane.addEventListener('file-quick-open', openQuick);
+  pane.addEventListener('file-close', () => closeFile());
+  pane.addEventListener('file-step', event => stepFile(event.detail));
   function focusDocument() {
-    if (file && isText() && host?.mounted && viewing === 'read') host.focus();
-    else (file && !(isText() && !host) ? (reading.hidden ? rendered : reading) : empty).focus();
+    if (doc.file && isText() && host?.mounted && doc.viewing === 'read') host.focus();
+    else (doc.file && !(isText() && !host) ? (reading.hidden ? rendered : reading) : empty).focus();
   }
-  // Save and Quick Open are taken before the editor sees the key, so a changed shortcut wins over the editor's own.
+  // The block's keys are taken before the editor sees them, so a changed shortcut wins over the editor's own.
   content.addEventListener('keydown', event => {
-    const action = { 'viewer.save': save, 'viewer.quick-open': openQuick }[blockShortcut(event, 'viewer')];
+    const action = {
+      'viewer.save': save, 'viewer.quick-open': openQuick, 'viewer.close-file': () => closeFile(),
+      'viewer.next-file': () => stepFile(1), 'viewer.previous-file': () => stepFile(-1),
+    }[blockShortcut(event, 'viewer')];
     if (!action) return;
     action();
     event.preventDefault();
@@ -1694,8 +1811,8 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     dropBlame();
     watcher.set([]);
     observer.disconnect();
-    queued = queuedDiscard = false;
-    // The editor widget goes; its model keeps the text, undo history and unsaved edits.
+    for (const entry of docs) entry.queued = entry.queuedDiscard = false;
+    // The editor widget goes; its models keep the text, undo history and unsaved edits.
     host?.unmount();
     reading.replaceChildren();
     rendered.replaceChildren();
@@ -1712,9 +1829,12 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
         return;
       }
       watcher.set(config.path ? [config.path] : []);
-      if (config.path) refresh(!file);
+      if (config.path) refresh(!doc.file);
     },
-    activate() { if (remote && visible && fileApi.connected && file) refresh(); },
+    activate() {
+      fileViewerUse.set(pane, ++fileViewerUses);
+      if (remote && visible && fileApi.connected && doc.file) refresh();
+    },
     suspend,
     dispose() {
       suspend();
@@ -1723,15 +1843,9 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       dirtyFilePanes.delete(pane);
     },
     focus: focusDocument,
-    // Shows a line of the file, now if it is on screen or once it is.
-    reveal(line, column) {
-      if (!Number.isSafeInteger(line) || line < 1) return;
-      const target = { line, column: Number.isSafeInteger(column) && column > 0 ? column : 1 };
-      if (visible && isText() && host?.mounted) goToLine(target);
-      else pendingLine = target;
-    },
-    path: () => config.path,
-    hasSettings: () => Boolean(file),
+    // Opens a file as a tab of this block, at a line when `position` has one.
+    openFile(next, position) { openFile(next, linePosition(position)); },
+    hasSettings: () => Boolean(doc.file),
     settings: () => panel.show(),
   };
 }
