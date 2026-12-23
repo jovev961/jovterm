@@ -215,6 +215,83 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         assert.equal(await js('fileEditorFor(active.current).value().includes("Unsaved local edit")'), true);
         await action('active.current', 'Reload');
         await until('fileEditorFor(active.current).value().includes("External change")');
+        // Quick Open: real keys, the file opens in the same block, and unsaved edits ask first.
+        const press = async (keyCode, modifiers = []) => {
+          for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode, modifiers });
+          await wait(60);
+        };
+        const mod = process.platform === 'darwin' ? 'meta' : 'control';
+        const quick = '.quick-open:popover-open';
+        await js('$("workspace-dialog").close(); window.quickPane = active.current; fileEditorFor(quickPane).focus()');
+        await press('P', [mod]);
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 100`);
+        assert.equal(await js(`document.querySelector('${quick} .quick-open-row .quick-open-name').textContent`), '.second.txt', 'nearest files first');
+        await press('Escape');
+        assert.equal(await js(`!document.querySelector('.quick-open') && fileEditorFor(quickPane).hasFocus()`), true, 'Escape goes back to the text');
+        await press('P', [mod]);
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 100`);
+        await win.webContents.insertText('sample');
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 3`);
+        for (const theme of ['dark', 'light', 'midnight']) {
+          await js(`settings.theme = '${theme}'; applySettings()`);
+          await wait(150);
+          await fs.writeFile(path.join(repo, 'screenshots', 'ui', 'quick-open-' + theme + '.png'), (await win.capturePage()).toPNG());
+        }
+        assert.equal(await js(`(() => {
+          const name = quickPane.querySelector('.pane-title span').getBoundingClientRect();
+          const first = [...quickPane.querySelectorAll('.pane-actions button')].find(node => node.offsetWidth);
+          return name.right <= first.getBoundingClientRect().left;
+        })()`), true, 'header tools stay clear of the file name');
+        const ask = dialog.showMessageBox;
+        let asked = 0;
+        await js(`(host => host.replaceText(host.value() + '\\nUnsaved'))(fileEditorFor(quickPane))`);
+        dialog.showMessageBox = async () => { asked++; return { response: 0 }; };
+        await press('Down');
+        await press('Return');
+        await wait(300);
+        assert.equal(asked, 1);
+        assert.equal(await js('fileEditorFor(quickPane).value().includes("Unsaved") && dirtyFilePanes.has(quickPane)'), true, 'Cancel keeps the edits');
+        dialog.showMessageBox = ask;
+        await press('P', [mod]);
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 100`);
+        await win.webContents.insertText('sample.md');
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 1`);
+        await press('Return');
+        await until('fileEditorFor(quickPane).value().includes("Markdown fixture")');
+        assert.equal(await js('active.current === quickPane && fileEditorFor(quickPane).hasFocus() && !dirtyFilePanes.has(quickPane)'), true);
+        assert.ok((await js('localStorage.session || ""')).includes('sample.md') || await js('workspaceWidgets.get(quickPane).record.config.name') === 'sample.md');
+        // The palette opens it too; a click outside closes it and hiding the tab ends it.
+        await js('openPalette(); $("command-query").value = "quick open"; renderCommands(); $("command-list").querySelector("button").click()');
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 100`);
+        await win.webContents.insertText('example');
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 1`);
+        await js(`document.querySelector('${quick} .quick-open-row').click()`);
+        await until('fileEditorFor(quickPane).value().includes("External change")');
+        await press('P', [mod]);
+        await until(`Boolean(document.querySelector('${quick}'))`);
+        await js('addTab({profile:"cmd"}); void 0');
+        await until('!document.querySelector(".quick-open")');
+        await js('closeTab(active); activate(savedTab)');
+        await until('fileEditorFor(quickPane).mounted');
+        // A file opened with the picker grants no folder, so Quick Open asks for one and then searches it.
+        const alone = path.join(root, 'alone');
+        await fs.mkdir(alone);
+        await fs.writeFile(path.join(alone, 'note.txt'), 'A lone note');
+        await fs.writeFile(path.join(alone, 'neighbour.txt'), 'The file beside it');
+        const picker = dialog.showOpenDialog;
+        dialog.showOpenDialog = async (_, options) => ({ canceled: false, filePaths: [options.properties.includes('openDirectory') ? alone : path.join(alone, 'note.txt')] });
+        await js('jov.preview().then(file => { showPreview(active, file); window.lonePane = active.current; })');
+        await until('fileEditorFor(lonePane)?.mounted && fileEditorFor(lonePane).value() === "A lone note"');
+        await js('fileEditorFor(lonePane).focus()');
+        await press('P', [mod]);
+        await until(`document.querySelector('${quick}')?.textContent.includes('Choose a folder to search')`);
+        await action('document.querySelector(".quick-open")', 'Choose Folder…');
+        await until(`document.querySelectorAll('${quick} .quick-open-row').length === 2`);
+        await win.webContents.insertText('neigh');
+        await press('Return');
+        await until('fileEditorFor(lonePane).value() === "The file beside it"');
+        dialog.showOpenDialog = picker;
+        await js('closePane(active, lonePane); focusPane(active, quickPane)');
         // A hidden tab drops the editor widget but keeps the model: unsaved edits and undo survive.
         await js(`window.keptViewer = active.current; (host => host.replaceText(host.value() + '\\nKept while hidden'))(fileEditorFor(keptViewer))`);
         await js('addTab({profile:"cmd"}); void 0');

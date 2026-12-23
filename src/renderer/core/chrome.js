@@ -108,6 +108,7 @@ const glyphs = {
   board: '<rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M7.5 3.5v13m5-13v13M4.6 6.6h1.1m3.9 0h1.1m3.9 0h1.1M4.6 9h1.1m3.9 0h1.1"/>',
   sprint: '<path d="M16.2 10a6.2 6.2 0 1 1-1.9-4.5"/><path d="M16.3 3.8v3.5h-3.5M10 6.8V10l2.2 1.6"/>',
   copy: '<rect x="7" y="7" width="9" height="9" rx="1.6"/><path d="M13 4.6V4.4A1.4 1.4 0 0 0 11.6 3H4.4A1.4 1.4 0 0 0 3 4.4v7.2A1.4 1.4 0 0 0 4.4 13h.2"/>',
+  quickOpen: '<path d="M9 17H5V3h7l3 3v2.5M12 3v4h3"/><circle cx="12.5" cy="12.8" r="2.8"/><path d="m14.6 14.9 2.4 2.4"/>',
   select: '<path d="M4 5h12M4 10h12M4 15h7"/><path d="M2 3v14" stroke-dasharray="2 2"/>',
   link: '<path d="M8.6 11.4a3 3 0 0 0 4.2 0l2.7-2.7a3 3 0 0 0-4.2-4.2l-1 1m-.9 3.1a3 3 0 0 0-4.2 0l-2.7 2.7a3 3 0 0 0 4.2 4.2l1-1"/>',
   person: '<circle cx="10" cy="7" r="3.2"/><path d="M3.8 17a6.2 6.2 0 0 1 12.4 0"/>',
@@ -1103,16 +1104,18 @@ function commandResults() {
   const folders = projects.map(entry => ['Open project: ' + entry.name, entry.icon, '', () => openProject(entry), entry.directory]);
   const links = bookmarkRows(linkedEntries(bookmarks), 'Open bookmark: ');
   const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
-  // Git actions for the file in the focused File Viewer.
+  // Quick Open and the Git actions for the file in the focused File Viewer.
   const viewer = workspaceWidgets.get(active.current)?.record;
+  const quickOpen = viewer?.type === 'preview' && !viewer.config.remote;
   const viewed = viewer?.type === 'preview' && viewer.config.path;
   const pane = active.current;
   const viewedRemote = viewer?.config.remote ? { remote: viewer.config.remote } : {};
-  const fileRows = viewed ? [
+  const fileRows = quickOpen ? [['File Viewer: Quick Open…', 'quickOpen', '', () => pane.dispatchEvent(new CustomEvent('file-quick-open')), undefined, 'viewer.quick-open']] : [];
+  if (viewed) fileRows.push(
     ['Git: Show History for File', 'history', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'history', ...viewedRemote }), viewer.config.name],
     ...(viewer.config.remote ? [] : [['Git: Annotate', 'annotate', '', () => pane.dispatchEvent(new CustomEvent('file-annotate')), viewer.config.name]]),
     ['Git: Show Diff with Branch…', 'compare', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'choose-ref', ...viewedRemote }), viewer.config.name],
-  ] : [];
+  );
   const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
   const shells = shownProfiles().map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]);
   return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...links, ...saved, ...widgets, ...connections, ...layouts, ...openTabRows('Go to ')]);

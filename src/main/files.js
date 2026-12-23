@@ -39,10 +39,66 @@ async function readFile(filename, tail = false) {
   }
 }
 
+// Folders Quick Open leaves out: version control data and installed packages.
+const findSkipped = new Set(['.git', '.hg', '.svn', 'node_modules']);
+const findFileLimit = 20000;
+const findEntryLimit = 100000;
+
+// Lists the files under `root` as paths relative to it, for Quick Open. The walk starts in `start` (inside
+// `root`), folder by folder, then goes up one parent at a time, so when a limit stops it in a very large folder
+// the files nearest to `start` are already listed. Links are not followed, so it never leaves `root`.
+async function findFiles(root, start, { signal, fileLimit = findFileLimit, entryLimit = findEntryLimit } = {}) {
+  const files = [];
+  let entries = 0;
+  let truncated = false;
+
+  async function walk(top, done) {
+    const queue = [top];
+    for (let index = 0; index < queue.length && !truncated; index++) {
+      signal?.throwIfAborted();
+      const names = [];
+      const folders = [];
+      let directory;
+      try {
+        directory = await fs.opendir(queue[index], { bufferSize: 256 });
+        for await (const entry of directory) {
+          signal?.throwIfAborted();
+          if (++entries > entryLimit) { truncated = true; break; }
+          if (entry.isFile()) names.push(entry.name);
+          else if (entry.isDirectory() && !findSkipped.has(entry.name)) folders.push(entry.name);
+        }
+      } catch (error) {
+        // A folder that cannot be read is left out; a cancelled search ends.
+        if (signal?.aborted) throw error;
+      }
+      for (const name of names.sort()) {
+        if (files.length >= fileLimit) { truncated = true; break; }
+        files.push(path.relative(root, path.join(queue[index], name)));
+      }
+      for (const name of folders.sort()) {
+        const child = path.join(queue[index], name);
+        if (!done || pathKey(child) !== pathKey(done)) queue.push(child);
+      }
+    }
+  }
+
+  let folder = start;
+  let done;
+  while (!truncated) {
+    await walk(folder, done);
+    const parent = path.dirname(folder);
+    if (pathKey(folder) === pathKey(root) || parent === folder) break;
+    done = folder;
+    folder = parent;
+  }
+  return { files, truncated };
+}
+
 module.exports = function registerFiles({ handle, send, grants, getWindow }) {
   const watchers = new Map();
   const leases = new Map();
   const pendingWatches = new Map();
+  const searches = new Map();
   let mutations = Promise.resolve();
   let queuedMutations = 0;
 
@@ -129,6 +185,33 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
     if (!isLocalPath(filename)) throw new Error('Choose a local file.');
     return readFile(await grants.check(filename, true), tail === true);
   });
+  // The files under the granted folder that holds `location` (a file or folder), or a null root when no folder
+  // around it is granted. A lease runs one search at a time.
+  handle('fs:find', async (lease, location) => {
+    if (!isId(lease)) throw new Error('Invalid search.');
+    if (!isLocalPath(location)) throw new Error('Choose a local path.');
+    cancelFind(lease);
+    if (searches.size >= 8) throw new Error('Too many searches are running. Try again shortly.');
+    const controller = new AbortController();
+    searches.set(lease, controller);
+    try {
+      const target = path.resolve(location);
+      const real = await fs.realpath(target).catch(() => fs.realpath(path.dirname(target))).catch(() => null);
+      const root = real && grants.rootFor(real);
+      if (!root) return { root: null };
+      const start = (await fs.stat(real)).isDirectory() ? real : path.dirname(real);
+      return { root, ...await findFiles(root, start, { signal: controller.signal }) };
+    } catch (error) {
+      throw controller.signal.aborted ? new Error('The search was cancelled.') : error;
+    } finally {
+      if (searches.get(lease) === controller) searches.delete(lease);
+    }
+  });
+  function cancelFind(lease) {
+    searches.get(lease)?.abort();
+    searches.delete(lease);
+  }
+  handle('fs:find-cancel', lease => { if (isId(lease)) cancelFind(lease); });
   // Shows the item selected in Windows File Explorer.
   handle('fs:reveal', async filename => {
     if (!isLocalPath(filename)) throw new Error('Choose a local path.');
@@ -318,6 +401,7 @@ module.exports = function registerFiles({ handle, send, grants, getWindow }) {
     watchPath, unwatchPath,
     stopAll() {
       pendingWatches.clear();
+      for (const lease of [...searches.keys()]) cancelFind(lease);
       for (const lease of [...leases.keys()]) release(lease);
     },
     stats: () => ({ watchers: watchers.size }),
@@ -334,5 +418,6 @@ async function openWithCommand(real, { platform, chooseApp }) {
 }
 
 module.exports.readFile = readFile;
+module.exports.findFiles = findFiles;
 module.exports.openWithCommand = openWithCommand;
 module.exports.validName = validName;

@@ -1,5 +1,13 @@
 # JovTerm verification
 
+## Quick Open in File Viewer (2026-12-22)
+
+- `npm run check` (161 files) and `npm test` (446 passed, 5 skipped for other systems) on Windows 11. `tests/files.test.cjs` covers nearest-first order, skipped folders, a link out of the folder, both limits, cancelling, one search per lease and a location without a grant; `tests/file-quick-open.test.cjs` covers matching and ranking with both path separators.
+- `npm run verify:widgets` (extended; passed) with real keys: Ctrl+P lists the files, Escape returns to the text, Enter opens a file in the same block, Cancel keeps unsaved edits, a click and the palette open one too, hiding the tab closes the popup, and a file without a granted folder offers Choose Folder… and then searches it. `npm run verify:sftp` and `npm run verify:shortcuts` passed.
+- The captures showed the file name drawn over the header tools in a narrow File Viewer; fixed, and checked by the harness.
+- Captures, looked at: `screenshots/ui/quick-open-{dark,light,midnight}.png`.
+- Not checked: macOS and Linux in the running app, an SSH viewer's message in the running app, a screen reader, forced colours. No benchmark was run. `design-taste-frontend` is not available on this machine; `docs/DESIGN.md` and `web-design-guidelines` were used.
+
 ## Keyboard hints (2026-12-22)
 
 - `npm run check` (159 files) and every unit test (437 passed, 5 skipped for other systems) on Windows 11. `tests/terminal-hints.test.cjs` covers each kind of item, near misses (dates, times, versions, MAC addresses, words), items inside others, labels, and cells over wrapped rows, wide characters, emoji and the edges of the view.

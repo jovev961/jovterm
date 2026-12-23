@@ -138,6 +138,7 @@ const shortcutActions = [
   ]),
   ...blockActions('viewer', [
     ['save', 'Save', 'Mod+KeyS'],
+    ['quick-open', 'Quick Open…', 'Mod+KeyP'],
   ]),
 ];
 const shortcutById = new Map(shortcutActions.map(action => [action.id, action]));

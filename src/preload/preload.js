@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('jov', {
   fsTransfer: (...args) => ipcRenderer.invoke('fs:transfer', ...args),
   fsWatch: (...args) => ipcRenderer.invoke('fs:watch', ...args),
   fsUnwatch: (...args) => ipcRenderer.invoke('fs:unwatch', ...args),
+  fsFind: (...args) => ipcRenderer.invoke('fs:find', ...args),
+  fsFindCancel: lease => ipcRenderer.invoke('fs:find-cancel', lease),
   fsReveal: path => ipcRenderer.invoke('fs:reveal', path),
   fsOpenWith: path => ipcRenderer.invoke('fs:open-with', path),
   sftpConnect: (lease, profile) => ipcRenderer.invoke('sftp:connect', lease, profile),
