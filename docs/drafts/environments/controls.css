@@ -1,0 +1,120 @@
+/* Buttons, tabs, dropdowns and fields. One rule: what you press stands up, what you type or choose in is sunk, and light means state.
+   `data-kit="new"` turns it on, so the draft can show today's controls beside it. */
+@property --spread { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
+/* Layout both kits share */
+.key { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; white-space: nowrap; touch-action: manipulation; }
+.key.square { width: 28px; padding: 0; } .key .icon { width: 15px; height: 15px; } .key.small { min-height: 26px; } .key.square.small { width: 26px; }
+.key:disabled { cursor: default; opacity: .5; }
+.seg { position: relative; display: inline-flex; flex: none; isolation: isolate; }
+.seg > button { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.finder { display: flex; align-items: center; min-width: 0; } .finder input { flex: 1; min-width: 0; } .finder > .icon { flex: none; color: var(--muted); }
+.finder .clear { visibility: hidden; } .finder input:not(:placeholder-shown) + .clear { visibility: visible; }
+.switch { position: relative; width: 38px; min-height: 22px; height: 22px; padding: 0; border-radius: 11px; flex: none; }
+.switch::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); } .switch[aria-checked="true"]::before { translate: 16px; background: var(--accent); }
+select, ::picker(select) { appearance: base-select; } select { display: inline-flex; align-items: center; gap: 8px; }
+select::picker-icon { content: ""; width: 6px; height: 6px; margin-inline-start: auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: 0 -2px; }
+::picker(select) { margin-block: 5px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); box-shadow: 0 14px 42px #0006; }
+option { min-height: 28px; padding: 0 10px; border-radius: 4px; } option:is(:hover, :focus-visible) { background: var(--hover); outline: 0; }
+
+/* Today's look, for comparison */
+:root:not([data-kit="new"]) {
+  .seg { padding: 2px; gap: 2px; border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent); border-radius: 5px; background: var(--field); } .seg-thumb { display: none; }
+  .seg > button { min-height: 20px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 500; } .seg .icon { display: none; }
+  .seg > button[aria-pressed="true"] { color: var(--fg); background: color-mix(in srgb, var(--accent) 13%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); font-weight: 600; }
+  .seg [data-count] { padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .finder { gap: 6px; } .finder :is(input, select) { min-height: 24px; padding: 1px 8px; font-size: 12px; } .finder .clear { display: none; }
+  .key.danger { border-color: transparent; background: transparent; color: var(--danger); }
+  .key[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+}
+
+:root[data-kit="new"] {
+  --cap: color-mix(in srgb, var(--accent) 9%, color-mix(in srgb, var(--fg) 8%, var(--surface))); --cap-top: color-mix(in srgb, #fff 11%, transparent); --cap-foot: color-mix(in srgb, #000 58%, var(--surface));
+  --well: color-mix(in srgb, var(--chrome) 72%, var(--surface)); --well-edge: inset 0 0 0 1px color-mix(in srgb, var(--fg) 10%, transparent), inset 0 2px 3px #0005;
+
+  /* A key. --lit is its light: accent by default, the tool's tone on a plate, red for a dangerous action. */
+  .key { --lit: var(--accent); --spread: 0px; min-height: 30px; padding: 0 13px; border: 0; border-radius: 8px; color: var(--fg); font-weight: 600;
+    background: radial-gradient(var(--spread) calc(var(--spread) * .55) at var(--px, 50%) 100%, color-mix(in srgb, var(--lit) 62%, transparent), transparent) var(--cap);
+    box-shadow: inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot); }
+  .key.small { min-height: 26px; padding: 0 11px; font-size: 12px; border-radius: 7px; }
+  .key > .icon { color: color-mix(in srgb, var(--lit) 80%, var(--fg)); }
+  .key:hover:not(:disabled) { --spread: 74px; background-color: color-mix(in srgb, var(--accent) 13%, color-mix(in srgb, var(--fg) 11%, var(--surface))); box-shadow: inset 0 1px var(--cap-top), 0 2px 0 var(--lit), 0 8px 20px -6px color-mix(in srgb, var(--lit) 70%, transparent); }
+  .key:active:not(:disabled) { --spread: 230px; transform: translateY(2px); box-shadow: inset 0 1px 3px #0006, 0 0 0 var(--lit), 0 2px 14px -2px color-mix(in srgb, var(--lit) 80%, transparent); }
+  .key.primary { color: var(--on-accent); background: var(--lit); box-shadow: inset 0 1px #ffffff4d, 0 2px 0 color-mix(in srgb, var(--lit) 52%, #000); }
+  .key.primary > .icon { color: inherit; }
+  .key.primary:hover:not(:disabled) { background-color: color-mix(in srgb, var(--lit) 88%, #fff); box-shadow: inset 0 1px #ffffff70, 0 2px 0 color-mix(in srgb, var(--lit) 52%, #000), 0 8px 24px -6px color-mix(in srgb, var(--lit) 75%, transparent); }
+  .key.primary:active:not(:disabled) { box-shadow: inset 0 2px 4px #0004, 0 0 26px -4px var(--lit); }
+  .dial-foot .key.primary { --lit: var(--tone); color: var(--bg); }
+  .key.danger { --lit: var(--danger); color: var(--danger); }
+  .key:is(.quiet, .square):not([aria-pressed="true"]) { background-color: transparent; box-shadow: none; } .key.square { padding: 0; } .key:is(.quiet, .square) > .icon { color: var(--muted); }
+  .key:is(.quiet, .square):hover:not(:disabled) { --spread: 0px; background-color: var(--hover); box-shadow: none; } .key:is(.quiet, .square):hover > .icon { color: var(--fg); }
+  .key:is(.quiet, .square):active:not(:disabled) { background-color: color-mix(in srgb, var(--fg) 15%, transparent); transform: none; }
+  .key[aria-pressed="true"] { background: color-mix(in srgb, var(--lit) 15%, var(--well)); box-shadow: inset 0 1px 3px #0006, inset 0 -2px var(--lit); } .key.square[aria-pressed="true"] > .icon { color: var(--lit); }
+  .key.square[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--lit) 24%, var(--well)); box-shadow: inset 0 1px 3px #0006, inset 0 -2px var(--lit); }
+  .key:disabled { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent); background: none; }
+  .key[data-done] { --lit: var(--green); } .key[data-done] > .icon { color: var(--green); }
+
+  /* Tabs: one sunk track, one key that slides to the tab you choose. */
+  .seg { gap: 0; padding: 3px; border-radius: 9px; background: var(--well); box-shadow: var(--well-edge); }
+  .seg > button { min-height: 22px; padding: 0 11px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; font-weight: 600; }
+  .seg > button:hover { color: var(--fg); background: none; } .seg > button[aria-pressed="true"] { color: var(--fg); }
+  .seg .icon { width: 13px; height: 13px; } .seg > button[aria-pressed="true"] .icon { color: var(--accent); }
+  .seg-thumb { position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 0; width: var(--w, 0px); translate: var(--x, 0px); border-radius: 6px; background: var(--cap); box-shadow: inset 0 1px var(--cap-top), inset 0 -2px var(--accent), 0 1px 3px #0005; }
+  .seg [data-count] { min-width: 17px; padding: 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font: 700 11px/16px var(--ui); font-variant-numeric: tabular-nums; text-align: center; }
+
+  /* Fields: the filter and the search are one question, so they are one field. */
+  .finder, select, .var { border: 0; border-radius: 9px; background: var(--well); box-shadow: var(--well-edge); }
+  .finder { height: 28px; padding-right: 2px; } .finder :is(input, select) { min-height: 28px; border: 0; background: none; box-shadow: none; font-size: 12px; } .finder input { padding: 0 8px; outline: 0; } input::placeholder { color: var(--muted); }
+  .finder select { flex: none; padding: 0 11px; margin-right: 10px; border-radius: 9px 0 0 9px; font-weight: 600; border-right: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); }
+  select { min-height: 28px; padding: 0 11px; } select:hover { background-color: color-mix(in srgb, var(--fg) 8%, var(--well)); } .finder select:hover { background: var(--hover); }
+  .finder .clear { min-height: 22px; width: 22px; border-radius: 6px; } .finder .clear .icon { width: 11px; height: 11px; }
+  :is(.finder, .var):has(input:focus) { box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent); } .finder:has(input:focus) > .icon { color: var(--accent); }
+  .finder select:focus-visible { outline-offset: -2px; }
+  ::picker(select) { padding: 5px; border-radius: 11px; } option { border-radius: 7px; } option:checked { background: color-mix(in srgb, var(--accent) 17%, transparent); font-weight: 600; } option::checkmark { color: var(--accent); }
+
+  /* A variable is one line, NAME = value. The empty slot under it is the button that adds one. */
+  .var { grid-template-columns: 1.25fr auto 1fr 32px; align-items: center; gap: 0; height: 34px; margin-bottom: 7px; } .var input { height: 34px; border: 0; background: none; outline: 0; padding: 0 12px; } .var input:first-child { font-weight: 650; } .var input::placeholder { color: var(--muted); }
+  .var .eq { display: block; color: var(--accent); font: 700 13px var(--mono); } .var:has([aria-invalid="true"]) { box-shadow: inset 0 0 0 1.5px var(--danger); }
+  .var .key { min-height: 26px; width: 26px; } .var .key .icon { width: 11px; height: 11px; } .var .key:hover > .icon { color: var(--danger); }
+  .key.slot-add { width: 100%; min-height: 34px; justify-content: flex-start; padding: 0 12px; border-radius: 9px; border: 1.5px dashed color-mix(in srgb, var(--fg) 24%, transparent); background-color: transparent; box-shadow: none; color: var(--muted); }
+  .key.slot-add:hover { color: var(--fg); border-color: var(--accent); --spread: 120px; box-shadow: none; } .key.slot-add:active:not(:disabled) { transform: none; box-shadow: none; border-style: solid; }
+
+  .switch { border: 0; background: var(--well); box-shadow: var(--well-edge); } .switch::before { background: var(--muted); box-shadow: inset 0 1px #fff6, 0 1px 3px #0008; }
+  .switch[aria-checked="true"], .switch[aria-checked="true"]:hover { background: color-mix(in srgb, var(--accent) 42%, var(--well)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); } .switch[aria-checked="true"]::before { background: var(--fg); }
+}
+.eq { display: none; }
+:root[data-kit="new"][data-theme="light"] {
+  --cap: #fff; --cap-top: #fff; --cap-foot: #b3b9cb; --well: #e4e7f0; --well-edge: inset 0 0 0 1px #2529371f, inset 0 1px 2px #25293726;
+  .key:not(.primary, .quiet, .square, .slot-add, :disabled, [aria-pressed="true"]) { outline: 1px solid #25293722; outline-offset: -1px; } .key:not(.primary, .quiet, .square, .slot-add, :disabled):hover { background-color: #fff; }
+  .key:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px !important; }
+  .seg [data-count] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .switch[aria-checked="true"]::before { background: #fff; } .switch[aria-checked="true"] { background: var(--accent); }
+}
+/* Effects off: same shapes, no light around them. */
+:root[data-kit="new"][data-fx="off"] {
+  .key { --spread: 0px !important; } .key:not(.quiet, .square, .slot-add, :disabled, [aria-pressed="true"]), .key.primary:hover:not(:disabled) { box-shadow: 0 2px 0 var(--cap-foot); } .key.primary { background: var(--lit); }
+  .key:active:not(:disabled) { box-shadow: none; } .seg-thumb { box-shadow: inset 0 -2px var(--accent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-kit="new"]:not([data-fx="off"]) {
+    .key { transition: --spread 260ms var(--out), transform 90ms var(--out), box-shadow 160ms, background-color 160ms; }
+    .seg-thumb { transition: translate var(--t) var(--spring), width var(--t) var(--spring); } .seg > button { transition: color 160ms; }
+    .switch::before { transition: translate 320ms var(--spring); } .switch { transition: background-color 200ms, box-shadow 200ms; }
+    .key[aria-busy="true"] > .icon { animation: spin 800ms linear infinite; }
+    .key[data-done] > .icon { animation: rise 320ms var(--spring); }
+  }
+  /* Working: the terminal's run light, around the key that started the work. */
+  :root[data-kit="new"][data-fx="full"] .key[aria-busy="true"] { position: relative; }
+  :root[data-kit="new"][data-fx="full"] .key[aria-busy="true"]::before { content: ""; position: absolute; inset: -2px; padding: 2px; border-radius: 10px; pointer-events: none; background: conic-gradient(from var(--turn), transparent 45%, var(--accent), var(--violet), var(--teal), transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: orbit 1.3s linear infinite; }
+}
+@media (forced-colors: active) { .icon { color: CanvasText !important; } .key:disabled .icon { color: GrayText !important; } .switch { border: 1px solid ButtonText !important; } .switch::before { forced-color-adjust: none; background: CanvasText !important; } .tab[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } .key, .finder, .var, .seg { border: 1px solid ButtonText !important; } .key:disabled { border-color: GrayText !important; } .seg > button[aria-pressed="true"], .key[aria-pressed="true"], .switch[aria-checked="true"] { outline: 2px solid Highlight; } :is(.finder, .var):has(input:focus) { outline: 2px solid Highlight; } }
+
+/* The two pages that show them */
+.tabs { gap: 4px; } .tab { min-height: 28px; border: 0; color: var(--muted); background: transparent; } .tab[aria-pressed="true"] { color: var(--fg); background: var(--panel); }
+.git-bar { height: 42px; gap: 12px; } .git-bar > .icon { color: var(--accent); } .git-bar .finder { flex: 0 1 380px; }
+.git-list { flex: 1; min-height: 0; overflow: auto; padding: 0; margin: 0; list-style: none; border-top: 1px solid var(--edge); }
+.git-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 12px; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--edge); } .git-list strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .git-list small { color: var(--muted); font: 11px var(--mono); }
+.git-list .icon { color: var(--tone); } .git-list li:hover { background: var(--hover); } .git-list p { padding: 40px; text-align: center; color: var(--muted); }
+.board { overflow: auto; padding: 26px 36px; } .board h1 { margin: 0 0 4px; font: 700 28px/1.1 var(--display); letter-spacing: -.025em; } .board > p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
+.board section { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 24px; align-items: center; padding: 15px 0; } .board h2 { margin: 0; font-size: 13px; } .board section p { margin: 2px 0 0; color: var(--muted); font-size: 12px; } .board .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .board .finder { width: min(430px, 100%); } .board label { display: flex; align-items: center; gap: 9px; }
+@media (max-width: 800px) { .git-bar { height: auto; flex-wrap: wrap; padding-block: 8px; } .git-bar .finder { flex: 1 1 200px; } .git-bar .grow { display: none; } .seg .icon { display: none; } .seg > button { padding-inline: 8px !important; } .board { padding: 18px; } .board section { grid-template-columns: minmax(0, 1fr); gap: 10px; } }

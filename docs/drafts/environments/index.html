@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-fx="full" data-kit="new">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JovTerm UI draft: Loadout</title>
+<link rel="stylesheet" href="draft.css">
+<link rel="stylesheet" href="controls.css">
+<body>
+<div class="app">
+  <header class="titlebar">
+    <span class="brand" aria-hidden="true">J</span>
+    <div class="space-pill"><i id="space-icon"></i><span id="space-name"></span></div>
+    <span class="grow"></span>
+    <output id="island" class="island" hidden></output>
+  </header>
+  <nav class="tabs" aria-label="Sample tabs">
+    <button class="tab" type="button" data-view="pane" aria-pressed="true"><i id="tab-mark" class="tab-mark"></i><span id="tab-name">PowerShell</span></button>
+    <button class="tab" type="button" data-view="github" aria-pressed="false"><i data-g="pull"></i>GitHub</button>
+    <button class="tab" type="button" data-view="board" aria-pressed="false"><i data-g="keycap"></i>Buttons</button>
+  </nav>
+  <main class="stage">
+    <section id="pane" class="pane" aria-label="Sample terminal">
+      <header class="pane-bar">
+        <strong>PowerShell</strong><span id="pane-path" class="mono muted"></span><span class="grow"></span>
+        <div class="chip-wrap">
+          <button id="chip" class="chip" type="button" aria-describedby="chip-card"></button>
+          <div id="chip-card" class="chip-card" role="tooltip"></div>
+        </div>
+      </header>
+      <pre id="screen" class="screen" tabindex="0" aria-label="Sample terminal output"></pre>
+    </section>
+    <section id="github" class="pane" aria-label="Sample GitHub block" hidden>
+      <header class="pane-bar git-bar">
+        <i data-g="pull"></i><span class="muted" translate="no">acme/shop</span>
+        <div id="git-tabs" class="seg" role="group" aria-label="GitHub view"></div>
+        <div class="finder"><select id="git-state" aria-label="Show"></select><i data-g="search"></i><input id="git-find" type="text" aria-label="Search" placeholder="Title, number or author…" autocomplete="off" spellcheck="false"><button class="key square clear" type="button" aria-label="Clear Search"><i data-g="close"></i></button></div>
+        <span class="grow"></span>
+        <button class="key square small" type="button" data-work aria-label="Refresh"><i data-g="refresh"></i></button>
+      </header>
+      <ul id="git-list" class="git-list"></ul>
+    </section>
+    <section id="board" class="pane board" aria-labelledby="board-title" hidden>
+      <h1 id="board-title">Buttons and fields</h1>
+      <p>What you press stands up. What you type or choose in is sunk. Light means on, working, or under your pointer.</p>
+      <section><div><h2>Actions</h2><p>One bright key per screen</p></div><div class="row"><button class="key primary" type="button">Save Loadout</button><button class="key" type="button">Open Folder</button><button class="key quiet" type="button">Cancel</button><button class="key danger" type="button"><i data-g="trash"></i>Delete Project</button></div></section>
+      <section><div><h2>Working</h2><p>Press one: it works, then confirms</p></div><div class="row"><button class="key" type="button" data-work><i data-g="refresh"></i>Rescan</button><button class="key small" type="button" data-work><i data-g="refresh"></i>Fetch</button><button class="key" type="button" disabled>Not Available</button></div></section>
+      <section><div><h2>Tabs</h2><p>One key slides to your choice</p></div><div class="row"><div id="board-tabs" class="seg" role="group" aria-label="Sample view"></div></div></section>
+      <section><div><h2>Filter and search</h2><p>One question, one field</p></div><div class="row"><div class="finder"><select id="board-state" aria-label="Show"></select><i data-g="search"></i><input id="board-find" type="text" aria-label="Search" placeholder="Title, number or author…" autocomplete="off" spellcheck="false"><button class="key square clear" type="button" aria-label="Clear Search"><i data-g="close"></i></button></div></div></section>
+      <section><div><h2>Icon buttons</h2><p>Quiet until you point; pressed stays lit</p></div><div class="row"><button class="key square" type="button" aria-pressed="true" aria-label="Pin" data-toggle><i data-g="pin"></i></button><button class="key square" type="button" aria-pressed="false" aria-label="Follow Output" data-toggle><i data-g="follow"></i></button><button class="key square" type="button" data-work aria-label="Refresh"><i data-g="refresh"></i></button></div></section>
+      <section><div><h2>Switch</h2><p>For a setting that is on or off</p></div><div class="row"><label><button class="switch" type="button" role="switch" aria-checked="true"></button>Tell me when an app has started</label></div></section>
+    </section>
+  </main>
+  <footer class="demo" aria-label="Draft controls">
+    <b>Draft · sample data</b>
+    <button type="button" id="d-tour" class="key small primary">Play tour</button>
+    <label>Project <select id="d-project"></select></label>
+    <button type="button" id="d-open" class="key small">Open Loadout</button>
+    <button type="button" id="d-run" class="key small">Start app</button>
+    <label>Next download <select id="d-result"><option value="ok">Succeeds</option><option value="fail">Fails</option></select></label>
+    <span class="grow"></span>
+    <label>Buttons <select id="d-kit"><option value="new">New</option><option value="now">Current</option></select></label>
+    <label>Theme <select id="d-theme"><option value="dark">Graphite</option><option value="light">Porcelain</option><option value="midnight">Midnight</option></select></label>
+    <label>Effects <select id="d-fx"><option value="full">Full</option><option value="subtle">Subtle</option><option value="off">Off</option></select></label>
+  </footer>
+</div>
+
+<dialog id="loadout" aria-labelledby="lo-name" aria-describedby="lo-line">
+  <header class="lo-head">
+    <span id="lo-icon" class="lo-icon"></span>
+    <div class="lo-title"><h1 id="lo-name"></h1><p id="lo-line"></p></div>
+    <button id="lo-rescan" class="key" type="button" data-work><i data-g="refresh"></i>Rescan</button>
+    <button id="lo-close" class="key square" type="button" aria-label="Close Loadout"><i data-g="close"></i></button>
+  </header>
+  <div class="lo-body">
+    <div id="plates" class="plates"></div>
+    <svg id="wire" class="wire" aria-hidden="true"></svg>
+    <div class="outcome">
+      <section class="manifest" aria-labelledby="mf-title">
+        <h2 id="mf-title">New terminals get</h2>
+        <dl id="manifest"></dl>
+      </section>
+      <section class="vars" aria-labelledby="vars-title">
+        <h2 id="vars-title">Your variables</h2>
+        <div id="vars"></div>
+        <button id="var-add" class="key slot-add" type="button"><i data-g="plus"></i>Add Variable</button>
+        <p>Saved as plain text. Do not store passwords or tokens here.</p>
+      </section>
+    </div>
+  </div>
+  <footer class="lo-foot">
+    <output id="lo-status">Open terminals keep their versions until you restart them.</output>
+    <button id="lo-cancel" class="key quiet" type="button">Cancel</button>
+    <button id="lo-save" class="key primary" type="button">Save Loadout</button>
+  </footer>
+</dialog>
+<div id="caption" role="status" hidden></div>
+<script src="draft.js"></script>
