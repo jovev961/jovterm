@@ -63,15 +63,8 @@ function initializeNetwork(environment) {
   frame.host.classList.add('network-widget');
   pane.classList.add('network-block');
 
-  const search = uiElement('input');
-  search.type = 'search';
-  search.name = 'network-search';
-  search.autocomplete = 'off';
-  search.spellcheck = false;
-  search.placeholder = 'Port, address or process…';
-  search.setAttribute('aria-label', 'Search ports, addresses and processes');
-  const searchField = uiElement('label', 'pane-search');
-  searchField.append(icon('search'), search);
+  const searchField = uiSearch({ name: 'network-search', label: 'Search ports, addresses and processes', placeholder: 'Port, address or process…' });
+  const search = searchField.input;
   (pane.querySelector('.connection-chip') || pane.querySelector('.pane-title')).after(searchField);
 
   const probeToggle = toolButton('pulse', 'Test reachability', () => toggleProbe(), false);

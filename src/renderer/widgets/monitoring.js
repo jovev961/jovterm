@@ -544,15 +544,8 @@ function initializeProcessManager(environment) {
   const frame = monitorFrame(environment, () => lease.update(), 'Process Manager');
   frame.host.classList.add('process-widget');
   pane.classList.add('process-block');
-  const search = uiElement('input');
-  search.type = 'search';
-  search.name = 'process-search';
-  search.autocomplete = 'off';
-  search.spellcheck = false;
-  search.placeholder = 'Name or PID…';
-  search.setAttribute('aria-label', 'Search process name or PID');
-  const searchField = uiElement('label', 'pane-search');
-  searchField.append(icon('search'), search);
+  const searchField = uiSearch({ name: 'process-search', label: 'Search process name or PID', placeholder: 'Name or PID…' });
+  const search = searchField.input;
   (pane.querySelector('.connection-chip') || pane.querySelector('.pane-title')).after(searchField);
   const tree = uiSelect('Process view', [['flat', 'List'], ['tree', 'Process tree']], config.tree ? 'tree' : 'flat', value => {
     config.tree = value === 'tree';

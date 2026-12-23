@@ -142,13 +142,8 @@ function initializeDocker({ tab, pane, record, signal }) {
     const label = uiElement('span', 'docker-view-label', node.textContent);
     node.replaceChildren(icon(viewIcons[node.dataset.value]), label);
   }
-  const search = uiElement('input');
-  search.type = 'search';
-  search.name = 'docker-search';
-  search.autocomplete = 'off';
-  search.spellcheck = false;
-  const searchField = uiElement('label', 'pane-search');
-  searchField.append(icon('search'), search);
+  const searchField = uiSearch({ name: 'docker-search' });
+  const search = searchField.input;
   // Over SSH or on a Docker context a chip names the engine; on This PC the connection choice is a plain header tool.
   const connection = remote ? connectionChip(remote, chip => connectionMenu(chip)) : context ? contextChip() : toolButton('laptop', 'Connection: This PC', () => connectionMenu());
   if (remote || context) pane.querySelector('.pane-title').after(connection, switcher, searchField);

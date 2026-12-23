@@ -159,17 +159,12 @@ function initializeGithub({ tab, pane, record, signal }) {
     load(false);
   });
   filter.classList.add('github-filter');
-  const search = uiElement('input');
-  search.type = 'search';
-  search.name = 'github-search';
-  search.autocomplete = 'off';
-  search.spellcheck = false;
-  const searchField = uiElement('label', 'pane-search');
-  searchField.append(icon('search'), search);
+  const searchField = uiSearch({ name: 'github-search', filter });
+  const search = searchField.input;
   // Over SSH a chip names the host; on This PC the connection choice is a plain header tool.
   const connection = remote ? connectionChip(remote, chip => connectionMenu(chip)) : toolButton('laptop', 'Connection: This PC', () => connectionMenu());
-  if (remote) pane.querySelector('.pane-title').after(connection, switcher, filter, searchField);
-  else pane.querySelector('.pane-title').after(switcher, filter, searchField);
+  if (remote) pane.querySelector('.pane-title').after(connection, switcher, searchField);
+  else pane.querySelector('.pane-title').after(switcher, searchField);
   const newPull = keyed(toolButton('plus', 'New Pull Request', () => openForm()), 'github.new-pull');
   const readAll = toolButton('check', 'Mark All as Read', () => markAllRead());
   const inboxButton = keyed(switcher.querySelector('[data-value="inbox"]'), 'github.inbox');

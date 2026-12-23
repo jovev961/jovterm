@@ -70,15 +70,8 @@ function initializeSshHosts({ tab, pane, record, signal }) {
   const status = widgetStatus();
   const summary = pane.querySelector('.pane-meta');
 
-  const search = uiElement('input');
-  search.type = 'search';
-  search.name = 'ssh-search';
-  search.autocomplete = 'off';
-  search.spellcheck = false;
-  search.placeholder = 'Filter hosts';
-  search.setAttribute('aria-label', 'Filter SSH hosts');
-  const searchField = uiElement('label', 'pane-search');
-  searchField.append(icon('search'), search);
+  const searchField = uiSearch({ name: 'ssh-search', label: 'Filter SSH hosts', placeholder: 'Filter hosts' });
+  const search = searchField.input;
   pane.querySelector('.pane-title').after(searchField);
   paneTools(pane).append(toolButton('plus', 'New Profile', () => startNew()), panel.button);
 
