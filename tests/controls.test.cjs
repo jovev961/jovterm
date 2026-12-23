@@ -1,0 +1,121 @@
+'use strict';
+// The shared controls (docs/DESIGN.md, Controls): the search field, and text contrast on keys and wells.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const chrome = read('src/renderer/core/chrome.js');
+const css = read('src/renderer/style.css');
+
+function makeSearch(options) {
+  const node = (tag, name = '') => ({
+    tag, className: name, children: [], attributes: {}, events: [], value: '',
+    append(...items) { this.children.push(...items); },
+    setAttribute(key, value) { this.attributes[key] = value; },
+    dispatchEvent(event) { this.events.push(event); },
+    focus() { this.focused = true; },
+  });
+  const context = vm.createContext({
+    uiElement: node, icon: name => node('svg', name), Event: class { constructor(type, init) { this.type = type; this.bubbles = init?.bubbles; } },
+    iconButton: (name, label, click) => Object.assign(node('button'), { label, click }),
+  });
+  const start = chrome.indexOf('function uiSearch(');
+  assert.ok(start > 0);
+  const end = /\r?\n\}\r?\n/.exec(chrome.slice(start));
+  vm.runInContext(chrome.slice(start, start + end.index + end[0].length) + '\nthis.uiSearch = uiSearch;', context);
+  return context.uiSearch(options);
+}
+
+test('the shared search field names its input and clears it with one event, keeping the focus', () => {
+  const search = makeSearch({ name: 'hosts', label: 'Filter SSH hosts', placeholder: 'Filter hosts' });
+  assert.equal(search.input.type, 'search');
+  assert.equal(search.input.name, 'hosts');
+  assert.equal(search.input.placeholder, 'Filter hosts');
+  assert.equal(search.input.attributes['aria-label'], 'Filter SSH hosts');
+  const clear = search.children.at(-1);
+  assert.equal(clear.label, 'Clear Search');
+  search.input.value = 'build';
+  clear.click();
+  assert.equal(search.input.value, '');
+  assert.deepEqual(search.input.events.map(event => [event.type, event.bubbles]), [['input', true]]);
+  assert.equal(search.input.focused, true);
+});
+
+test('a filter joins the search field in front of it', () => {
+  const filter = { tag: 'select' };
+  const joined = makeSearch({ name: 'q', filter });
+  assert.equal(joined.children[0], filter);
+  assert.equal(joined.children.length, 3);
+  assert.equal(makeSearch({ name: 'q' }).children.length, 2);
+});
+
+test('every block builds its header search with uiSearch', () => {
+  const folder = path.join(__dirname, '..', 'src/renderer/widgets');
+  for (const file of fs.readdirSync(folder, { recursive: true }).filter(name => name.endsWith('.js'))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(folder, file), 'utf8'), /uiElement\([^)]*'pane-search'/, file);
+  }
+});
+
+// Tokens, evaluated from style.css: hex colours, var() and color-mix(in srgb, …).
+function tokens(selector) {
+  const from = css.indexOf(selector + ' {');
+  assert.ok(from >= 0, selector);
+  const body = css.slice(from, css.indexOf('}', from));
+  return Object.fromEntries([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(match => [match[1], match[2].trim()]));
+}
+const channels = hex => {
+  const digits = hex.length < 6 ? [...hex].map(digit => digit + digit).join('') : hex;
+  return [0, 2, 4, 6].map(at => at < digits.length ? parseInt(digits.slice(at, at + 2), 16) / 255 : 1);
+};
+function color(text, theme) {
+  const value = text.trim();
+  if (value === 'transparent') return [0, 0, 0, 0];
+  if (value.startsWith('#')) return channels(value.slice(1));
+  if (value.startsWith('var(')) return color(theme[value.slice(6, -1)], theme);
+  assert.ok(value.startsWith('color-mix(in srgb,'), value);
+  const parts = [''];
+  let depth = 0;
+  for (const char of value.slice(value.indexOf(',') + 1, -1)) {
+    depth += char === '(' ? 1 : char === ')' ? -1 : 0;
+    if (char === ',' && !depth) parts.push(''); else parts[parts.length - 1] += char;
+  }
+  const [, first, share] = /^(.*)\s+([\d.]+)%$/.exec(parts[0].trim());
+  return blend(color(first, theme), color(parts[1], theme), share / 100);
+}
+// color-mix in srgb, with premultiplied alpha.
+function blend(a, b, share) {
+  const alpha = a[3] * share + b[3] * (1 - share);
+  return [0, 1, 2].map(at => alpha ? (a[at] * a[3] * share + b[at] * b[3] * (1 - share)) / alpha : 0).concat(alpha);
+}
+const luminance = rgb => rgb.slice(0, 3).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+  .reduce((sum, value, at) => sum + value * [0.2126, 0.7152, 0.0722][at], 0);
+const contrast = (a, b) => {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+};
+
+test('text on keys and wells keeps 4.5:1 in every theme and accent', () => {
+  const base = tokens(':root');
+  for (const [name, own] of [['dark', {}], ['light', tokens(':root[data-theme="light"]')], ['midnight', tokens(':root[data-theme="midnight"]')]]) {
+    const theme = { ...base, ...own };
+    for (const accent of [theme.accent, theme.teal, theme.violet]) {
+      const used = { ...theme, accent };
+      const paint = token => color(`var(--${token})`, used);
+      const check = (text, fill, label) => {
+        const ratio = contrast(text, fill);
+        assert.ok(ratio >= 4.5, `${name} ${accent} ${label}: ${ratio.toFixed(2)}`);
+      };
+      check(paint('fg'), paint('cap'), 'plain button');
+      check(paint('fg'), blend(paint('accent'), paint('cap-hover'), parseFloat(theme['cap-light']) / 100), 'plain button under the light');
+      check(paint('fg'), blend(paint('danger'), paint('cap-hover'), parseFloat(theme['cap-light']) / 100), 'dangerous button under the light');
+      check(paint('danger'), paint('cap'), 'dangerous button');
+      check(paint('on-accent'), paint('accent'), 'main button');
+      check(paint('muted'), paint('well'), 'placeholder');
+      check(paint('muted'), paint('well-hover'), 'placeholder, hovered');
+      check(paint('fg'), paint('well'), 'field text');
+    }
+  }
+});

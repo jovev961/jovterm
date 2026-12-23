@@ -1,5 +1,18 @@
 # JovTerm verification
 
+## Shared controls (2026-12-23)
+
+The first slice of issue #106: buttons, tabs, dropdowns, fields, switches and the shared search field.
+
+- `npm run check` (171 files) and `npm test` (467 passed, 5 skipped for other systems) on Windows 11. `tests/controls.test.cjs` covers clearing and joining the search field, that every block uses it, and 4.5:1 text contrast from the tokens in every theme and accent.
+- `npm run verify:github`, `verify:docker`, `verify:jira`, `verify:network`, `verify:ssh-hosts`, `verify:shortcuts`, `verify:git`, `verify:serial` and `verify:browser` passed. `verify:network` and `verify:shortcuts` each failed once while several harnesses ran at the same time, and passed when run again.
+- Measured from the running app's pixels in all three themes: a main, plain and dangerous button at rest, under the pointer and pressed. The lowest contrast is 4.73:1 (a dangerous button at rest in Midnight).
+- With real keys: arrows and Home in the tabs, Clear Search (keeps the focus and restores the list), Tab and Shift+Tab through the filter and search, and the dropdown with Space and Escape.
+- Effects Full, Subtle and Off, reduced motion and forced colours (both emulated) in the running app. Block headers stay 30 px and other controls keep their size; tabs are up to 19 px wider because their text is larger.
+- A read-only review found buttons and fields the shared rules had missed (merge bar, conflict banner, branch forms, serial selects, log and preview notices); fixed.
+- Captures, looked at: `screenshots/controls/`, with `-before` for four of them. Other reference captures still show the old controls.
+- Not checked: macOS and Linux in the running app, a real high contrast theme, a screen reader, a narrow window in every block. No benchmark was run.
+
 ## Transfer Files (2026-12-23)
 
 - `npm run check` (170 files) and `npm test` (463 passed, 5 skipped for other systems) on Windows 11. `tests/sftp.test.cjs` covers Replace and Skip for uploads and downloads, with and without `posix-rename`, a replacement cancelled partway (old file kept, no temporary file left), refused folders, replacing between two servers, and dropped items without a grant and through a link; `tests/file-transfer.test.cjs` covers the selection and the summary.

@@ -23,6 +23,11 @@
   --field: color-mix(in srgb, var(--fg) 5%, var(--surface));
   --field-hover: color-mix(in srgb, var(--fg) 8%, var(--surface));
   --field-edge: color-mix(in srgb, var(--fg) 9%, transparent);
+  --cap: color-mix(in srgb, var(--accent) 9%, color-mix(in srgb, var(--fg) 8%, var(--surface)));
+  --cap-hover: color-mix(in srgb, var(--accent) 13%, color-mix(in srgb, var(--fg) 11%, var(--surface)));
+  --cap-top: color-mix(in srgb, #fff 11%, transparent); --cap-foot: color-mix(in srgb, #000 58%, var(--surface)); --cap-edge: transparent; --cap-light: 20%;
+  --well: color-mix(in srgb, var(--chrome) 72%, var(--surface)); --well-hover: color-mix(in srgb, var(--fg) 8%, var(--well));
+  --well-edge: color-mix(in srgb, var(--fg) 14%, transparent); --well-shade: inset 0 1px 3px #0005;
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
   --sheet-foot: color-mix(in srgb, var(--chrome) 30%, var(--surface));
   --side: color-mix(in srgb, var(--chrome) 22%, var(--surface));
@@ -46,11 +51,13 @@
   --ansi-black: #282d2c; --ansi-red: #a1302b; --ansi-green: #386226; --ansi-yellow: #73531b;
   --ansi-blue: #2c5490; --ansi-magenta: #75418d; --ansi-cyan: #256b6b; --ansi-white: #5a625f;
   --ansi-bright-black: #646d68; --ansi-bright-white: #202824;
-  --on-accent: #ffffff; --knob: #ffffff; --knob-shadow: 0 1px 2px #25293740;
+  --on-accent: #ffffff; --knob: #ffffff; --switch-on: var(--accent); --knob-shadow: 0 1px 2px #25293740;
   --field: color-mix(in srgb, var(--fg) 4%, var(--surface));
   --field-hover: color-mix(in srgb, var(--fg) 7%, var(--surface));
   --field-edge: color-mix(in srgb, var(--fg) 15%, transparent);
   --sheet-foot: color-mix(in srgb, var(--chrome) 35%, var(--surface));
+  --cap: #ffffff; --cap-hover: #ffffff; --cap-top: #ffffff; --cap-foot: #b3b9cb; --cap-edge: #25293722; --cap-light: 45%;
+  --well: #e4e7f0; --well-edge: #25293733; --well-shade: inset 0 1px 2px #25293726;
 }
 :root[data-theme="midnight"] {
   --bg: #0e1926; --panel: #13212f; --chrome: #070e17; --surface: #192a3c;
@@ -258,19 +265,39 @@ input.mono, textarea.mono { font: var(--text-meta)/1.5 var(--mono); }
 .form-status { color: var(--teal); font-size: var(--text-meta); }
 .form-status[data-error] { color: var(--danger); }
 
-/* Controls in dialogs are filled, with a hairline edge and an accent ring on focus. */
-dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min-height: 30px; background: var(--field); border-color: var(--field-edge); }
-dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea):hover { background: var(--field-hover); }
-dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea):focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
-dialog :is(input, select, textarea):user-invalid { border-color: var(--danger); }
-dialog button:not([data-icon], .primary, .danger, .library-new, .settings-nav button) { padding-inline: var(--s3); background: var(--field); border-color: var(--field-edge); }
-dialog button:not([data-icon], .primary, .danger, .library-new, .settings-nav button):hover:not(:disabled) { background: var(--field-hover); }
-button.primary { padding-inline: 14px; border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 600; }
-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--fg)); }
-button.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 76%, var(--fg)); }
-button.primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button.danger { padding-inline: var(--s3); border-color: transparent; background: transparent; color: var(--danger); }
-button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 13%, transparent); }
+/* Controls (docs/DESIGN.md, Controls). What you press stands up, what you type or choose in is sunk, and light
+   means state. The shapes show at every Effects level; the light and the motion are in the Signal part below.
+   A field keeps its 1 px border as the edge of the well, so it never changes size. */
+@property --spread { syntax: "<length>"; inherits: false; initial-value: 0px; }
+:is(dialog, .widget-panel, .widget-row, .monitor-widget, .file-pane, .docker-pull, .docker-shell, .ssh-field, .github-widget, .git-branches-field, .serial-controls, .browser-find) :is(input:not([type="checkbox"], [type="range"]), select, textarea):not(:where(.palette-input > input, .explorer-location input, .jira-composer-box, .github-logs-head select)) {
+  border-color: var(--well-edge); border-radius: 7px; background-color: var(--well); box-shadow: var(--well-shade);
+  &:hover { background-color: var(--well-hover); }
+  &:is(:user-invalid, [aria-invalid="true"]) { border-color: var(--danger); }
+  &:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+}
+dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min-height: 30px; }
+
+/* Plain keys: every labelled action button of a dialog or a widget. Rows, tiles and tabs that happen to be
+   buttons are left out. The foot is a shadow, so a key takes no more room than its box. */
+:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .palette-scopes, .ui-segmented) > button) {
+  --lit: var(--accent); padding: 4px 13px; border: 0; border-radius: 7px; background-color: var(--cap); color: var(--fg); font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot);
+  &:hover:not(:disabled) { background-color: var(--cap-hover); }
+  &:disabled { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 18%, transparent); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (forced-colors: active) { border: 1px solid ButtonText; &:disabled { border-color: GrayText; } &[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
+  &:active:not(:disabled) { box-shadow: inset 0 1px 3px #0006; }
+  &[aria-pressed="true"] { background-color: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0006, inset 0 -2px var(--accent); }
+}
+button:is(.primary, .danger) { --lit: var(--accent); padding: 4px 15px; border: 0; border-radius: 7px; font-weight: 600; }
+button.primary { background-color: var(--accent); color: var(--on-accent); box-shadow: inset 0 1px #ffffff4d, 0 2px 0 color-mix(in srgb, var(--accent) 52%, #000); }
+button.primary:hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+button.primary:active:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 78%, var(--fg)); box-shadow: inset 0 2px 4px #0004; }
+button.danger { --lit: var(--danger); padding-inline: 13px; background-color: var(--cap); color: var(--danger); box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot); }
+button.danger:hover:not(:disabled) { background-color: var(--cap-hover); color: var(--fg); }
+button.danger:active:not(:disabled) { background-color: var(--cap-hover); color: var(--fg); box-shadow: inset 0 1px 3px #0006; }
+button:is(.primary, .danger):disabled { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 18%, transparent); }
+button:is(.primary, .danger):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.danger:disabled { visibility: hidden; }
 
 /* Selects use the customizable select, so the open list follows the theme instead of the OS. */
@@ -278,19 +305,29 @@ select, ::picker(select) { appearance: base-select; }
 select { display: inline-flex; align-items: center; gap: var(--s2); padding-inline: var(--s2) 9px; text-align: start; }
 select::picker-icon { content: ""; width: 6px; height: 6px; margin-inline-start: auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: 0 -2px; }
 select:open::picker-icon { rotate: 225deg; translate: 0 2px; }
-::picker(select) { margin-block: 4px; padding: 4px; max-height: min(320px, 60vh); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
-option { display: flex; align-items: center; gap: var(--s2); min-height: 28px; padding: var(--s1) var(--s2); border-radius: var(--s1); white-space: nowrap; }
+::picker(select) { margin-block: 5px; padding: 5px; max-height: min(320px, 60vh); border: 1px solid var(--line); border-radius: 11px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+option { display: flex; align-items: center; gap: var(--s2); min-height: 28px; padding: var(--s1) var(--s2); border-radius: 7px; white-space: nowrap; }
 option:is(:hover, :focus-visible) { outline: none; background: var(--hover); }
-option:checked { color: var(--accent); font-weight: 600; }
-option::checkmark { order: 1; margin-inline-start: auto; padding-inline-start: var(--s3); }
+option:checked { background: color-mix(in srgb, var(--accent) 17%, transparent); font-weight: 600; }
+option:checked:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+option::checkmark { order: 1; margin-inline-start: auto; padding-inline-start: var(--s3); color: var(--accent); }
 
 /* Switches replace checkboxes for settings that turn something on or off. */
-input[role="switch"] { appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: 9px; background: color-mix(in srgb, var(--fg) 20%, var(--surface)); cursor: pointer; }
-input[role="switch"]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--knob, var(--fg)); box-shadow: var(--knob-shadow); }
-input[role="switch"]:checked { background: var(--accent); }
-input[role="switch"]:checked::before { translate: 14px 0; background: var(--on-accent); }
+input[role="switch"] { appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: 9px; background: var(--well); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 45%, transparent), var(--well-shade); cursor: pointer; }
+input[role="switch"]::before { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); box-shadow: var(--knob-shadow); }
+input[role="switch"]:checked { background: var(--switch-on, color-mix(in srgb, var(--accent) 42%, var(--well))); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 75%, transparent); }
+input[role="switch"]:checked::before { translate: 14px 0; background: var(--knob, var(--fg)); }
 input[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input[role="switch"]:disabled { opacity: .5; cursor: default; }
+@media (forced-colors: active) {
+  button:is(.primary, .danger), .ui-segmented, .pane-search { border: 1px solid ButtonText; }
+  button:is(.primary, .danger):disabled { border-color: GrayText; }
+  :is(.ui-segmented, .pane-bar, .git-diff-bar) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .pane-search:has(input:focus-visible), :is(dialog, .pane, .git-branches-field) :is(input, select, textarea):focus-visible:not(:where(.pane-search *)) { outline: 2px solid Highlight !important; }
+  input[role="switch"] { border: 1px solid ButtonText; }
+  input[role="switch"]::before { forced-color-adjust: none; top: 2px; left: 2px; background: ButtonText; }
+  input[role="switch"]:checked { outline: 2px solid Highlight; }
+}
 input[type="range"] { width: 150px; margin: 0; accent-color: var(--accent); }
 
 /* Sheets: a header with a description, a body, and a footer that puts the main action on the right. */
@@ -402,7 +439,6 @@ jov-list [role="option"]:hover { background: var(--hover); }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: show-sheet 150ms cubic-bezier(.2, .9, .25, 1); }
   dialog[open]::backdrop { animation: show-scrim 150ms ease-out; }
-  input[role="switch"], input[role="switch"]::before { transition: background-color 120ms, translate 120ms; }
   select::picker-icon { transition: rotate 120ms, translate 120ms; }
   @keyframes show-sheet { from { opacity: 0; transform: translateY(6px) scale(.985); } }
   @keyframes show-scrim { from { opacity: 0; } }
@@ -419,8 +455,9 @@ jov-list [role="option"]:hover { background: var(--hover); }
 .shortcut-reset { grid-column: 2; width: 28px; height: 28px; color: var(--muted); }
 .shortcut-key { grid-column: 3; min-width: 104px; font-variant-numeric: tabular-nums; }
 .shortcut-key kbd { color: var(--fg); }
-.shortcut-key[data-recording] { border-color: var(--accent); box-shadow: var(--ring); color: var(--accent); }
+.shortcut-key.shortcut-key[data-recording][data-recording] { background: var(--well); box-shadow: inset 0 0 0 1px var(--accent), var(--ring); color: var(--accent); }
 .shortcut-none { color: var(--muted); }
+.shortcut-key:hover > .shortcut-none { color: var(--fg); }
 .shortcut-row > :is(.shortcut-block, kbd) { grid-column: 2 / -1; grid-row: 1; justify-self: end; }
 .shortcut-row:has(> .shortcut-block) { grid-template-columns: minmax(0, 1fr) auto 104px; }
 .shortcut-row > .shortcut-block { grid-column: 2; }
@@ -552,16 +589,26 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .pane-tools[data-collapsed] { margin-inline-end: 0; padding-inline-end: 0; border-inline-end: 0; }
 .pane-bar button[data-icon] { min-width: var(--control-height); color: var(--muted); }
 .pane-bar button[data-icon]:hover:not(:disabled) { color: var(--fg); }
-.pane-bar button[aria-pressed="true"], .pane-bar button[aria-expanded="true"] { color: var(--accent); background: var(--selected); }
-.pane-search { display: flex; align-items: center; gap: 6px; flex: 1 1 160px; min-width: 60px; max-width: 320px; margin-inline: var(--s1); color: var(--muted); }
-.pane-search input { flex: 1; min-width: 0; }
-.pane :is(.widget-panel, .widget-row, .monitor-widget, .file-pane) :is(input:not([type="checkbox"], [type="range"]), select), .pane-search input {
-  min-height: var(--control-height); padding: 2px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta);
-}
-.pane :is(.widget-panel, .widget-row, .widget-state, .process-details) button:not([data-icon], .primary, .danger) {
-  min-height: var(--control-height); padding: 2px var(--s3); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta);
-}
-.pane :is(input:not([type="checkbox"], [type="range"]), select):focus-visible, .pane-search input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.pane-bar button:is([aria-pressed="true"], [aria-expanded="true"]):not(:where(.ui-segmented > button)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
+/* Search field (`uiSearch`): the filter and the search are one question, so they share one well. */
+.pane-search { display: flex; align-items: center; flex: 1 1 160px; min-width: min-content; max-width: 320px; height: 24px; margin-inline: var(--s1); border: 1px solid var(--well-edge); border-radius: 7px; background: var(--well); box-shadow: var(--well-shade); color: var(--muted); font-size: var(--text-meta); }
+.pane-search:has(> select:not([hidden])) { flex-basis: 280px; max-width: 430px; }
+.pane-search > label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 56px; padding-inline-start: 7px; }
+.pane-search > label > .icon { flex: none; width: 14px; height: 14px; }
+.pane-search input { flex: 1; width: 0; min-width: 0; min-height: 22px; padding: 0; border: 0; background: none; color: var(--fg); outline: none; }
+.pane-search input::placeholder { color: var(--muted); }
+.pane-search input::-webkit-search-cancel-button { display: none; }
+.pane-search > select { flex: none; min-height: 22px; padding: 0 9px; border: 0; border-inline-end: 1px solid var(--well-edge); border-radius: 6px 0 0 6px; background: none; color: var(--fg); font-weight: 600; }
+.pane-search > select:hover { background: var(--hover); }
+.pane-search > select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pane-search > button[data-icon] { flex: none; min-width: 20px; min-height: 20px; margin-inline-end: 1px; border-radius: 6px; }
+.pane-search > button .icon { width: 11px; height: 11px; }
+.pane-search:has(input:placeholder-shown) > button { visibility: hidden; }
+.pane-search:has(input:focus-visible) { border-color: var(--accent); box-shadow: var(--ring); }
+.pane-search:has(input:focus-visible) > label > .icon { color: var(--accent); }
+.pane :is(.widget-panel, .widget-row, .monitor-widget, .file-pane) :is(input:not([type="checkbox"], [type="range"]), select) { min-height: var(--control-height); padding: 2px var(--s2); font-size: var(--text-meta); }
+.pane :is(.widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-branches-form) button:not([data-icon], .sidebar-row, :where(.ui-segmented > button)) { min-height: var(--control-height); padding-block: 2px; font-size: var(--text-meta); }
+.pane :is(input:not([type="checkbox"], [type="range"]), select):focus-visible:not(:where(.pane-search *)) { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .pane button:is(.primary, .danger) { min-height: var(--control-height); font-size: var(--text-meta); }
 .widget-panel { flex: none; display: grid; gap: 2px; max-height: 60%; overflow: auto; padding: var(--s2) var(--s3) var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); font-size: var(--text-meta); box-shadow: inset 0 -1px var(--edge); }
 .widget-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 34px; color: var(--fg); }
@@ -572,6 +619,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .widget-setting-group { display: grid; margin: 0; padding: var(--s1) 0 0; border-inline: 0; border-bottom: 0; }
 .widget-setting-group legend { padding: var(--s2) 0 0; color: var(--muted); font-size: var(--text-section); font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .widget-setting-actions { display: flex; flex-wrap: wrap; gap: var(--s2); padding-top: var(--s2); }
+.widget-setting > .widget-setting-actions { padding-block: 3px; border: 0; }
 .widget-row { flex: none; display: flex; align-items: center; gap: var(--s1); padding: var(--s1) var(--s1) var(--s1) var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); color: var(--muted); }
 .widget-row input { flex: 1 1 110px; width: 0; min-width: 0; }
 .widget-state { display: grid; place-content: center; justify-items: center; gap: var(--s2); flex: 1; min-height: 0; padding: var(--s4); text-align: center; color: var(--muted); overflow-wrap: anywhere; }
@@ -603,7 +651,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 }
 @container (max-width: 300px) {
   .pane-bar button[data-icon] { min-width: 22px; }
-  .pane-search { flex-basis: 60px; margin-inline: 0; }
+  .pane-search { flex-basis: 78px; margin-inline: 0; }
   .widget-setting { flex-wrap: wrap; padding-block: var(--s1); }
   .widget-setting > select { width: 100%; }
 }
@@ -1057,7 +1105,6 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .git-message:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .git-hint { color: var(--muted); font-size: var(--text-section); }
 .git-commit-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.git-commit-actions button:not(.primary) { min-height: var(--control-height); padding: 2px var(--s3); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
 .git-widget .widget-state > .icon { color: var(--teal); }
 .git-widget .widget-state[data-tone="error"] > .icon { color: var(--danger); }
 .pane-branch { cursor: pointer; }
@@ -1151,8 +1198,8 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .git-main.merging > :is(.git-changes, .git-split, .git-diff) { display: none; }
 .git-merge { --git-merge-left: calc(var(--git-digits, 3ch) * 2 + 88px); --git-merge-right: calc(var(--git-digits, 3ch) + 58px); display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; outline: none; }
 .git-merge[hidden] { display: none; }
-.git-merge-bar { flex-wrap: wrap; row-gap: 2px; gap: 2px; }
-.git-merge-bar > button:not([data-icon]) { flex: none; min-height: 22px; padding: 0 var(--s2); font-size: var(--text-section); }
+.git-merge-bar { flex-wrap: wrap; gap: 4px; }
+.git-merge-bar > button:not([data-icon]) { flex: none; min-height: 22px; padding: 0 9px; font-size: var(--text-section); }
 .git-merge-bar .git-diff-summary { flex: 1 1 120px; text-align: left; }
 .git-merge-reference { flex: none; }
 .git-merge-reference[hidden] { display: none; }
@@ -1188,11 +1235,13 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .git-merge.narrow[data-reference="theirs"] :is(.git-merge-gap.left, .git-diff-head.yours, .git-merge-gutter.left, .git-diff-side.yours) { display: none; }
 
 /* Segmented control (widget kit): one pressed choice in a compact group. */
-.ui-segmented { flex: none; display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); }
-.ui-segmented > button { min-height: 20px; padding: 0 var(--s2); border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: var(--text-section); font-weight: 500; }
-.ui-segmented > button:hover { color: var(--fg); background: var(--hover); }
-.ui-segmented > button[aria-pressed="true"] { color: var(--fg); background: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); font-weight: 600; }
-.ui-segmented > button:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
+.ui-segmented { position: relative; isolation: isolate; anchor-scope: --tab-key; flex: none; display: inline-flex; padding: 2px; border: 1px solid var(--well-edge); border-radius: 8px; background: var(--well); box-shadow: var(--well-shade); }
+.ui-segmented > button { min-height: 20px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: var(--text-meta); font-weight: 600; }
+.ui-segmented > button:is(:hover, :active):not(:disabled) { color: var(--fg); background: transparent; }
+.ui-segmented > button[aria-pressed="true"] { anchor-name: --tab-key; color: var(--fg); }
+/* The key is anchored to the chosen tab, so it follows folding, resizing and new labels without measuring. */
+.ui-segmented::before { content: ""; position: absolute; z-index: -1; position-anchor: --tab-key; inset: anchor(top) anchor(right) anchor(bottom) anchor(left); border-radius: 6px; background: var(--cap); box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), inset 0 -2px var(--accent), 0 1px 3px #0004; }
+.ui-segmented > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .ui-segmented > button > .icon { display: none; width: 12px; height: 12px; margin-inline-start: 3px; vertical-align: -2px; }
 .ui-segmented[data-compact] > button:not([aria-pressed="true"]) { display: none; }
 .ui-segmented[data-compact] > button[aria-pressed="true"] > .icon { display: inline-block; }
@@ -1265,7 +1314,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .git-log-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
 .git-log-body { margin: var(--s2) 0 0; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); }
 .git-log-files-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 26px; padding: 2px var(--s3); color: var(--muted); font-size: var(--text-section); }
-.git-log-files-head button { min-height: 20px; padding: 0 var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-section); }
+.git-log-files-head button:not([data-icon]) { min-height: 20px; padding-block: 0; font-size: var(--text-section); }
 .git-log-files { flex: 0 1 auto; max-height: 28%; min-height: 26px; overflow: auto; padding: 0 4px 4px; border-bottom: 1px solid var(--edge); }
 .git-log-files:focus-visible { outline: none; }
 .git-log-file { display: flex; align-items: center; gap: 6px; height: 22px; padding-inline: var(--s2); border-radius: 4px; font-size: var(--text-meta); cursor: default; }
@@ -1319,8 +1368,6 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .git-stash[hidden] { display: none; }
 .git-stash-tools { flex: none; display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 3px var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); container: git-stash-tools / inline-size; }
 .git-stash-tools > button:not(.icon-button) { flex: none; min-height: 22px; padding: 0 var(--s2); font-size: var(--text-section); }
-.git-stash-tools > button:not(.icon-button, .primary) { border-color: var(--field-edge); background: var(--field); }
-.git-stash-tools > button:disabled { opacity: .5; }
 .git-stash-gap { flex: 1; }
 .git-stash-tools .git-stash-index { flex: none; flex-direction: row-reverse; gap: var(--s1); min-height: 22px; padding: 0 var(--s1); color: var(--muted); font-size: var(--text-section); }
 @container git-stash-tools (max-width: 460px) { .git-stash-tools .git-stash-index { display: none; } }
@@ -1443,9 +1490,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-facts dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docker-copy { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
 .docker-copy:hover { text-decoration: underline; }
-.docker-actions { display: flex; flex-wrap: wrap; gap: var(--s1); }
-.docker-actions button:not(.primary, .danger, [data-icon]) { min-height: var(--control-height); padding: 2px var(--s3); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
-.docker-shell select { min-height: var(--control-height); padding: 2px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.docker-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .docker-logs { flex: 1 0 160px; min-height: 160px; display: flex; flex-direction: column; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .docker-logs-head { flex: none; display: flex; align-items: center; gap: var(--s2); height: 26px; padding-inline: var(--s2) 2px; border-bottom: 1px solid var(--edge); color: var(--muted); }
 .docker-logs-head > span:first-child { color: var(--fg); font-weight: 600; }
@@ -1461,29 +1506,22 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-note { color: var(--muted); }
 .docker-pull { flex: none; display: flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2) var(--s1) var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); }
 .docker-pull > .icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
-.docker-pull input { flex: 0 1 280px; min-width: 120px; min-height: var(--control-height); padding: 2px var(--s2); border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); color: var(--fg); font: var(--text-section) var(--mono); }
-.docker-pull input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.docker-pull > button:not([data-icon]) { min-height: var(--control-height); padding: 2px var(--s3); font-size: var(--text-meta); }
-.docker-pull > button:not(.primary, [data-icon]) { border-color: var(--field-edge); background: var(--field); }
+.docker-pull input { flex: 0 1 280px; min-width: 120px; min-height: var(--control-height); padding: 2px var(--s2); color: var(--fg); font: var(--text-section) var(--mono); }
+.pane :is(.docker-shell, .docker-create) select { min-height: var(--control-height); padding-block: 2px; font-size: var(--text-meta); }
 .docker-pull-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--text-section) var(--mono); }
 .docker-pull > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
 .docker-build { flex-direction: column; align-items: stretch; gap: var(--s1); }
 .docker-build-row { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .docker-build-row > .icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
-.docker-build input[name="docker-build-dir"] { flex: 1 1 220px; max-width: 420px; }
-.docker-build input[name="docker-build-tag"] { flex: 0 1 180px; }
+.docker-build input[name="docker-build-dir"] { flex: 1 1 220px; min-width: 90px; max-width: 420px; }
+.docker-build input[name="docker-build-tag"] { flex: 0 1 180px; min-width: 100px; }
 .docker-build input[name="docker-build-file"] { flex: 0 1 120px; min-width: 80px; }
 .docker-build input:read-only { color: var(--muted); }
-.docker-build-row > button:not([data-icon]) { min-height: var(--control-height); padding: 2px var(--s3); font-size: var(--text-meta); }
-.docker-build-row > button:not(.primary, [data-icon]) { border-color: var(--field-edge); background: var(--field); }
 .docker-build-row > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
-.docker-build-row > button[aria-pressed="true"] { color: var(--fg); background: var(--selected); }
-.docker-build-args { resize: vertical; min-height: 48px; max-height: 160px; padding: var(--s1) var(--s2); border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); color: var(--fg); font: var(--text-section)/1.5 var(--mono); }
-.docker-build-args:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.docker-build-args { resize: vertical; min-height: 48px; max-height: 160px; padding: var(--s1) var(--s2); border: 1px solid; color: var(--fg); font: var(--text-section)/1.5 var(--mono); }
 .docker-build-note:empty { display: none; }
 .docker-build-log { flex: none; max-height: 200px; margin: 0; padding: var(--s1) var(--s2); overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); color: var(--fg); font: var(--text-section)/1.5 var(--mono); white-space: pre; tab-size: 4; }
 .docker-build-log:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.docker-create select { min-height: var(--control-height); padding: 2px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
 .docker-create input[name="docker-subnet"] { flex-basis: 160px; }
 @container (max-width: 760px) {
   .docker-columns[data-usage="true"][data-view="containers"]:not([data-kind="group"]) { grid-template-columns: 10px minmax(90px, 1.2fr) minmax(0, 1fr) minmax(0, .9fr) 48px 72px; }
@@ -1543,7 +1581,6 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .network-probe { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); padding: var(--s1) var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); }
 .network-probe input[name="network-probe-host"] { flex: 1 1 140px; min-width: 0; font-family: var(--mono); }
 .network-probe input[name="network-probe-port"] { flex: 0 0 64px; width: 64px; font-family: var(--mono); }
-.network-probe button { min-height: var(--control-height); padding: 2px var(--s3); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
 .network-probe-results { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); min-height: 20px; font-variant-numeric: tabular-nums; }
 .network-probe-reply { padding: 1px 6px; border: 1px solid var(--edge); border-radius: var(--radius); font-family: var(--mono); font-size: var(--text-section); }
 .network-probe-reply[data-status="reply"] { border-color: color-mix(in srgb, var(--ansi-green) 55%, var(--edge)); color: var(--fg); }
@@ -1597,7 +1634,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 :is(.github-block, .jira-block) .pane-title { flex: none; }
 :is(.github-block, .jira-block) .pane-title > span:first-of-type { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 :is(.github-block, .jira-block) .ui-segmented { margin-inline-start: var(--s1); }
-.github-filter { flex: none; max-width: 150px; min-height: 24px; padding: 1px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.github-filter { max-width: 150px; }
 .github-widget { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-size: var(--text-meta); }
 .github-widget [hidden] { display: none !important; }
 .github-about { margin: var(--s1) 0 0; color: var(--muted); font-size: var(--text-section); }
@@ -1621,7 +1658,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 :is(.github-glyph, .github-checks, .github-pill, .github-dot):is([data-state="draft"], [data-state="cancelled"], [data-state="skip"], [data-state="none"], [data-state="read"]) { --state: var(--muted); }
 :is(.github-glyph, .github-pill)[data-state="unread"] { --state: var(--accent); }
 .github-row[data-read="true"] .github-title-text { color: var(--muted); font-weight: 400; }
-.github-block .ui-segmented button[data-count]:not([data-count=""])::after { content: attr(data-count); margin-inline-start: 5px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: var(--text-section); font-weight: 600; font-variant-numeric: tabular-nums; }
+.github-block .ui-segmented button[data-count]:not([data-count=""])::after { content: attr(data-count); margin-inline-start: 5px; padding: 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--fg); font-size: var(--text-section); font-weight: 700; font-variant-numeric: tabular-nums; }
 .github-glyph[data-state], .github-checks[data-state] { color: var(--state); }
 .github-row-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .github-row-title { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
@@ -1639,8 +1676,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-facts dt { color: var(--muted); }
 .github-facts dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .github-facts .mono { font-family: var(--mono); font-size: var(--text-section); }
-.github-actions { display: flex; flex-wrap: wrap; gap: var(--s1); }
-.github-actions button:not(.primary, .danger, [data-icon]), .github-form .widget-setting-actions button:not(.primary) { min-height: var(--control-height); padding: 2px var(--s3); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.github-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .github-muted { margin: 0; color: var(--muted); }
 .github-detail-error { margin: 0; color: var(--danger); }
 .github-section { display: flex; flex-direction: column; gap: var(--s1); }
@@ -1669,10 +1705,9 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-comment { display: flex; flex-direction: column; gap: 4px; }
 .github-comment header { color: var(--muted); font-weight: 600; }
 .github-comment .github-markdown { padding: var(--s1) var(--s2); }
-.github-comment-box, .github-form textarea, .github-form input:not([type="checkbox"]), .github-form select { width: 100%; border-color: var(--field-edge); background: var(--field); color: var(--fg); font: inherit; }
+.github-comment-box, .github-form textarea, .github-form input:not([type="checkbox"]), .github-form select { width: 100%; color: var(--fg); font: inherit; }
 .github-comment-box, .github-form textarea { min-height: 64px; resize: vertical; }
 .github-form textarea { min-height: 120px; font-family: var(--mono); font-size: var(--text-section); }
-.github-comment-box:focus-visible, .github-form :is(input, textarea, select):focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .github-field { display: grid; gap: var(--s1); color: var(--muted); }
 .github-form .widget-setting { padding-inline: 0; }
 .github-form-branch { margin: 0; color: var(--muted); }
@@ -1682,7 +1717,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-logs-head { flex: none; display: flex; align-items: center; gap: var(--s2); min-height: 28px; padding-inline: 2px; border-bottom: 1px solid var(--edge); color: var(--muted); }
 .github-logs-head select { min-height: 22px; padding: 0 var(--s1); border: 0; background: transparent; color: var(--fg); font-weight: 600; font-size: var(--text-meta); }
 .github-logs-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-section); }
-.github-logs-head button { min-height: 22px; padding: 0 var(--s2); font-size: var(--text-section); }
+.github-logs-head button { min-height: 22px; padding-block: 0; font-size: var(--text-section); }
 .github-logs-head button[data-icon] { min-width: 22px; padding: 0; color: var(--muted); }
 .github-logs-head .icon { width: 14px; height: 14px; }
 .github-log-text { flex: 1; min-height: 0; margin: 0; padding: var(--s1) var(--s2); overflow: auto; font: var(--text-section)/1.5 var(--mono); color: var(--fg); white-space: pre; tab-size: 4; overflow-wrap: normal; }
@@ -1695,7 +1730,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-review-bar button[data-icon]:disabled { opacity: .4; }
 .github-review-bar .icon { width: 15px; height: 15px; }
 .github-review-title { flex: 0 1 auto; min-width: 60px; margin-inline: var(--s1) var(--s2); overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.github-review-select { display: none; flex: 1 1 160px; min-width: 0; height: 24px; min-height: 0; padding: 0 var(--s1); border-color: var(--field-edge); background: var(--field); font: var(--text-section) var(--mono); }
+.github-review-select { display: none; flex: 1 1 160px; min-width: 0; height: 24px; min-height: 0; padding: 0 var(--s1); font: var(--text-section) var(--mono); }
 .github-review-bar .github-review-totals { flex: 1 1 auto; text-align: right; margin-inline-end: var(--s2); }
 .github-review-totals { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--text-section); font-variant-numeric: tabular-nums; }
 .github-review-submit { flex: none; min-height: 22px; padding: 0 var(--s3); font-size: var(--text-meta); }
@@ -1762,7 +1797,9 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @container (max-width: 640px) {
   .github-body.with-details { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 1fr) minmax(0, 1.4fr); }
   .github-details, .github-form { border-inline-start: 0; border-top: 1px solid var(--edge); }
-  :is(.github-block, .jira-block) :is(.pane-meta, .pane-search) { display: none; }
+  :is(.github-block, .jira-block) :is(.pane-meta, .pane-search > :not(select), .pane-search:not(:has(> select:not([hidden])))) { display: none; }
+  :is(.github-block, .jira-block) .pane-search:has(> select) { flex: none; max-width: none; }
+  :is(.github-block, .jira-block) .pane-search > select { border-inline-end: 0; border-radius: 6px; }
 }
 @container (max-width: 480px) {
   .github-filter { max-width: 110px; }
@@ -1836,7 +1873,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-chip-button > .icon:last-child { width: 12px; height: 12px; color: var(--muted); }
 .jira-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jira-jql { flex: none; display: flex; gap: var(--s1); padding: var(--s1) var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); }
-.jira-jql input { flex: 1; min-width: 0; min-height: 24px; border-color: var(--field-edge); background: var(--field); color: var(--fg); font: var(--text-section) var(--mono); }
+.jira-jql input { flex: 1; min-width: 0; min-height: 24px; color: var(--fg); font: var(--text-section) var(--mono); }
 .jira-jql input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .jira-jql button { flex: none; min-height: 24px; padding: 0 var(--s3); font-size: var(--text-meta); }
 .jira-board-bar { flex: none; display: flex; align-items: center; gap: var(--s3); min-width: 0; min-height: 36px; padding: 3px var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); }
@@ -2062,7 +2099,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-preview-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: 6px var(--s3); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); color: var(--muted); }
 .jira-preview-notice > .icon { flex: none; width: 15px; height: 15px; }
 .jira-preview-notice > span { flex: 1 1 200px; min-width: 0; }
-.jira-preview-notice button { min-height: 24px; padding: 0 var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.jira-preview-notice button { min-height: 24px; padding-block: 0; font-size: var(--text-meta); }
 .jira-lightbox { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: color-mix(in srgb, var(--chrome) 65%, var(--bg)); }
 .jira-lightbox:focus-visible { outline: none; }
 .jira-lightbox-bar { flex: none; display: flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 var(--s2) 0 var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); }
@@ -2146,14 +2183,11 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .ssh-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s1) var(--s3); align-items: center; }
 .ssh-field { display: contents; }
 .ssh-field > span { color: var(--muted); }
-.ssh-field > input { min-width: 0; max-width: 360px; min-height: var(--control-height); padding: 2px var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.ssh-field > input { min-width: 0; max-width: 360px; min-height: var(--control-height); padding: 2px var(--s2); font-size: var(--text-meta); }
 .ssh-field > input[type="number"] { max-width: 96px; }
-.ssh-field > input[aria-invalid="true"] { border-color: var(--danger); }
 .ssh-field-error { grid-column: 2; margin-top: -2px; color: var(--danger); }
 .ssh-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s1); margin-top: var(--s1); }
 .ssh-spacer { flex: 1; }
-.ssh-details button:not([data-icon], .primary, .danger) { min-height: var(--control-height); padding: 2px var(--s3); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
-.ssh-details :is(.primary, .danger) { min-height: var(--control-height); font-size: var(--text-meta); }
 .ssh-section { margin: var(--s2) 0 0; color: var(--muted); font-size: var(--text-micro); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .ssh-open { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .ssh-open button { display: inline-flex; align-items: center; gap: 6px; }
@@ -2221,8 +2255,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .browser-find { display: flex; align-items: center; gap: 1px; padding: 3px var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); color: var(--muted); }
 .browser-find > .icon { flex: none; width: 14px; height: 14px; margin-inline-end: var(--s1); }
 .browser-find .icon { width: 15px; height: 15px; }
-.browser-find-input { flex: 0 1 260px; width: 0; min-width: 60px; min-height: 22px; padding: 0 6px; border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
-.browser-find-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.browser-find-input { flex: 0 1 260px; width: 0; min-width: 60px; min-height: 22px; padding: 0 6px; font-size: var(--text-meta); }
 .browser-find-result { flex: 1 0 auto; padding-inline: var(--s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 /* Full screen: the block covers the window while main.js makes the window cover the monitor. The title bar keeps its
    height, so nothing behind is laid out for it, but gives up its drag region, which would take the page's clicks. */
@@ -2325,6 +2358,34 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @keyframes run-rest { to { opacity: 0; } }
 @keyframes run-end { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes run-spin { to { rotate: 1turn; } }
+/* --cap-light keeps the light behind a label low enough for 4.5:1 text. */
+/* Controls: the light under the pointer, the glow of a pressed key and the sliding tab. */
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .palette-scopes, .ui-segmented) > button), button.danger) {
+      background-image: radial-gradient(var(--spread) calc(var(--spread) * .55) at var(--px, 50%) 100%, color-mix(in srgb, var(--lit) var(--cap-light), transparent), transparent);
+      &:hover:not(:disabled, [aria-pressed="true"]) { --spread: 74px; box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--lit), 0 8px 20px -6px color-mix(in srgb, var(--lit) 70%, transparent); }
+      &:active:not(:disabled) { --spread: 230px; translate: 0 2px; box-shadow: inset 0 1px 3px #0006, 0 2px 14px -2px color-mix(in srgb, var(--lit) 80%, transparent); }
+      &:disabled { background-image: none; }
+      @media (prefers-reduced-motion: no-preference) { transition: --spread 260ms var(--out), translate 90ms var(--out), box-shadow 160ms, background-color 160ms; }
+    }
+    button.primary:hover:not(:disabled) { box-shadow: inset 0 1px #ffffff70, 0 2px 0 color-mix(in srgb, var(--accent) 52%, #000), 0 8px 24px -6px color-mix(in srgb, var(--accent) 75%, transparent); }
+    button.primary:active:not(:disabled) { translate: 0 2px; box-shadow: inset 0 2px 4px #0004, 0 0 26px -4px var(--accent); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-fx="off"]) {
+      button.primary { transition: translate 90ms var(--out), box-shadow 160ms, background-color 160ms; }
+      .ui-segmented::before { transition: inset 450ms var(--spring); }
+      .ui-segmented > button { transition: color 160ms; }
+      input[role="switch"] { transition: background-color 200ms, box-shadow 200ms; }
+      input[role="switch"]::before { transition: translate 320ms var(--spring), background-color 200ms; }
+    }
+    :root[data-fx="subtle"] {
+      .ui-segmented::before { transition: inset 200ms var(--out); }
+      input[role="switch"]::before { transition: translate 200ms var(--out), background-color 200ms; }
+    }
+  }
+}
 /* Command center and palette (docs/plans/UI-PLAN.md, slice 6). The command center, the scopes, the
    highlighted matches and the footer are part of the interface at every Effects level; the glass, the
    gradient edge, the icon tiles and the gliding selection are Signal effects and stop at Off. */

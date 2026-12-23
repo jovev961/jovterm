@@ -308,6 +308,13 @@ function initTooltips() {
       tip.style.top = (below + tip.offsetHeight > innerHeight - 6 ? bounds.top - tip.offsetHeight - 6 : Math.max(6, below)) + 'px';
     }, delay);
   }
+  // The light under a key starts where the pointer came in or pressed; it does not follow every move.
+  const light = event => {
+    const key = event.target.closest?.('button:not([data-icon], :disabled)');
+    if (key && !key.contains(event.type === 'pointerover' ? event.relatedTarget : null)) key.style.setProperty('--px', Math.round(event.clientX - key.getBoundingClientRect().left) + 'px');
+  };
+  document.addEventListener('pointerover', light, { passive: true });
+  document.addEventListener('pointerdown', light, { passive: true });
   document.addEventListener('pointerover', event => queue(event.target.closest('button[data-tooltip]'), 450));
   document.addEventListener('pointerout', event => { if (anchor?.contains(event.target) && !anchor.contains(event.relatedTarget)) hide(); });
   document.addEventListener('focusin', event => { if (event.target.matches('button[data-tooltip]:focus-visible')) queue(event.target, 350); });
@@ -407,6 +414,26 @@ function uiSelect(label, options, selected, onChange) {
   if (selected !== undefined) select.value = selected;
   if (onChange) select.addEventListener('change', () => onChange(select.value));
   return select;
+}
+
+// A block's search field for its header, with the block's filter in the same field when it has one. Returns the
+// element; `element.input` is the search box. Clearing it fires `input`, like typing does.
+function uiSearch({ name, label, placeholder, filter }) {
+  const element = uiElement('div', 'pane-search');
+  const input = uiElement('input');
+  Object.assign(input, { type: 'search', name, autocomplete: 'off', spellcheck: false, placeholder: placeholder || label || 'Search' });
+  if (label) input.setAttribute('aria-label', label);
+  const field = uiElement('label');
+  field.append(icon('search'), input);
+  const clear = iconButton('close', 'Clear Search', () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  });
+  if (filter) element.append(filter);
+  element.append(field, clear);
+  element.input = input;
+  return element;
 }
 
 // One labeled row of a widget settings panel: text on the left, the control on the right.
@@ -566,7 +593,7 @@ function layoutHeader(bar) {
     .map((node, index) => ({ node, index, width: node.offsetWidth + 1 }))
     .sort((a, b) => order(a.node) - order(b.node) || a.index - b.index);
   const others = switcher ? [...switcher.children].filter(node => node.getAttribute('aria-pressed') !== 'true') : [];
-  const spare = others.reduce((sum, node) => sum + node.offsetWidth + 2, 0) - 16;
+  const spare = others.reduce((sum, node) => sum + node.offsetWidth, 0) - 16;
   // When moving every button would not be enough, the switcher folds first, so the buttons that still fit stay.
   if (switcher && spare > 0 && excess > shown.reduce((sum, item) => sum + item.width, 0)) {
     switcher.setAttribute('data-compact', '');
