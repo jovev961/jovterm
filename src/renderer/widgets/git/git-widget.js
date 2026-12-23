@@ -247,9 +247,10 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   // Over SSH the header names the host the repository is on; it opens the connection choice.
   if (host) {
     const hostChip = connectionChip(host, chip => connectionMenu(chip));
-    location.append(views, hostChip, repoName, branchName, sync);
-  } else location.append(views, repoName, branchName, sync);
-  bar.querySelector('.pane-title').after(location);
+    location.append(hostChip, repoName, branchName, sync);
+  } else location.append(repoName, branchName, sync);
+  // The views sit in the header itself: the location clips, and layoutHeader folds only what the header holds.
+  bar.querySelector('.pane-title').after(views, location);
   const panel = widgetPanel(pane, 'Git settings');
   const folderToggle = toolButton('folder', 'Group by folder', () => {
     config.groupByFolder = !config.groupByFolder;
@@ -842,7 +843,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     sync.textContent = [ahead ? '↑' + ahead : '', behind ? '↓' + behind : ''].filter(Boolean).join(' ');
     sync.title = [ahead ? ahead + ' to push' : '', behind ? behind + ' to pull' : ''].filter(Boolean).join(', ');
     sync.hidden = !sync.textContent;
-    location.hidden = !root;
+    views.hidden = location.hidden = !root;
     syncCommitTools();
     syncBanner();
     const target = rows[selected];
@@ -2070,7 +2071,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     rows = [];
     canvas.replaceChildren();
     showBody(false);
-    location.hidden = true;
+    views.hidden = location.hidden = true;
     status.set('', 'quiet');
     const browse = Object.assign(button('Choose Folder…', () => chooseFolder()), { className: 'primary' });
     const retry = button('Try Again', () => refresh());

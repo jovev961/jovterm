@@ -60,7 +60,7 @@ contextBridge.exposeInMainWorld('jov', {
   preview: directory => ipcRenderer.invoke('preview:open', directory),
   pickFolder: directory => ipcRenderer.invoke('folder:open', directory),
   gitBranch: directory => ipcRenderer.invoke('folder:branch', directory),
-  themeWindow: (color, symbolColor) => ipcRenderer.invoke('window:theme', color, symbolColor),
+  themeWindow: (color, symbolColor, dimmed) => ipcRenderer.invoke('window:theme', color, symbolColor, dimmed === true),
   appIcon: (theme, accent) => ipcRenderer.invoke('app:icon', theme, accent),
   appIconPreviews: () => ipcRenderer.invoke('app:icon-previews'),
   fsChooseFolder: (...args) => ipcRenderer.invoke('fs:choose-folder', ...args),

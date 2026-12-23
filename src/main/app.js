@@ -121,11 +121,12 @@ handle('folder:branch', async directory => {
     current = parent;
   }
 });
-handle('window:theme', (color, symbolColor) => {
+handle('window:theme', (color, symbolColor, dimmed) => {
   if (/^#[0-9a-f]{6}$/i.test(color) && /^#[0-9a-f]{6}$/i.test(symbolColor)) {
     // macOS draws its own traffic lights; only Windows has a caption overlay to colour.
     if (!mac) win.setTitleBarOverlay({ color, symbolColor, height: 40 });
-    win.setBackgroundColor(color);
+    // Behind a dialog only the caption strip dims; the window keeps its own colour.
+    if (dimmed !== true) win.setBackgroundColor(color);
   }
 });
 // The taskbar or Dock icon follows the theme unless Settings fixes one.

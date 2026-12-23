@@ -1,5 +1,19 @@
 # JovTerm verification
 
+## Window frame (2026-12-23)
+
+The second slice of issue #106: workspace and tab rows, command center, activity island, header chips, widget bar and status bar. It also dims the native caption buttons behind dialogs (#111) and gives the Git views their room in a narrow header (#113).
+
+- `npm run check` (171 files) and the unit tests (470 passed, 5 skipped for other systems) on Windows 11. `tests/git.test.cjs` failed once while two apps were running and passed alone. New tests: the caption colours for no, one and two open dialogs; 4.5:1 text on a selected tab and 3:1 for every workspace and tab colour in every theme; the selection key when another workspace's tabs are hidden in the row.
+- `npm run verify:git` (extended: a narrow header cuts off no view), `verify:git-ssh`, `verify:docker`, `verify:github`, `verify:jira`, `verify:ssh-hosts`, `verify:serial`, `verify:shortcuts`, `verify:attention`, `verify:widgets`, `verify:monitoring` and `verify:terminal` passed. Under load, `verify:git` failed twice at different steps and `verify:terminal` once; each passed when run again.
+- `npm run verify:shell` fails at its background video step, on `main` as well: the harness's own WebM file does not open. Everything after that step passed in a temporary copy without it. Its list of widgets lacked `claude`; fixed.
+- Caption buttons, from real window screenshots in all three themes: one dialog, two stacked, the palette, each closed again, a theme change made in Settings, and a dialog removed as it closes. The strip is within one step per colour channel of the page beside it.
+- With real keys and mouse: arrows and Alt+Right in the tab row, arrows in the workspace row, and dragging a tab and a workspace to the end of their rows.
+- Effects Full, Subtle and Off, reduced motion and forced colours (both emulated), and a background image. Rows, headers, blocks and bars measure the same as before, except the Git header's views and, in forced colours, open widget-bar items (2 px taller).
+- Found and fixed on the way: with Effects on, the sliding selection could disappear once several workspaces were open; the widget bar's items sat off centre in the floating bar.
+- Captures, looked at: `screenshots/frame/`, with `-before` for four of them. Other reference captures still show the old frame.
+- Not checked: macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## Shared controls (2026-12-23)
 
 The first slice of issue #106: buttons, tabs, dropdowns, fields, switches and the shared search field.

@@ -110,14 +110,14 @@ button .icon { pointer-events: none; }
 :root[data-platform="linux"] { --ui: system-ui, "Ubuntu", "Cantarell", sans-serif; --mono: "DejaVu Sans Mono", "Liberation Mono", monospace; }
 .brand { display: flex; align-items: center; padding: 0 var(--s2) 0 var(--s3); }
 /* Workspaces are the top row of tabs: icon in the workspace color, name, badge, and close on hover. */
-/* Both rows are flat strips of plain items split by short hairlines. Hover and selection paint one rounded
-   pill behind the whole item (name and close together); the buttons inside never paint their own fill.
-   The selected pill mixes in the workspace color on top and the tab tint below. */
+/* Both rows are flat strips of plain items split by short hairlines. Hover paints one rounded
+   fill behind the whole item (name and close together), and the selected item is a raised key with a line in
+   the workspace's color on top and the tab's tint below. The buttons inside never paint their own fill. */
 #space-tabs, #tabs { display: flex; align-items: stretch; align-self: stretch; gap: 0; min-width: 0; padding-inline: 1px; overflow: auto hidden; scrollbar-width: none; }
 :is(.space-tab, .tab-label) { flex: none; display: flex; align-items: center; position: relative; min-width: 0; padding-inline: 2px; }
-:is(.space-tab, .tab-label)::before { content: ""; position: absolute; inset-inline: 2px; top: 50%; height: 28px; transform: translateY(-50%); border-radius: var(--radius); pointer-events: none; }
+:is(.space-tab, .tab-label)::before { content: ""; position: absolute; inset-inline: 2px; top: 50%; height: 28px; transform: translateY(-50%); border-radius: 7px; pointer-events: none; }
 :is(.space-tab, .tab-label):hover::before { background: var(--hover); }
-:is(.space-tab, .tab-label):has([aria-selected="true"])::before { background: color-mix(in srgb, var(--rule) 14%, var(--panel)); }
+:is(.space-tab, .tab-label):has([aria-selected="true"])::before { background: var(--cap); box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), inset 0 -2px var(--rule), 0 1px 3px #0004; }
 :is(.space-tab, .tab-label) button:is(:hover, :active):not(:disabled) { background: transparent; }
 :is(.space-tab, .tab-label) button[data-icon]:hover { color: var(--fg); }
 :is(.space-tab, .tab-label) > * { position: relative; align-self: stretch; }
@@ -148,9 +148,12 @@ button .icon { pointer-events: none; }
 .brand-mark { display: grid; place-items: center; width: 23px; height: 23px; }
 .brand-mark img { width: 23px; height: 23px; border-radius: 22%; box-shadow: 0 0 0 1px var(--edge); }
 .drag-space { flex: 1; min-width: var(--s3); }
-.tab-label { height: 100%; max-width: 202px; --rule: var(--tint, var(--accent)); }
+/* A background tint is too quiet for an icon or a line, so those take it mixed with the text color. */
+.tab-label { height: 100%; max-width: 202px; --tint-ink: color-mix(in srgb, var(--tint) 65%, var(--fg)); --rule: var(--tint-ink, var(--accent)); }
 .tab-label [role="tab"] span, .pane-title span, .sidebar-row span, #cwd-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab-label [aria-selected="true"] .icon { color: var(--tint, var(--accent)); }
+/* A line means selected, so a tab with a background colour shows it on its icon, like a workspace. */
+.tab-label [role="tab"] .icon { color: var(--tint-ink, currentColor); }
+.tab-label [aria-selected="true"] .icon { color: var(--rule); }
 .tab-label button[data-icon] { min-width: 24px; }
 .tab-tools { display: flex; align-items: center; padding-inline: var(--s1); }
 .tab-tools #profile-menu { min-width: 22px; }
@@ -497,8 +500,6 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .preview-text.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .preview-image { width: 100%; object-fit: contain; }
 
-/* An inactive tab with a background color keeps a faint rule in its tint. Low specificity, so the drop marker wins. */
-.tab-label:where([data-background]:not([data-background=""]):not(:has([aria-selected="true"])))::after { content: ""; position: absolute; inset: auto var(--s3) 0; height: 2px; border-radius: 1px 1px 0 0; background: var(--rule); opacity: .45; pointer-events: none; }
 #tab-menu [data-background] .icon { color: var(--tint, var(--muted)); }
 .tab-label button[data-icon] .icon { width: 14px; height: 14px; }
 .sidebar-row[aria-current="true"] .icon { color: var(--accent); }
@@ -513,10 +514,10 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 #grid-status { font: var(--text-section)/1 var(--mono); }
 /* Typing in several blocks: a status item while the active tab has a group, and an accent rule along the
    header of each chosen block (an inset shadow, so the header keeps its height). */
-#broadcast-status { display: inline-flex; align-items: center; gap: 5px; flex: none; min-height: 18px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: var(--radius); background: transparent; color: var(--fg); font: inherit; cursor: pointer; }
+#broadcast-status { display: inline-flex; align-items: center; gap: 5px; flex: none; min-height: 19px; padding: 0 7px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); color: var(--fg); font: inherit; cursor: pointer; }
 #broadcast-status[hidden] { display: none; }
 #broadcast-status .icon { width: 12px; height: 12px; color: var(--accent); }
-#broadcast-status:hover { background: var(--hover); }
+#broadcast-status:hover { background: color-mix(in srgb, var(--accent) 24%, var(--well)); }
 #broadcast-status:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
 .pane[data-broadcast] > .pane-bar { box-shadow: inset 0 2px 0 var(--accent); }
 .pane[data-broadcast] .broadcast-tool { color: var(--accent); }
@@ -539,7 +540,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .widget-bar { width: var(--bar-width); flex: none; display: flex; flex-direction: column; gap: var(--s1); padding-bottom: var(--gap); background: var(--chrome); overflow: hidden; }
-.widget-bar ul { flex: 1 1 auto; min-height: 0; display: grid; align-content: start; gap: 2px; margin: 0; padding: 2px 5px var(--s1); list-style: none; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+.widget-bar ul { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; margin: 0; padding: 2px 5px var(--s1); list-style: none; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
   animation: widget-bar-fade linear both; animation-timeline: scroll(self); }
 @keyframes widget-bar-fade {
@@ -547,13 +548,13 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
   8%, 92% { --fade-top: 28px; --fade-bottom: 28px; }
   to { --fade-top: 28px; --fade-bottom: 0px; }
 }
-.widget-bar li button { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 5px; border-color: transparent; background: transparent; color: var(--muted); font-size: var(--text-micro); line-height: 1.2; }
+.widget-bar li button { width: 100%; min-width: 0; border-radius: 8px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 5px; border-color: transparent; border-inline-width: 0; background: transparent; color: var(--muted); font-size: var(--text-micro); line-height: 1.2; }
 .widget-bar li span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-bar li .icon { width: 18px; height: 18px; }
 .widget-bar button:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
 .widget-bar button[data-drag-over] { box-shadow: inset 0 2px var(--accent); }
 .widget-bar-tools { flex: none; display: grid; justify-items: center; gap: 2px; margin-inline: var(--s2); padding-top: var(--s1); border-top: 1px solid var(--edge); color: var(--muted); }
-.widget-bar-tools button { width: 34px; height: 30px; }
+.widget-bar-tools button { width: 34px; height: 30px; border-radius: 7px; }
 @media (max-height: 560px) { .widget-bar li span { display: none; } }
 @media (prefers-reduced-motion: no-preference) {
   .popup:popover-open, #chrome-tooltip:popover-open { animation: show-overlay 100ms ease-out; }
@@ -990,25 +991,23 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .git-block .pane-title > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .git-block .pane-actions :is([data-icon="split"], [data-icon="below"]) { display: none; }
 .git-location { display: flex; align-items: center; gap: var(--s2); flex: 1; min-width: 0; color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
-.git-repo { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: min(9ch, max-content); min-height: 22px; padding: 0 var(--s1); overflow: hidden; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; }
 .git-repo > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.git-repo:hover:not(:disabled) { background: var(--hover); }
-.git-repo:disabled { cursor: default; opacity: 1; color: var(--fg); }
-.git-repo:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
 /* "+2": how many more repositories the block shows. */
 .git-repo-more { flex: none; padding: 0 5px; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: var(--text-micro); font-weight: 600; }
-.connection-chip { display: inline-flex; align-items: center; gap: 4px; flex: 0 100 auto; min-width: 24px; max-width: 18ch; min-height: 22px; padding: 0 var(--s1); overflow: hidden; border: 1px solid var(--edge); border-radius: var(--radius); background: transparent; color: var(--muted); font: inherit; font-size: var(--text-meta); cursor: pointer; }
+/* Header chips: the host, a zoomed terminal's size, the repository and the branch are quiet buttons of one kind.
+   The first two sit on a faint fill, because they tell of something out of the ordinary. */
+:is(.connection-chip, .zoom-chip, .git-repo, .git-branch) { display: inline-flex; align-items: center; gap: 4px; min-width: 0; min-height: 22px; padding: 0 7px; overflow: hidden; border: 0; border-radius: 7px; background: transparent; font: inherit; font-size: var(--text-meta); cursor: pointer; }
+:is(.connection-chip, .zoom-chip, .git-repo, .git-branch):hover:not(:disabled, [aria-expanded="true"]) { background: var(--hover); }
+:is(.connection-chip, .zoom-chip, .git-repo, .git-branch):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+:is(.connection-chip, .zoom-chip) { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--muted); }
+:is(.connection-chip, .zoom-chip):hover:not([aria-expanded="true"]) { color: var(--fg); }
+.connection-chip { flex: 0 100 auto; min-width: 24px; max-width: 18ch; }
 .connection-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connection-chip .icon { flex: none; width: 12px; height: 12px; }
-.connection-chip:hover { background: var(--hover); color: var(--fg); }
-.connection-chip:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
-/* A zoomed terminal's size in its header; clicking resets it. */
-.zoom-chip { flex: none; min-height: 22px; padding: 0 var(--s1); border: 1px solid var(--edge); border-radius: var(--radius); background: transparent; color: var(--muted); font: inherit; font-size: var(--text-meta); font-variant-numeric: tabular-nums; cursor: pointer; }
-.zoom-chip:hover { background: var(--hover); color: var(--fg); }
-.zoom-chip:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
-.git-branch { display: inline-flex; align-items: center; gap: 3px; flex: 0 2 auto; min-width: 0; min-height: 22px; padding: 0 var(--s1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-radius: var(--radius); background: transparent; color: var(--teal); font: inherit; cursor: pointer; }
-.git-branch:hover, .git-branch[aria-expanded="true"] { background: var(--hover); }
-.git-branch:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
+.zoom-chip { flex: none; font-variant-numeric: tabular-nums; }
+.git-repo { flex: 0 1 auto; min-width: min(9ch, max-content); color: var(--fg); font-weight: 600; }
+.git-repo:disabled { cursor: default; opacity: 1; color: var(--fg); }
+.git-branch { flex: 0 2 auto; gap: 3px; text-overflow: ellipsis; white-space: nowrap; color: var(--teal); }
 /* Branch popup: search, then actions and Recent / Local / Remote with folders; forms replace the list. */
 .git-branches { width: min(400px, calc(100vw - 16px)); max-height: min(560px, calc(100vh - 16px)); padding: 0; overflow: hidden; }
 .git-branches:popover-open { display: flex; flex-direction: column; }
@@ -2316,8 +2315,8 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
     .pane { --glow: 0 0 0 0 transparent; box-shadow: var(--block-shadow), var(--glow); }
     .pane:not(.active, :hover, :focus-within) > .pane-bar > .pane-actions { opacity: .45; }
     /* One pill per tab row, placed by motion.js behind the selected item; the item's own fill steps aside. */
-    :is(#space-tabs, #tabs)::before { content: ""; position: absolute; left: 0; top: 50%; width: var(--pill-w, 0); height: 28px; margin-top: -14px; translate: var(--pill-x, 0) 0; border-radius: 7px; pointer-events: none; background: color-mix(in srgb, var(--pill-rule, var(--accent)) 15%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill-rule, var(--accent)) 26%, transparent), inset 0 1px 0 color-mix(in srgb, var(--fg) 8%, transparent); }
-    :is(.space-tab, .tab-label):has([aria-selected="true"])::before { background: transparent; }
+    :is(#space-tabs, #tabs)::before { content: ""; position: absolute; left: 0; top: 50%; width: var(--pill-w, 0); height: 28px; margin-top: -14px; translate: var(--pill-x, 0) 0; border-radius: 7px; pointer-events: none; background: var(--cap); box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), inset 0 -2px var(--pill-rule, var(--accent)), 0 1px 3px #0004; }
+    :is(.space-tab, .tab-label):has([aria-selected="true"])::before { background: transparent; box-shadow: none; }
     /* A tab with a running block shows a ring in place of its icon; a failure that ended out of sight, a red dot. */
     .tab-label[data-run] > [role="tab"] > .icon { opacity: 0; }
     .tab-label[data-run] > [role="tab"]::after { content: ""; position: absolute; left: calc(var(--s3) + 2px); top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; }
@@ -2390,8 +2389,8 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
    highlighted matches and the footer are part of the interface at every Effects level; the glass, the
    gradient edge, the icon tiles and the gliding selection are Signal effects and stop at Off. */
 /* `.titlebar >` outranks the generic icon-button rule, which would stack the parts. */
-.titlebar > .command-center { flex: 0 1 380px; min-width: 170px; align-self: center; height: 28px; display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s1) 0 var(--s2); border: 1px solid var(--line); border-radius: 7px; background: color-mix(in srgb, var(--fg) 4%, transparent); color: var(--muted); text-align: left; }
-.command-center:hover:not(:disabled) { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.titlebar > .command-center { flex: 0 1 380px; min-width: 170px; align-self: center; height: 28px; display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s1) 0 var(--s2); border: 1px solid var(--well-edge); border-radius: 8px; background: var(--well); box-shadow: var(--well-shade); color: var(--muted); text-align: left; }
+.command-center:hover:not(:disabled) { color: var(--fg); background: var(--well-hover); }
 .command-center > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-center > kbd { flex: none; padding: 1px var(--s1); border: 1px solid var(--line); border-radius: 4px; }
 /* The title bar keeps its workspaces first: the command center leaves before they would be squeezed. */
@@ -2406,8 +2405,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 #command-count { margin-left: auto; font-variant-numeric: tabular-nums; }
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    .command-center { border-color: color-mix(in srgb, var(--fg) 12%, transparent); }
-    .command-center:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent); }
+    .command-center:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: var(--well-shade), 0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent); }
     .command-center > .icon { color: var(--accent); }
     #palette { width: min(620px, 92vw); overflow: hidden; border-radius: 14px; border-color: color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--surface) 84%, transparent); backdrop-filter: blur(24px) saturate(1.5); box-shadow: 0 28px 70px -18px #000b, 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent); }
     #palette::before { content: ""; position: absolute; inset: 0 0 auto; height: 1.5px; background: var(--grad); }
@@ -2439,7 +2437,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @keyframes palette-in { from { opacity: 0; transform: translateY(-12px) scale(.97); } }
 /* Activity island and toasts (docs/plans/UI-PLAN.md, slice 7). Both are information, so they show at every
    Effects level; the glass, the glow, the spinning ring and the entrances are Signal effects. */
-.titlebar > .island { flex: 0 1 auto; min-width: 0; max-width: min(420px, 34vw); align-self: center; height: 28px; margin-right: var(--s2); display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3) 0 var(--s2); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); white-space: nowrap; font-size: var(--text-section); }
+.titlebar > .island { flex: 0 1 auto; min-width: 0; max-width: min(420px, 34vw); align-self: center; height: 28px; margin-right: var(--s2); display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3) 0 var(--s2); border: 1px solid var(--well-edge); border-radius: 14px; background: var(--cap); white-space: nowrap; font-size: var(--text-section); }
 .titlebar > .island[hidden] { display: none; }
 .island > b { flex: none; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-family: var(--mono); }
 .island > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
@@ -2458,7 +2456,6 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .app-toast-actions button { min-height: 24px; padding: 0 var(--s2); }
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    .titlebar > .island { border-color: color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--panel) 70%, transparent); backdrop-filter: blur(14px); }
     .titlebar > .island[data-state="running"] { box-shadow: 0 0 18px -6px color-mix(in srgb, var(--accent) 55%, transparent); }
     .titlebar > .island[data-state="ok"] { border-color: color-mix(in srgb, var(--ansi-green) 55%, transparent); box-shadow: 0 0 22px -4px color-mix(in srgb, var(--ansi-green) 35%, transparent); }
     .titlebar > .island[data-state="fail"] { border-color: color-mix(in srgb, var(--danger) 60%, transparent); box-shadow: 0 0 22px -4px color-mix(in srgb, var(--danger) 40%, transparent); }
@@ -2531,20 +2528,29 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   }
 }
 @keyframes overview-in { from { opacity: 0; transform: translateY(18px) scale(.95); } }
-/* Dock (docs/plans/UI-PLAN.md, slice 9). The open marks are information and show at every Effects level; the
-   floating glass capsule and the magnification are Signal. The bar keeps its width, so no block resizes. */
+/* Dock (docs/plans/UI-PLAN.md, slice 9). An open block's item is pressed in at every Effects level, because
+   that is information; the floating glass capsule and the magnification are Signal. The bar keeps its width, so no block resizes. */
 .widget-dock { display: contents; }
 .widget-bar li button { position: relative; }
-.widget-bar li button[data-open]::before { content: ""; position: absolute; left: -4px; top: 50%; width: 3px; height: 12px; margin-top: -6px; border-radius: 2px; background: var(--accent); }
+.widget-bar li button[data-open] { color: var(--fg); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
+.widget-bar li button[data-open]:hover { background: color-mix(in srgb, var(--accent) 24%, var(--well)); }
+.widget-bar li button[data-open][data-drag-over] { box-shadow: inset 0 2px var(--accent); }
+.widget-bar li button[data-open] .icon { color: var(--accent); }
+@media (forced-colors: active) {
+  .widget-bar li button { border-inline-width: 1px; }
+  .widget-bar li button span { max-width: none; overflow: visible; }
+  /* Icons keep their own color in forced colours, so give them the system's. */
+  :is(.space-tab, .tab-label, .widget-bar li button[data-open]) .icon { color: ButtonText !important; }
+  .widget-bar li button[data-open] { border: 2px solid Highlight; }
+  :is(.connection-chip, .zoom-chip, .git-repo, .git-branch), #broadcast-status { border: 1px solid ButtonText; }
+}
 .widget-bar[data-labels="off"] li span { display: none; }
 .widget-bar[data-labels="off"] li button { padding-block: 8px; }
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
     .widget-dock { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; margin: 0 5px 0 1px; padding-block: 2px 4px; border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--surface) 60%, transparent); backdrop-filter: blur(20px) saturate(1.4); box-shadow: var(--block-shadow), inset 0 1px 0 color-mix(in srgb, var(--fg) 6%, transparent); }
-    .widget-bar ul { padding-inline: 3px; }
+    .widget-bar ul { padding-inline: 1px; }
     .widget-bar li button { border-radius: 10px; }
-    .widget-bar li button[data-open]::before { left: -3px; box-shadow: 0 0 8px var(--accent); }
-    .widget-bar li button[data-open] { color: var(--fg); }
     .widget-bar-tools { margin-inline: 7px; border-color: color-mix(in srgb, var(--fg) 9%, transparent); }
   }
   @media (prefers-reduced-motion: no-preference) {
@@ -2552,11 +2558,9 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
       .widget-bar li .icon { transform: scale(var(--dock-scale, 1)); transform-origin: 50% 90%; transition: transform 140ms var(--out); }
       .widget-bar[data-labels="off"] li .icon { transform-origin: 50% 50%; }
       .widget-bar li button:active .icon { transform: scale(calc(var(--dock-scale, 1) * .86)); }
-      .widget-bar li button[data-open]::before { animation: dock-mark 420ms var(--spring); }
     }
   }
 }
-@keyframes dock-mark { from { scale: 1 0; } }
 /* Launchpad (docs/plans/UI-PLAN.md, slice 10): a new-tab page of tiles. The tiles are the page and show at
    every Effects level; the light under the pointer, the lift and the entrance are Signal. */
 .launchpad { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 20px; padding: clamp(16px, 5%, 44px) clamp(14px, 6%, 64px); scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }

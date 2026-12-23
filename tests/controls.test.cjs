@@ -119,3 +119,54 @@ test('text on keys and wells keeps 4.5:1 in every theme and accent', () => {
     }
   }
 });
+
+test('a selected tab reads on its key, and every workspace and tab color shows on it and on the row', () => {
+  const base = tokens(':root');
+  const names = attribute => [...css.matchAll(new RegExp(`^\\[data-${attribute}="(\\w+)"\\]`, 'gm'))].map(match => match[1]);
+  const ink = /--tint-ink: ([^;]+);/.exec(css)[1];
+  assert.ok(names('color').length >= 5 && names('background').length >= 5);
+  for (const name of ['dark', 'light', 'midnight']) {
+    const root = `:root[data-theme="${name}"]`;
+    const theme = { ...base, ...(name === 'dark' ? {} : tokens(root)) };
+    const lines = { accent: 'var(--accent)' };
+    for (const color of names('color')) lines[color] = tokens(`[data-color="${color}"]`).swatch;
+    for (const tint of names('background')) {
+      const own = `${root} [data-background="${tint}"]`;
+      const { tint: value } = tokens(css.includes(own + ' {') ? own : `\n[data-background="${tint}"]`);
+      lines[tint] = ink.replace('var(--tint)', value);
+    }
+    const cap = color(theme.cap, theme);
+    assert.ok(contrast(color(theme.fg, theme), cap) >= 4.5, name);
+    // Icons and lines need 3:1.
+    for (const [label, line] of Object.entries(lines)) {
+      for (const [place, fill] of [['key', cap], ['row', color(theme.chrome, theme)]]) {
+        const ratio = contrast(color(line, theme), fill);
+        assert.ok(ratio >= 3, `${name} ${label} on the ${place}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+});
+
+test('the caption strip dims with every open dialog and stays readable', () => {
+  const start = chrome.indexOf('// contrast:start');
+  const context = vm.createContext({});
+  vm.runInContext(chrome.slice(start, chrome.indexOf('// contrast:end')) + '\nthis.captionColors = captionColors;', context);
+  const captions = options => [...context.captionColors(options)];
+  const base = tokens(':root');
+  for (const own of [{}, tokens(':root[data-theme="light"]'), tokens(':root[data-theme="midnight"]')]) {
+    const { chrome: strip, fg, scrim } = { ...base, ...own };
+    const colors = depth => captions({ chrome: strip, fg, scrim, depth });
+    assert.deepEqual(colors(0), [strip, fg]);
+    for (const depth of [1, 2]) {
+      const [color, symbol] = colors(depth);
+      assert.match(color, /^#[0-9a-f]{6}$/);
+      assert.match(symbol, /^#[0-9a-f]{6}$/);
+      assert.notEqual(color, colors(depth - 1)[0]);
+    }
+    const [color, symbol] = colors(1);
+    assert.ok(contrast(channels(symbol.slice(1)), channels(color.slice(1))) >= 3, `${color} ${symbol}`);
+  }
+  // Half of white over black, and a scrim that cannot be read leaves the strip as it is.
+  assert.deepEqual(captions({ chrome: '#000000', fg: '#ffffff', scrim: '#ffffff80', depth: 1 }), ['#808080', '#ffffff']);
+  assert.deepEqual(captions({ chrome: '#000000', fg: '#ffffff', scrim: 'none', depth: 1 }), ['#000000', '#ffffff']);
+});

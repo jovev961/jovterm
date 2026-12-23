@@ -1630,6 +1630,18 @@ function mixColor(a, b, amount) {
   return a.map((value, index) => value * amount + b[index] * (1 - amount));
 }
 
+// The caption strip's colours with `depth` modal dialogs open: Windows paints the strip above the page, so each
+// dialog's scrim (#rrggbbaa) is mixed in here. Returns #rrggbb, the only form the strip takes.
+function captionColors({ chrome, fg, scrim, depth }) {
+  const veil = /^(#[0-9a-f]{6})([0-9a-f]{2})$/i.exec(String(scrim || '').trim());
+  return [chrome, fg].map(value => {
+    let color = hexColor(value);
+    if (!color || !veil) return value;
+    for (let layer = 0; layer < depth; layer++) color = mixColor(hexColor(veil[1]), color, parseInt(veil[2], 16) / 255);
+    return '#' + color.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('');
+  });
+}
+
 // The smallest fill (0–100) that keeps every [color, ratio] text pair readable. `samples` are average
 // colors of cells over the image, under the Dim layer (`chrome` at `dim` percent). A ratio the solid
 // fill cannot reach itself asks only for what the solid fill gives. `share` of the cells must pass,

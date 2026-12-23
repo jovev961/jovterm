@@ -265,9 +265,26 @@ function applySettings() {
     if (term.element.offsetWidth) fit.fit();
   }
   refreshFileEditors();
-  window.jov.themeWindow(token('chrome'), token('fg')).catch(report);
+  themeCaption();
   saveSettings();
 }
+
+// Windows paints the caption buttons above the page, so they dim here together with the dialog's backdrop.
+let captionSent = '';
+function themeCaption() {
+  const styles = getComputedStyle(document.documentElement);
+  const token = name => styles.getPropertyValue('--' + name).trim();
+  const depth = document.querySelectorAll('dialog:modal').length;
+  const [color, symbolColor] = captionColors({ chrome: token('chrome'), fg: token('fg'), scrim: token('scrim'), depth });
+  const next = [color, symbolColor, depth > 0].join(' ');
+  if (next === captionSent) return;
+  captionSent = next;
+  window.jov.themeWindow(color, symbolColor, depth > 0).catch(report);
+}
+// Every dialog fires these however it opens or closes; the count is read once the change is done.
+for (const type of ['toggle', 'close']) document.addEventListener(type, event => {
+  if (event.target instanceof HTMLDialogElement) requestAnimationFrame(themeCaption);
+}, true);
 
 // A button with a visible label needs no tooltip unless the title adds something. Icon buttons take
 // their accessible name and themed tooltip from the title.
