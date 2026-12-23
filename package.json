@@ -113,6 +113,7 @@
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.png",
       "identity": "-",
+      "sign": "scripts/mac-sign.cjs",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "artifactName": "JovTerm-${version}-${arch}.${ext}"

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session, nativeImage, systemPreferences, desktopCapturer } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
@@ -12,6 +12,7 @@ const registerTerminalPaths = require('./terminal-paths');
 const registerBackgrounds = require('./backgrounds');
 const registerUpdates = require('./updates');
 const registerConfirm = require('./confirm');
+const registerMacPermissions = require('./mac-permissions');
 const registerNotifications = require('./notify');
 const registerGit = require('./git');
 const registerDocker = require('./docker');
@@ -143,6 +144,8 @@ async function readPreview(filename) {
 
 const updates = registerUpdates({ app, handle, send });
 const confirm = registerConfirm({ handle, dialog, getWindow: () => win });
+// Settings → Permissions on macOS: Screen Recording and Accessibility for programs in JovTerm's terminals.
+registerMacPermissions({ handle, confirm, systemPreferences, desktopCapturer, openExternal: url => shell.openExternal(url), packaged: app.isPackaged });
 // File paths in local terminal output: Ctrl+click opens them, after a confirmation outside granted folders.
 registerTerminalPaths({ handle, grants: filesystemGrants, confirm, terminals, readFile: registerFiles.readFile, shell });
 const notifications = registerNotifications({ handle, send, getWindow: () => win, Notification });

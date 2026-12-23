@@ -709,3 +709,13 @@ Phase 14 in `verify:git`: the branch popup lists Push All Tags, Manage Remotes�
 ## Ctrl+click path menu (December 2026, Windows)
 
 `node --test tests/terminal-links.test.cjs` passes (8 tests: quoting for PowerShell, cmd, POSIX shells, fish and Nushell with refusals; programs by extension and execute bit; `term:inspect-path` and `term:path-action` reveal and Open With, declined and accepted). `npm run verify:terminal` passes with Ctrl+click now choosing Open in File Viewer and Open in JovTerm from the menu. A scratch Electron harness with a temporary profile printed the path of a `.cmd` in a folder with a space: the menu listed Run in This Terminal, Open in File Viewer, Open With…, Show in File Explorer and Copy Path; Show in File Explorer named the real path (stubbed `showItemInFolder`); Run typed `& '…\my tools\hello.cmd'` and the program's output appeared; Run was disabled outside a shell block; a folder listed Open in JovTerm, Open in File Explorer and Copy Path and opened a File Explorer block. The menu was inspected in Graphite, Porcelain and Midnight; screenshots were not stored. Not run on macOS or Linux.
+
+## Settings → Permissions (December 2026, macOS)
+
+Cause, on the installed 0.4.1: Screen Recording was on in System Settings, `screencapture` in a JovTerm terminal failed, and the `com.apple.TCC` log said `Failed to match existing code requirement for subject dev.jovterm.app`. After the permission was given again and JovTerm reopened, `screencapture` worked.
+
+`node --test tests/mac-permissions.test.cjs` passes (4 tests), and `npm test` (442 of 446, 4 skipped) and `npm run check` pass on Node 24. A scratch Electron run from source with a temporary profile read the real state and showed the page in all three themes; the installed app's Repair state was set by hand for the captures (`screenshots/macos/settings-permissions-dark.png`).
+
+Signing: two `electron-builder --mac dir` builds with different versions have different code hashes and the same designated requirement (`identifier "dev.jovterm.app" and certificate leaf = H"35e2…"`); the second satisfies the first's, the installed ad-hoc 0.4.1 does not, and `codesign --verify --deep --strict` passes for both. A signed build started with a temporary home folder and opened a shell.
+
+- Not checked: a permission kept through a real update between two signed releases, signing on the release runner (offline), Repair in a packaged build (`tccutil` is stubbed in the tests), a screen reader. No benchmark was run.

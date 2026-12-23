@@ -16,6 +16,10 @@ const kinds = {
     title: 'Close workspace', message: 'Close ' + name + '?',
     detail: count === 1 ? 'Its running terminal will stop.' : 'Its ' + count + ' running terminals will stop.', action: 'Close Workspace',
   }),
+  'mac-permission-reset': name => ({
+    title: 'Repair permission', message: 'Reset ' + name + ' for JovTerm?',
+    detail: 'macOS forgets its saved choice for JovTerm and asks again. Turn JovTerm on in System Settings, then quit and reopen JovTerm.', action: 'Reset',
+  }),
   'dockly-link': () => ({
     title: 'Dockly', message: 'Let Dockly show your terminals?',
     detail: 'JovTerm starts a server on this computer only and writes its address and a key to its data folder, where Dockly reads them. ' +

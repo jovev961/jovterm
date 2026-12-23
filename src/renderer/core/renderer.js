@@ -1953,6 +1953,7 @@ initBroadcast();
 initShortcuts();
 initPhone();
 initDockly();
+initPermissions();
 initBackgroundSettings();
 initUpdates();
 restoreSession();

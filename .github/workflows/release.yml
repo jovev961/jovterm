@@ -71,7 +71,7 @@ jobs:
           path: release/
           if-no-files-found: error
 
-  # Ad-hoc signed, not notarized: JovTerm is a personal project without an Apple Developer ID. The app
+  # Self-signed (scripts/mac-sign.cjs), not notarized: JovTerm is a personal project without an Apple Developer ID. The app
   # updates itself through src/main/mac-updater.js, which reads latest-mac.yml and the zip.
   # Runs on a self-hosted Mac: GitHub-hosted macOS runners did not pick up the v0.4.0 job. Node is the
   # arm64 build even when the runner itself runs under Rosetta, so native modules match the arm64 app.
@@ -107,6 +107,9 @@ jobs:
         run: npm test
 
       - name: Build
+        # The self-signed certificate is in this Mac's login keychain; without it the build stops.
+        env:
+          JOVTERM_REQUIRE_SIGNING: 1
         run: npx electron-builder --mac dmg zip --arm64 --publish never
 
       - name: Collect

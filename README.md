@@ -81,13 +81,17 @@ npm run dist:mac  # dist/JovTerm-<version>-arm64.dmg and .zip (Apple silicon)
 npm run pack:mac  # dist/mac-arm64/JovTerm.app without a disk image
 ```
 
-The app is ad-hoc signed and not notarized (JovTerm has no Apple Developer ID). Open the DMG, drag JovTerm to Applications, then clear the download quarantine once:
+The app is signed with JovTerm's own self-signed certificate and not notarized (JovTerm has no Apple Developer ID). A build on a Mac without that certificate is ad-hoc signed. Open the DMG, drag JovTerm to Applications, then clear the download quarantine once:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/JovTerm.app
 ```
 
 or open it, and when macOS refuses, choose **Open Anyway** in System Settings › Privacy & Security. The installed app keeps its data in `~/Library/Application Support/jovterm`, and `npm start` in `~/Library/Application Support/jovterm-dev`. Settings → Phone shares chosen terminals with your iPhone or iPad through Tailscale (see [docs/plans/IOS-PLAN.md](docs/plans/IOS-PLAN.md)), and **Show terminals in Dockly** lists your terminals on a [Dockly](https://github.com/Dharma-09/dockly) desk phone, where a tap brings one to the front. Two more switches, off until you turn them on, let it read a terminal's last lines, and start Claude Code, run a finished block again or open a bookmark on this computer; it never types into a terminal (see [docs/plans/DOCKLY-PLAN.md](docs/plans/DOCKLY-PLAN.md)). System Monitor, Process Manager and the Network block read this Mac without root; CPU temperature and GPU load are not available (see [docs/plans/MACOS-PLAN.md](docs/plans/MACOS-PLAN.md)).
+
+### Screen Recording and Accessibility
+
+Programs in a JovTerm terminal, such as Claude Code taking a screenshot, use JovTerm's own macOS permissions. Up to 0.4.1 the app was ad-hoc signed, so macOS treated each version as a different app: after an update the switch in System Settings can still be on while access is refused. Later releases share one certificate and keep the permission, once you have allowed the first of them. Settings → Permissions shows what is really allowed, and **Repair…** resets the old entry so you can allow JovTerm again. Then quit and reopen JovTerm.
 
 ## Release an update
 
@@ -98,7 +102,7 @@ Installed copies check [GitHub Releases](https://github.com/jovev961/jovterm/rel
 
 The [Release workflow](.github/workflows/release.yml) then checks that the tag matches `package.json`, runs `npm run check` and `npm test`, builds the installer on a Windows runner and the DMG and zip on a self-hosted Mac runner (labels `self-hosted` and `macOS`; the job waits until one is online), and publishes everything to one release with `latest.yml` and `latest-mac.yml` using the workflow's own token. Follow it under the repository's Actions tab. To rebuild a tag whose run failed, start the Release workflow by hand from the Actions tab and enter the tag, such as `v0.4.0`. Releases are published only by the workflow, so every release carries the installer, `latest.yml` and the block map together.
 
-Updates are verified against the SHA-512 in `latest.yml` (`latest-mac.yml` on macOS) and downloaded over HTTPS. On macOS JovTerm also checks that the download is JovTerm at the announced version and that its ad-hoc signature is intact, then replaces the app after it quits (electron-updater's macOS path needs a Developer ID signature, so `src/main/mac-updater.js` does this instead). The app is not code-signed with a publisher identity, so anyone who can publish releases on the repository can ship an update.
+Updates are verified against the SHA-512 in `latest.yml` (`latest-mac.yml` on macOS) and downloaded over HTTPS. On macOS JovTerm also checks that the download is JovTerm at the announced version and that its signature is intact, then replaces the app after it quits (electron-updater's macOS path needs a Developer ID signature, so `src/main/mac-updater.js` does this instead). The app is not code-signed with a publisher identity, so anyone who can publish releases on the repository can ship an update.
 
 ## License
 
