@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('jov', {
   // The renderer picks shell profiles, paths, shortcuts and window chrome for this platform.
@@ -87,6 +87,8 @@ contextBridge.exposeInMainWorld('jov', {
   sftpTransfer: (lease, path, directory, move) => ipcRenderer.invoke('sftp:transfer', lease, path, directory, move),
   sftpDelete: (lease, path) => ipcRenderer.invoke('sftp:delete', lease, path),
   sftpUpload: (lease, path, directory, move) => ipcRenderer.invoke('sftp:upload', lease, path, directory, move),
+  // Takes the dropped File itself, never a path: only a real drop or file choice has one.
+  sftpUploadDropped: (lease, file, directory) => ipcRenderer.invoke('sftp:upload-dropped', lease, webUtils.getPathForFile(file), directory),
   sftpDownload: (lease, path, directory, move) => ipcRenderer.invoke('sftp:download', lease, path, directory, move),
   sftpRelay: (lease, sourceLease, path, directory, move) => ipcRenderer.invoke('sftp:relay', lease, sourceLease, path, directory, move),
   sftpCancel: lease =>ipcRenderer.invoke('sftp:cancel', lease),

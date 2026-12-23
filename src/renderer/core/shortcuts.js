@@ -135,6 +135,7 @@ const shortcutActions = [
   ...blockActions('explorer', [
     ['filter', 'Filter Files', 'Mod+KeyF'],
     ['back', 'Previous Folder', 'Alt+ArrowLeft'],
+    ['transfer', 'Copy to Other Side', 'F5'],
   ]),
   ...blockActions('viewer', [
     ['save', 'Save', 'Mod+KeyS'],
@@ -150,6 +151,7 @@ const shortcutById = new Map(shortcutActions.map(action => [action.id, action]))
 // A new shortcut that uses one of them says so.
 const blockShortcuts = [
   ['Move focused tab', 'Alt+← in Tabs'], ['Move focused tab', 'Alt+→ in Tabs'],
+  ['Select all files', 'Ctrl+A in File Explorer'],
   ['Find in file', 'Ctrl+F in File Viewer'], ['Replace in file', 'Ctrl+H in File Viewer'],
   ['Go to line', 'Ctrl+G in File Viewer'], ['Add next match', 'Ctrl+D in File Viewer'], ['Toggle comment', 'Ctrl+/ in File Viewer'],
   ['Save your version', 'Ctrl+S in Git'], ['Apply merge or start rebase', 'Ctrl+Enter in Git'], ['Copy commit hash', 'Ctrl+C in Git'],

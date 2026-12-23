@@ -34,6 +34,7 @@ function remoteFileService(remote, signal) {
     fsTrash: filename => window.jov.sftpDelete(lease, filename),
     // Copies between this PC and this host, which cancelCopy stops.
     fsUpload: (localPath, directory, move) => window.jov.sftpUpload(lease, localPath, directory, move),
+    fsUploadDropped: (file, directory) => window.jov.sftpUploadDropped(lease, file, directory),
     fsDownload: (filename, localDirectory, move) => window.jov.sftpDownload(lease, filename, localDirectory, move),
     // Copies an item from another host's service (connected) into this host through this PC.
     fsRelay: (source, filename, directory, move) => window.jov.sftpRelay(lease, source.relayLease(), filename, directory, move),
@@ -191,12 +192,11 @@ const sameFilePath = (a, b) => (/^(\/|ssh:\/\/)/.test(a || '') ? a === b : pathK
 const fileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const fileNumber = new Intl.NumberFormat();
 const fileDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
-// Copy/Cut and drag remember which filesystem the item is on, and the SSH profile for a server. Pasting
-// between this PC and a server copies over SFTP; between two servers it is refused.
+// Copy/Cut and drag remember the items (`path` and `name`), which filesystem they are on, and the SSH profile for
+// a server. Pasting between this PC and a server, or between two servers, copies over SFTP.
 let fileTransfer;
-let draggedFilePath;
-let draggedFileContext;
-let draggedFileRemote;
+let draggedFiles;
+const fileDragType = 'application/x-jovterm-file';
 
 const fileElement = (tag, className) => uiElement(tag, className);
 
@@ -423,7 +423,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     setting('Folders first', 'foldersFirst', () => projection()),
     ...(remote ? [] : [setting('Follow terminal', 'followCwd', () => { cwdTarget = undefined; followCwd(); }, 'Opens the folder of the local terminal in this tab.')]),
     uiSetting('Favorites', bookmarks),
-    uiActions(...(remote ? [] : [button('Browse…', () => { panel.close(); navigate(null, { choose: true }); })]), favoriteButton),
+    uiActions(...(remote ? [button('Open Transfer View', () => { panel.close(); openTransfer(remote); })] : [button('Browse…', () => { panel.close(); navigate(null, { choose: true }); })]), favoriteButton),
   );
 
   const columns = fileElement('div', 'file-columns file-entry');
@@ -443,6 +443,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   viewport.tabIndex = 0;
   viewport.setAttribute('role', 'listbox');
   viewport.setAttribute('aria-label', 'Directory entries');
+  viewport.setAttribute('aria-multiselectable', 'true');
   const canvas = fileElement('div', 'file-canvas');
   viewport.append(canvas);
   const hover = glideHover(viewport, canvas, rowHeight, () => rows.length);
@@ -472,7 +473,11 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   const observer = new ResizeObserver(draw);
   let listing;
   let rows = [];
+  // `selected` is the row the keys move from; `picked` holds the selected paths and `anchor` where a range starts.
   let selected = -1;
+  let picked = new Set();
+  let anchor;
+  let outcome = '';
   let generation = 0;
   let visible = false;
   let refreshing = false;
@@ -576,6 +581,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       rows.unshift({ name: '..', path: parent, level: 0, directory: true, parent: true, size: null, mtime: listing.parentMtime, mode: listing.parentMode });
     }
     selected = reset ? (rows.length ? 0 : -1) : rows.findIndex(row => row.path === previous);
+    const listed = new Set(rows.filter(row => !row.parent).map(row => row.path));
+    picked = new Set(reset ? rows.slice(0, 1).map(row => row.path).filter(path => listed.has(path)) : [...picked].filter(path => listed.has(path)));
+    if (reset || !listed.has(anchor)) anchor = [...picked][0];
     if (reset) viewport.scrollTop = 0;
     for (const control of headers) {
       const active = control.dataset.column === config.sort;
@@ -591,9 +599,11 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     pathButton.setAttribute('aria-label', pathButton.dataset.tooltip);
     canvas.style.height = rows.length * rowHeight + 'px';
     hover.refresh();
+    // A running copy keeps its progress and Cancel, and its result stays until the next action.
     if (listing) {
       const limited = listing.truncated || [...expanded.values()].some(folder => folder.truncated);
-      setStatus(fileNumber.format(count) + ' items' + (limited ? ' · Listing limit reached' : ''), limited);
+      if (outcome) setStatus(outcome);
+      else if (!copying) setStatus(fileNumber.format(count) + ' items' + (limited ? ' · Listing limit reached' : ''), limited);
     } else if (gate && !gate.ready) {
       setStatus('', false);
     } else if (remote) {
@@ -615,24 +625,90 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   function paintSelection() {
     let current;
     for (const row of canvas.children) {
-      const active = Number(row.dataset.index) === selected;
-      row.classList.toggle('selected', active);
-      row.setAttribute('aria-selected', String(active));
-      if (active) current = row.id;
+      const index = Number(row.dataset.index);
+      const entry = rows[index];
+      const active = picked.has(entry?.path) || (entry?.parent && index === selected && !picked.size);
+      row.classList.toggle('selected', Boolean(active));
+      row.classList.toggle('current', index === selected);
+      row.setAttribute('aria-selected', String(Boolean(active)));
+      if (index === selected) current = row.id;
     }
     if (current) viewport.setAttribute('aria-activedescendant', current);
     else viewport.removeAttribute('aria-activedescendant');
   }
 
-  function chooseRow(index, reveal = false) {
+  function chooseRow(index, reveal = false, { toggle = false, extend = false } = {}) {
     if (!rows.length) return;
     selected = Math.max(0, Math.min(rows.length - 1, index));
+    const row = rows[selected];
+    if (!row.parent) {
+      ({ picked, anchor } = pickPaths({ order: extend ? rows.filter(item => !item.parent).map(item => item.path) : [], picked, anchor, path: row.path, toggle, extend }));
+    } else if (!toggle && !extend) {
+      picked = new Set();
+      anchor = undefined;
+    }
     const top = selected * rowHeight;
     if (reveal && (top < viewport.scrollTop || top + rowHeight > viewport.scrollTop + viewport.clientHeight)) {
       viewport.scrollTop = top < viewport.scrollTop ? top : top + rowHeight - viewport.clientHeight;
       draw();
     } else paintSelection();
   }
+
+  function chooseAll() {
+    picked = new Set(rows.filter(row => !row.parent).map(row => row.path));
+    paintSelection();
+  }
+
+  // What Copy, Cut, a drag or Upload takes: the selection in listed order. Links are left out and counted.
+  function selection(move = false) {
+    const chosen = rows.filter(row => picked.has(row.path));
+    const items = chosen.filter(row => !row.link).map(({ path, name }) => ({ path, name }));
+    return { items, links: chosen.length - items.length, move, context: contextKey, remote };
+  }
+
+  const selectionName = ({ items }) => items.length === 1 ? items[0].name : items.length + ' items';
+
+  // Where a drag would land: a folder row takes it in, anywhere else is the open folder. Files from the system's
+  // file manager can only go to a server. Undefined when the drop would do nothing.
+  function dropTarget(event) {
+    if (!listing) return undefined;
+    const types = event.dataTransfer.types;
+    const inside = types.includes(fileDragType);
+    if (inside ? !draggedFiles : !remote || !types.includes('Files')) return undefined;
+    const row = event.target.closest?.('.file-row');
+    const entry = row && rows[row.dataset.index];
+    const folder = entry?.directory && !entry.link ? entry : undefined;
+    const directory = folder ? folder.path : listing.directory;
+    const same = inside && draggedFiles.context === contextKey;
+    if (same && draggedFiles.items.some(({ path }) => sameFilePath(path, directory) || sameFilePath(fileParent(path), directory) ||
+        directory.startsWith(path + fileSeparator))) return undefined;
+    // Within one filesystem a drop moves (Ctrl copies); between this PC and a server it copies.
+    return { directory, inside, node: folder ? row : viewport, move: same && !copyModifier(event) };
+  }
+
+  function paintDrop(node) {
+    for (const item of [viewport, ...canvas.children]) item.toggleAttribute('data-file-drop', item === node);
+  }
+
+  viewport.ondragover = event => {
+    const target = dropTarget(event);
+    paintDrop(target?.node);
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = target.move ? 'move' : 'copy';
+  };
+  viewport.ondragleave = event => { if (!viewport.contains(event.relatedTarget)) paintDrop(); };
+  viewport.ondrop = event => {
+    const target = dropTarget(event);
+    paintDrop();
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const source = target.inside ? draggedFiles
+      : { items: Array.from(event.dataTransfer.files, file => ({ file, name: file.name })), links: 0, context: 'local', dropped: true };
+    if (source.items.length) receive(source, target.directory, target.move);
+  };
 
   function cell(text, title, className) {
     const node = fileElement('span', className);
@@ -670,41 +746,29 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         cell(entry.mtime == null ? '—' : compactFileDate(entry.mtime), entry.mtime == null ? '' : fileDate.format(entry.mtime), 'file-modified'),
         cell(entry.size == null ? '-' : compactFileSize(entry.size), entry.size == null ? '' : fileNumber.format(entry.size) + ' bytes', 'file-size'),
         cell(fileType(entry), fileType(entry), 'file-type'));
-      row.onclick = () => { viewport.focus(); chooseRow(index); };
+      row.onclick = event => { viewport.focus(); chooseRow(index, false, { toggle: primaryKey(event), extend: event.shiftKey }); };
       row.ondblclick = () => open(entry);
       row.oncontextmenu = event => {
         event.preventDefault();
         event.stopPropagation();
         viewport.focus();
-        chooseRow(index);
+        if (picked.has(entry.path)) { selected = index; paintSelection(); } else chooseRow(index);
         actions(event.clientX, event.clientY, entry);
       };
       row.draggable = !entry.link && !entry.parent;
       row.ondragstart = event => {
-        draggedFilePath = entry.path;
-        draggedFileContext = contextKey;
-        draggedFileRemote = remote;
-        event.dataTransfer.setData('application/x-jovterm-file', entry.path);
+        if (!picked.has(entry.path)) chooseRow(index);
+        draggedFiles = selection();
+        event.dataTransfer.setData(fileDragType, entry.path);
         event.dataTransfer.effectAllowed = 'copyMove';
+        if (draggedFiles.items.length > 1) {
+          const label = Object.assign(fileElement('div', 'file-drag-label'), { textContent: selectionName(draggedFiles) });
+          document.body.append(label);
+          event.dataTransfer.setDragImage(label, -12, -8);
+          setTimeout(() => label.remove());
+        }
       };
-      row.ondragend = () => { draggedFilePath = draggedFileContext = draggedFileRemote = undefined; };
-      if (entry.directory) {
-        // Within one filesystem a drop moves (Ctrl copies); between this PC and a server it copies.
-        row.ondragover = event => {
-          if (!draggedFilePath || draggedFilePath === entry.path) return;
-          event.preventDefault();
-          event.stopPropagation();
-          event.dataTransfer.dropEffect = draggedFileContext !== contextKey ? 'copy' : copyModifier(event) ? 'copy' : 'move';
-        };
-        row.ondrop = event => {
-          if (!draggedFilePath) return;
-          event.preventDefault();
-          event.stopPropagation();
-          const source = { path: draggedFilePath, context: draggedFileContext, remote: draggedFileRemote };
-          if (source.context !== contextKey) operation(() => crossTransfer(source, entry.path, false));
-          else operation(() => fileApi.fsTransfer(source.path, entry.path, !copyModifier(event)));
-        };
-      }
+      row.ondragend = () => { draggedFiles = undefined; };
       fragment.append(row);
     }
     canvas.replaceChildren(fragment);
@@ -715,7 +779,8 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     if (!visible || (!path && !choose)) return;
     const request = ++generation;
     navigating = true;
-    setStatus('Loading folder…', false);
+    outcome = '';
+    if (!copying) setStatus('Loading folder…', false);
     const previous = listing?.directory;
     try {
       const next = await (choose ? fileApi.fsChooseFolder(from || listing?.directory || config.directory || suggested) : fileApi.fsList(path));
@@ -726,6 +791,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       }
       listing = next;
       config.directory = next.directory;
+      if (!remote && otherExplorer(tab, pane)) localStorage.setItem('transferFolder', next.directory);
       search.value = '';
       filterBar.hidden = true;
       expanded.clear();
@@ -796,52 +862,98 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   explorerRefreshers.get(contextKey).add(reloadShown);
   signal.addEventListener('abort', () => {
     const set = explorerRefreshers.get(contextKey);
+    explorerPanes.delete(pane);
     set?.delete(reloadShown);
     if (set && !set.size) explorerRefreshers.delete(contextKey);
   }, { once: true });
 
+  explorerPanes.set(pane, {
+    context: contextKey, remote, receive: (source, move) => receive(source, listing.directory, move),
+    get open() { return Boolean(visible && listing); },
+  });
+
   async function operation(action) {
+    outcome = '';
     try {
       if (await action()) reloadShown();
     } catch (error) { if (visible) setStatus(errorText(error)); }
   }
 
-  // Copies between this PC and a server, or between two servers, through SFTP leases. The block borrows a
-  // lease on the source server for the copy (and a local block one on the destination); connections are
-  // shared per host, so an open block's connection on that host is reused. Between servers the data passes
-  // through this PC, and the destination block's Cancel stops it.
+  // Puts the items of `source` into `directory`, one after another: within this filesystem, or between this PC and
+  // a server, or two servers, through SFTP leases. The block borrows a lease on the source server for the copy (and
+  // a local block one on the destination); connections are shared per host, so an open block's connection on that
+  // host is reused. Between servers the data passes through this PC. Cancel stops the running item and the rest;
+  // one failed item does not. Returns the items that arrived.
   let copying;
-  async function crossTransfer(source, directory, move) {
-    if (copying) throw new Error('A copy is already running in this block.');
-    const upload = source.context === 'local';
-    const relay = !upload && contextKey !== 'local';
-    const name = upload ? source.path.split(/[\\/]/).pop() : source.path.split('/').pop();
+  async function receive(source, directory, move = false) {
+    if (copying) { setStatus('A copy is already running in this block.'); return []; }
+    const { items } = source;
+    const cross = source.dropped || source.context !== contextKey;
+    const upload = cross && source.context === 'local';
+    const relay = cross && !upload && Boolean(remote);
     const host = upload ? remote : source.remote;
-    if (!host) throw new Error('The server for this item is no longer known. Copy it again.');
+    if (cross && !host) { setStatus('The server for this item is no longer known. Copy it again.'); return []; }
     const borrowed = new AbortController();
-    const stop = () => borrowed.abort();
-    const origin = upload ? undefined : remoteFileService(host, borrowed.signal);
-    const service = relay || upload ? fileApi : origin;
-    copying = service;
-    signal.addEventListener('abort', stop, { once: true });
-    const destination = relay ? ' from ' + host.name + ' to ' + remote.name : upload ? ' to ' + host.name : ' to this PC';
-    status.set((move ? 'Moving ' : 'Copying ') + name + destination + '…', 'notice',
-      // Releasing the borrowed lease also cancels, including while its connection is still opening.
-      ['Cancel', () => { service.cancelCopy().catch(() => {}); borrowed.abort(); }]);
+    const origin = cross && !upload ? remoteFileService(host, borrowed.signal) : undefined;
+    const service = upload || relay || !cross ? fileApi : origin;
+    const run = copying = { cancelled: false };
+    // Releasing the borrowed lease also cancels, including while its connection is still opening.
+    const cancel = () => {
+      run.cancelled = true;
+      if (cross) service.cancelCopy().catch(() => {});
+      borrowed.abort();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    const place = !cross ? '' : relay ? ' from ' + host.name + ' to ' + remote.name : upload ? ' to ' + host.name : ' to this PC';
+    const send = item => !cross ? fileApi.fsTransfer(item.path, directory, move)
+      : source.dropped ? fileApi.fsUploadDropped(item.file, directory)
+        : relay ? fileApi.fsRelay(origin, item.path, directory, move)
+          : upload ? fileApi.fsUpload(item.path, directory, move) : origin.fsDownload(item.path, directory, move);
+    const done = [];
+    let skipped = 0;
+    let failed = 0;
+    let error = '';
+    outcome = '';
+    const end = cross ? startRun(tab, pane, (move ? 'Moving ' : 'Copying ') + selectionName(source) + place) : undefined;
     try {
-      if (origin) await origin.connect();
-      if (borrowed.signal.aborted) throw new Error('The copy was cancelled.');
-      const result = relay ? await fileApi.fsRelay(origin, source.path, directory, move)
-        : upload ? await service.fsUpload(source.path, directory, move) : await service.fsDownload(source.path, directory, move);
-      // The refreshed listing shows the new item; a declined move just clears the progress line.
-      if (!result && visible) setStatus('');
-      if (result && move && !upload) refreshExplorers(source.context, reloadShown);
-      return result;
+      for (const [index, item] of items.entries()) {
+        if (run.cancelled) break;
+        status.set((move ? 'Moving ' : 'Copying ') + item.name + place + '…' + (items.length > 1 ? ' ' + (index + 1) + ' of ' + items.length : ''),
+          'notice', ['Cancel', cancel]);
+        try {
+          if (origin && !origin.connected) await origin.connect();
+          if (run.cancelled) break;
+          if (await send(item)) done.push(item);
+          else skipped++;
+        } catch (reason) {
+          if (run.cancelled) break;
+          failed++;
+          error ||= errorText(reason);
+        }
+      }
     } finally {
       copying = undefined;
-      signal.removeEventListener('abort', stop);
+      signal.removeEventListener('abort', cancel);
       borrowed.abort();
+      end?.(failed ? 'fail' : run.cancelled || !done.length ? undefined : 'ok');
     }
+    outcome = transferSummary({ total: items.length, done: done.length, skipped, failed, links: source.links, cancelled: run.cancelled, move, error });
+    if (visible) setStatus(outcome);
+    if (done.length) {
+      reloadShown();
+      if (move && source.context !== 'local') refreshExplorers(source.context, reloadShown);
+    }
+    return done;
+  }
+
+  // Sends the selection to the folder open on the other side of this tab.
+  function sendAcross() {
+    const other = otherExplorer(tab, pane);
+    const source = selection();
+    if (!source.items.length) setStatus('Select files or folders to copy first.');
+    else if (!other) setStatus('Open a File Explorer on another connection in this tab first.');
+    else if (!other.open) setStatus('Open a folder on the other side first.');
+    else other.receive(source);
   }
 
   // A file opens as a tab of the File Viewer used last in this tab; `block` asks for a block of its own.
@@ -888,7 +1000,34 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const directory = entry?.directory ? entry.path : listing?.directory;
     if (!directory) return;
     const menu = [];
-    const add = (symbol, label, action) => menu.push(actionRow(symbol, label, action));
+    const add = (symbol, label, action, detail) => menu.push(actionRow(symbol, label, action, detail));
+    const source = selection();
+    const several = entry && picked.size > 1;
+    const other = otherExplorer(tab, pane);
+    if (entry && other && source.items.length) {
+      add(other.remote ? 'up' : 'down', other.remote ? (remote ? 'Copy to ' : 'Upload to ') + other.remote.name : 'Download to This PC', sendAcross, shortcutText('explorer.transfer'));
+    }
+    if (several) {
+      transferActions();
+      showMenu($('widget-menu'), menu, x, y);
+      return;
+    }
+    // Copy, Cut and Paste take the whole selection; the other actions work on one item.
+    function transferActions() {
+      if (entry && source.items.length) {
+        const left = source.links ? ' · ' + source.links + (source.links === 1 ? ' link left out' : ' links left out') : '';
+        add('stack', 'Copy', () => { fileTransfer = source; setStatus('Ready to paste ' + selectionName(source) + left); });
+        add('right', 'Cut', () => { fileTransfer = { ...source, move: true }; setStatus('Ready to move ' + selectionName(source) + left); });
+      }
+      if (fileTransfer) add('down', 'Paste Here', async () => {
+        const transfer = fileTransfer;
+        if (!transfer) return;
+        const done = await receive(transfer, several ? listing.directory : directory, transfer.move);
+        if (!transfer.move || fileTransfer !== transfer || !done.length) return;
+        const items = transfer.items.filter(item => !done.includes(item));
+        fileTransfer = items.length ? { ...transfer, items } : undefined;
+      });
+    }
     if (entry?.directory) add('folder', 'Go to Folder', () => navigate(entry.path));
     if (entry && !entry.directory) {
       add('file', 'Open in File Viewer', () => openViewer(entry));
@@ -913,17 +1052,8 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         const name = await fileDialog({ title: 'Rename', description: 'Renames ' + entry.name + '.', label: 'New name', action: 'Rename', value: entry.name });
         return name && name !== entry.name && !signal.aborted && fileApi.fsRename(entry.path, name);
       }));
-      add('stack', 'Copy', () => { fileTransfer = { path: entry.path, move: false, context: contextKey, remote }; setStatus('Ready to paste ' + entry.name); });
-      add('right', 'Cut', () => { fileTransfer = { path: entry.path, move: true, context: contextKey, remote }; setStatus('Ready to move ' + entry.name); });
     }
-    if (fileTransfer) add('down', 'Paste Here', () => operation(async () => {
-      const transfer = fileTransfer;
-      if (!transfer) return;
-      const result = transfer.context !== contextKey ? await crossTransfer(transfer, directory, transfer.move)
-        : await fileApi.fsTransfer(transfer.path, directory, transfer.move);
-      if (result && transfer.move && fileTransfer === transfer) fileTransfer = undefined;
-      return result;
-    }));
+    transferActions();
     if (entry && (!entry.link || remote)) add('close', remote ? 'Delete…' : 'Recycle…', () => operation(() => fileApi.fsTrash(entry.path)));
     showMenu($('widget-menu'), menu, x, y);
   }
@@ -977,10 +1107,12 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const action = blockShortcut(event, 'explorer');
     if (action === 'explorer.back') goBack();
     else if (action === 'explorer.filter') showFilter();
-    else if (key === 'ArrowDown') chooseRow(selected + 1, true);
-    else if (key === 'ArrowUp') chooseRow(selected - 1, true);
-    else if (key === 'Home') chooseRow(0, true);
-    else if (key === 'End') chooseRow(rows.length - 1, true);
+    else if (action === 'explorer.transfer') sendAcross();
+    else if (key.toLowerCase() === 'a' && primaryKey(event) && !event.shiftKey && !event.altKey) chooseAll();
+    else if (key === 'ArrowDown') chooseRow(selected + 1, true, { extend: event.shiftKey });
+    else if (key === 'ArrowUp') chooseRow(selected - 1, true, { extend: event.shiftKey });
+    else if (key === 'Home') chooseRow(0, true, { extend: event.shiftKey });
+    else if (key === 'End') chooseRow(rows.length - 1, true, { extend: event.shiftKey });
     else if (key === 'Enter') open(rows[selected]);
     else if (key === 'Backspace') goUp();
     else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {

@@ -9,6 +9,7 @@ test('confirmations accept only known kinds and keep Cancel as the default', () 
   assert.deepEqual(options.buttons, ['Cancel', 'Delete']);
   assert.equal(options.defaultId, 0);
   assert.equal(options.cancelId, 0);
+  assert.deepEqual(confirmation('replace-file', 'a.txt').buttons, ['Skip', 'Replace']);
   assert.equal(confirmation('format-disk', 'C:'), null);
   assert.equal(confirmation('delete-ssh', 42), null);
   assert.equal(confirmation('__proto__', 'x'), null);

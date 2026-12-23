@@ -94,7 +94,7 @@ require.cache[modulePath].exports = Object.assign(options => {
       if (${JSON.stringify(value)} !== null && field) field.value = ${JSON.stringify(value)};
       box.querySelector(${JSON.stringify(value)} === null ? 'footer button:not(.primary)' : 'button.primary').click();
     })()`);
-    const menuClick = label => js(`Array.from(document.querySelectorAll('#widget-menu button')).find(node => node.textContent.startsWith(${JSON.stringify(label)})).click()`);
+    const menuClick = label => js(`(rows => rows.find(node => node.textContent === ${JSON.stringify(label)}) || rows.find(node => node.textContent.startsWith(${JSON.stringify(label)})))(Array.from(document.querySelectorAll('#widget-menu button'))).click()`);
     const pickConnection = async label => {
       await js(`window.ex.querySelector('.explorer-connection').click()`);
       await until(() => js(`document.querySelector('#widget-menu').matches(':popover-open')`));
@@ -158,7 +158,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         await fs.writeFile(path.join(localDir, 'local.txt'), 'from this pc\n');
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [localDir] });
         await js(`window.jov.fsChooseFolder(null)`);
-        await js(`fileTransfer = { path: ${JSON.stringify(path.join(localDir, 'local.txt'))}, move: false, context: 'local' }; 0`);
+        await js(`fileTransfer = { items: [{ path: ${JSON.stringify(path.join(localDir, 'local.txt'))}, name: 'local.txt' }], links: 0, move: false, context: 'local' }; 0`);
         await js(`window.ex.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 400, clientY: 300 }))`);
         await menuClick('Paste Here');
         await until(async () => (await rows()).includes('local.txt'));
@@ -217,6 +217,113 @@ require.cache[modulePath].exports = Object.assign(options => {
         await js(`fileTransfer = undefined; closePane(active, window.ox); 0`);
         await until(() => sftp.stats().leases === 1);
         mode = saved;
+
+        // Transfer Files: this PC on the left, the server on the right, over the same connection.
+        await fs.mkdir(path.join(localDir, 'inbox'));
+        await fs.writeFile(path.join(localDir, 'one.txt'), 'one\n');
+        await fs.writeFile(path.join(localDir, 'two.txt'), 'two\n');
+        await js(`localStorage.setItem('transferFolder', ${JSON.stringify(localDir)}); window.home = active; $('command-query').value = 'Transfer files: build-box'; commandResults()[0][3](); $('command-query').value = ''; 0`);
+        await js(`[window.left, window.right] = active.page.querySelectorAll('.pane.explorer-block'); 0`);
+        const names = side => js(`Array.from(${side}.querySelectorAll('.file-row .file-label')).map(node => node.textContent)`);
+        await until(async () => (await names('left')).includes('one.txt') && (await names('right')).includes('notes.md'));
+        assert.ok(await js('active !== home && left.parentElement === right.parentElement && left.parentElement.matches(".split.horizontal")'));
+        // The new block glides in, so its place is read once it has settled.
+        await until(() => js('left.getBoundingClientRect().right <= right.getBoundingClientRect().left'), 5000);
+        assert.equal(launched.length, 1, 'the view reuses the open connection');
+        await js(`window.rowOf = (pane, name) => Array.from(pane.querySelectorAll('.file-row')).find(node => node.querySelector('.file-label').textContent === name);
+          window.click = (pane, name, keys = {}) => rowOf(pane, name).dispatchEvent(new MouseEvent('click', { bubbles: true, ...keys }));
+          window.dragTo = (row, target, hold) => {
+            const dataTransfer = new DataTransfer();
+            const send = (node, type) => node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+            send(row, 'dragstart');
+            const taken = !send(target, 'dragover');
+            window.endDrag = () => { send(target, 'drop'); send(row, 'dragend'); };
+            if (!hold) endDrag();
+            return taken;
+          }; 0`);
+        const addKey = process.platform === 'darwin' ? '{ metaKey: true }' : '{ ctrlKey: true }';
+        const status = side => js(`${side}.querySelector('.widget-status').textContent`);
+
+        // Two selected files dropped on the server's empty space land in its open folder.
+        await js(`click(left, 'one.txt'); click(left, 'two.txt', ${addKey}); 0`);
+        assert.equal(await js(`left.querySelectorAll('.file-row.selected').length`), 2);
+        assert.equal(await js(`dragTo(rowOf(left, 'one.txt'), right.querySelector('.file-scroll'), true)`), true);
+        for (const name of ['dark', 'light', 'midnight']) {
+          await theme(name);
+          await shot('transfer-' + name);
+        }
+        await theme('dark');
+        await js('endDrag()');
+        await until(async () => (await status('right')) === 'Copied 2 items');
+        assert.equal(await fs.readFile(path.join(home, 'two.txt'), 'utf8'), 'two\n');
+        assert.equal(await js(`document.querySelectorAll('[data-file-drop]').length`), 0);
+
+        // A drop on a folder row goes into that folder, here from the server to this PC.
+        await js(`dragTo(rowOf(right, 'deploy.sh'), rowOf(left, 'inbox'))`);
+        await until(() => fs.stat(path.join(localDir, 'inbox', 'deploy.sh')).then(() => true, () => false));
+        // Dropping an item where it already is does nothing.
+        assert.equal(await js(`dragTo(rowOf(left, 'one.txt'), left.querySelector('.file-scroll'))`), false);
+
+        // F5 sends the selection across; a file already there asks, and Skip keeps it.
+        await fs.writeFile(path.join(localDir, 'one.txt'), 'newer\n');
+        const press = side => js(`${side}.querySelector('.file-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', code: 'F5', bubbles: true, cancelable: true })); 0`);
+        await until(async () => (await names('left')).includes('one.txt'));
+        await js(`click(left, 'one.txt')`);
+        let asked = confirms.length;
+        answer = 0;
+        await press('left');
+        await until(() => confirms.length > asked);
+        assert.equal(confirms.at(-1), 'Replace one.txt?');
+        await until(() => js(`!right.querySelector('.widget-status-action')`));
+        assert.equal(await fs.readFile(path.join(home, 'one.txt'), 'utf8'), 'one\n');
+        answer = 1;
+        await press('left');
+        await until(async () => (await fs.readFile(path.join(home, 'one.txt'), 'utf8')) === 'newer\n');
+        await until(() => js(`!right.querySelector('.widget-status-action')`));
+
+        // The menu names the destination, and one failed item does not stop the others.
+        await js(`click(right, 'projects'); click(right, 'two.txt', ${addKey}); 0`);
+        await fs.rm(path.join(localDir, 'two.txt'));
+        await fs.mkdir(path.join(localDir, 'projects'));
+        await js(`rowOf(right, 'two.txt').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 300 }))`);
+        await until(() => js(`document.querySelector('#widget-menu').matches(':popover-open')`));
+        await shot('transfer-menu');
+        await menuClick('Download to This PC');
+        await until(async () => /^Copied 1 of 2 · 1 failed: .*already exists/.test(await status('left')));
+        assert.equal(await fs.readFile(path.join(localDir, 'two.txt'), 'utf8'), 'two\n');
+
+        // A file from the system's file manager, outside every granted folder. A chosen file stands in for a real drop.
+        await fs.writeFile(path.join(otherRoot, 'dropped.txt'), 'dropped\n');
+        await js(`window.chooser = document.body.appendChild(Object.assign(document.createElement('input'), { type: 'file' })); chooser.id = 'chooser'; 0`);
+        const cdp = win.webContents.debugger;
+        cdp.attach();
+        const { root: page } = await cdp.sendCommand('DOM.getDocument');
+        const { nodeId } = await cdp.sendCommand('DOM.querySelector', { nodeId: page.nodeId, selector: '#chooser' });
+        await cdp.sendCommand('DOM.setFileInputFiles', { nodeId, files: [path.join(otherRoot, 'dropped.txt')] });
+        cdp.detach();
+        const dropFile = side => js(`(() => { const dataTransfer = new DataTransfer(); dataTransfer.items.add(chooser.files[0]);
+          const send = type => !${side}.querySelector('.file-scroll').dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+          return [send('dragover'), send('drop')]; })()`);
+        assert.deepEqual(await dropFile('left'), [false, false], 'the This PC side takes no system files');
+        assert.deepEqual(await dropFile('right'), [true, true]);
+        await until(() => fs.readFile(path.join(home, 'dropped.txt'), 'utf8').then(text => text === 'dropped\n', () => false));
+        await until(async () => (await names('right')).includes('dropped.txt'));
+
+        // Cancel stops the running file and the rest of the batch.
+        for (const name of ['big-1.bin', 'big-2.bin']) await fs.writeFile(path.join(localDir, name), Buffer.alloc(200 * 1024 * 1024));
+        await until(async () => (await names('left')).includes('big-2.bin'));
+        await js(`click(left, 'big-1.bin'); click(left, 'big-2.bin', { shiftKey: true }); 0`);
+        await press('left');
+        await until(() => js(`Boolean(right.querySelector('.widget-status-action'))`));
+        assert.match(await status('right'), /^Copying big-1\.bin to build-box… 1 of 2/);
+        await shot('transfer-progress');
+        await js(`right.querySelector('.widget-status-action').click()`);
+        await until(async () => (await status('right')) === 'Stopped. Copied 0 of 2');
+        assert.ok(!(await fs.readdir(home)).some(name => name.startsWith('big-')));
+
+        await js(`chooser.remove(); closeTab(active); activate(home); 0`);
+        await until(() => sftp.stats().leases === 1);
+        for (const name of ['one.txt', 'two.txt', 'dropped.txt']) await fs.rm(path.join(home, name));
 
         // A terminal names its host in a chip that opens the same connection menu, and switches by replacement.
         await js(`(() => { const config = terminalConfig({ profile: 'powershell', remote: sshProfiles[0] }); const record = widgetRecord('terminal', config, terminalContext(config)); deferredRemotes.add(record); window.tx = addWidget(active, record); })(); 0`);
@@ -305,7 +412,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         await until(async () => /Permission denied/.test(await gateText('window.ex')));
         await js(`closePane(active, window.ex)`);
         await until(() => sftp.stats().leases === 0 && sftp.stats().prompts === 0);
-        console.log('PASS sftp picker, askpass prompts, listing, viewer, save and stale check, create, delete, copy to and from this PC, copy and move between two servers, layout, leases, failures, themes');
+        console.log('PASS sftp picker, askpass prompts, listing, viewer, save and stale check, create, delete, copy to and from this PC, copy and move between two servers, the Transfer Files view, layout, leases, failures, themes');
         win.close();
       } catch (error) {
         console.error(error);

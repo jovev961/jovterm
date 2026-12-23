@@ -1,5 +1,13 @@
 # JovTerm verification
 
+## Transfer Files (2026-12-23)
+
+- `npm run check` (170 files) and `npm test` (463 passed, 5 skipped for other systems) on Windows 11. `tests/sftp.test.cjs` covers Replace and Skip for uploads and downloads, with and without `posix-rename`, a replacement cancelled partway (old file kept, no temporary file left), refused folders, replacing between two servers, and dropped items without a grant and through a link; `tests/file-transfer.test.cjs` covers the selection and the summary.
+- `npm run verify:sftp` (extended; passed) against the scripted server: the view opens left and right over the open connection, two files dropped on the list, a drop on a folder, a drop that would do nothing, F5 with Skip and Replace, a batch with one failure, a file outside every grant dropped on the server side and refused on the This PC side, and Cancel during a batch. Drags are synthetic events, and the dropped file is a chosen `File` with a real path.
+- `npm run verify:ssh-hosts`, `verify:shortcuts` and `verify:widgets` passed.
+- Captures, looked at: `screenshots/sftp/transfer-{dark,light,midnight}.png`, `transfer-menu.png` and `transfer-progress.png` (the file field at its foot belongs to the harness).
+- Not checked: a real drag from Windows Explorer or Finder, a real OpenSSH server, macOS and Linux in the running app, and a screen reader. No benchmark was run. `design-taste-frontend` is not available on this machine; `docs/DESIGN.md` and `web-design-guidelines` were used.
+
 ## File tabs in File Viewer (2026-12-23)
 
 - `npm run check` (168 files) and `npm test` (457 passed, 5 skipped for other systems) on Windows 11. `tests/file-tabs.test.cjs` covers old layouts, invalid, repeated and over-limit lists, the file selected after closing, and folders beside equal names, with Windows, macOS and Linux paths.

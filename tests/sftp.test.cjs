@@ -179,6 +179,69 @@ test('the client rejects pending requests when the stream closes and reports tex
   await assert.rejects(client.realpath('.'), /printed text/);
 });
 
+for (const posixRename of [true, false]) {
+  test('an existing file is replaced or skipped after a question' + (posixRename ? '' : ', also without posix-rename'), async () => {
+    const options = { posixRename };
+    const { root, local, sftp, call, asked, handlers, lease } = await service(options);
+    const remote = (...parts) => path.join(root, 'home', 'user', ...parts);
+    const here = path.join(local, 'notes.txt');
+    try {
+      await call('sftp:connect', { host: 'box', user: '', port: null });
+      await fs.writeFile(here, 'from the pc\n');
+      options.answer = false;
+      assert.equal(await call('sftp:upload', here, '/home/user', false), null);
+      assert.equal(await call('sftp:download', '/home/user/notes.txt', local, false), null);
+      assert.equal(await fs.readFile(remote('notes.txt'), 'utf8'), 'one\ntwo\n');
+      assert.equal(await fs.readFile(here, 'utf8'), 'from the pc\n');
+      options.answer = true;
+      assert.equal(await call('sftp:upload', here, '/home/user', false), '/home/user/notes.txt');
+      assert.equal(await fs.readFile(remote('notes.txt'), 'utf8'), 'from the pc\n');
+      await fs.writeFile(remote('notes.txt'), 'newer\n');
+      assert.equal(await call('sftp:download', '/home/user/notes.txt', local, false), here);
+      assert.equal(await fs.readFile(here, 'utf8'), 'newer\n');
+      assert.deepEqual([...new Set(asked.map(([kind]) => kind))], ['replace-file']);
+      // A replacement stopped partway keeps the old file and leaves no temporary one.
+      await fs.writeFile(here, Buffer.alloc(8 * 1024 * 1024, 1));
+      const copy = call('sftp:upload', here, '/home/user', false);
+      while (!(await fs.readdir(remote())).some(name => name.startsWith('.jovterm-'))) await new Promise(setImmediate);
+      assert.equal(await handlers['sftp:cancel'](lease), true);
+      await assert.rejects(copy, /cancelled/);
+      assert.equal(await fs.readFile(remote('notes.txt'), 'utf8'), 'newer\n');
+      assert.deepEqual((await fs.readdir(remote())).sort(), ['docs', 'notes.txt']);
+      assert.deepEqual(await fs.readdir(local), ['notes.txt']);
+      // A folder is never replaced by a file, or merged.
+      await fs.writeFile(path.join(local, 'docs'), 'a file\n');
+      const questions = asked.length;
+      await assert.rejects(call('sftp:upload', path.join(local, 'docs'), '/home/user', false), /already exists/);
+      await assert.rejects(call('sftp:download', '/home/user/docs', local, false), /already exists/);
+      assert.equal(asked.length, questions);
+    } finally {
+      sftp.stopAll();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('an item dropped from the file manager uploads without a grant, and links are refused', async () => {
+  const { root, sftp, call } = await service();
+  const outside = path.join(root, 'elsewhere');
+  try {
+    await call('sftp:connect', { host: 'box', user: '', port: null });
+    await fs.mkdir(path.join(outside, 'photos'), { recursive: true });
+    await fs.writeFile(path.join(outside, 'photos', 'a.txt'), 'a');
+    assert.equal(await call('sftp:upload-dropped', path.join(outside, 'photos'), '/home/user'), '/home/user/photos');
+    assert.equal(await fs.readFile(path.join(root, 'home', 'user', 'photos', 'a.txt'), 'utf8'), 'a');
+    await assert.rejects(call('sftp:upload', path.join(outside, 'photos'), '/home/user/docs', false), /access/);
+    for (const value of ['', 'photos', undefined]) await assert.rejects(call('sftp:upload-dropped', value, '/home/user'), /no path/);
+    // A junction needs no privilege on Windows; elsewhere the type is ignored.
+    await fs.symlink(path.join(outside, 'photos'), path.join(outside, 'link'), 'junction');
+    await assert.rejects(call('sftp:upload-dropped', path.join(outside, 'link'), '/home/user'), /not links/);
+  } finally {
+    sftp.stopAll();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('without posix-rename, a save rewrites the file in place', async () => {
   const { root, sftp, call } = await service({ posixRename: false });
   try {
@@ -208,6 +271,12 @@ test('copies and moves between two servers through this PC, refuses misuse and r
     await handlers['sftp:connect'](lease, { host: 'alpha', user: '', port: null });
     await handlers['sftp:connect'](second, { host: 'beta', user: '', port: null });
     assert.equal(launched.length, 2);
+    // A file already there is replaced after a question.
+    await fs.writeFile(atBeta('notes.txt'), 'old');
+    assert.equal(await relay('/home/user/notes.txt', '/srv', false), '/srv/notes.txt');
+    assert.equal(await fs.readFile(atBeta('notes.txt'), 'utf8'), 'one\ntwo\n');
+    assert.equal(asked.pop()[0], 'replace-file');
+    await fs.rm(atBeta('notes.txt'));
     const big = Buffer.alloc(2.5 * 1024 * 1024);
     for (let index = 0; index < big.length; index++) big[index] = index % 241;
     await fs.writeFile(path.join(root, 'home', 'user', 'docs', 'big.bin'), big);

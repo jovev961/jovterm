@@ -741,6 +741,12 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .file-scroll:focus .file-row.selected { background: color-mix(in srgb, var(--accent) 32%, var(--bg)); }
 .file-scroll:focus-visible { outline: none; }
 .file-scroll:focus-visible .file-row.selected { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* The row the keys move from, when it is not itself selected. */
+.file-scroll:focus-visible .file-row.current:not(.selected) { outline: 1px dashed var(--accent); outline-offset: -1px; }
+/* Where dragged files would land: a folder row, or the open folder. */
+.file-scroll[data-file-drop] { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.file-canvas .file-row[data-file-drop] { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 24%, var(--bg)); }
+.file-drag-label { position: fixed; top: -100px; left: 0; padding: 4px 10px; border-radius: 5px; background: var(--accent); color: var(--on-accent, var(--bg)); font-size: var(--text-meta); font-weight: 600; }
 .file-row > span, .file-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .file-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .file-name .icon { width: 16px; height: 16px; color: color-mix(in srgb, var(--fg) 82%, var(--bg)); }
