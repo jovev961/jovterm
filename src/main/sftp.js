@@ -652,7 +652,7 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     spend(budget, info.size);
     const input = await fs.open(source, 'r');
     try {
-      const output = await sftp.openFile(target, pflags.WRITE | pflags.CREAT | pflags.EXCL, { permissions: 0o644 });
+      const output = await sftp.openFile(target, pflags.WRITE | pflags.CREAT | pflags.EXCL, { permissions: budget.permissions ?? 0o644 });
       budget.created.push(target);
       try {
         const buffer = Buffer.alloc(1024 * 1024);
@@ -726,7 +726,7 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     spend(budget, attrs.size ?? 0);
     const input = await from.openFile(source, pflags.READ);
     try {
-      const output = await to.openFile(target, pflags.WRITE | pflags.CREAT | pflags.EXCL, { permissions: (attrs.permissions ?? 0o644) & 0o7777 });
+      const output = await to.openFile(target, pflags.WRITE | pflags.CREAT | pflags.EXCL, { permissions: budget.permissions ?? ((attrs.permissions ?? 0o644) & 0o7777) });
       budget.created.push(target);
       try {
         const buffer = Buffer.alloc(1024 * 1024);
@@ -746,14 +746,72 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     }
   }
 
-  async function localVacant(target) {
+  async function localStat(target) {
     try {
-      await fs.lstat(target);
+      return await fs.lstat(target);
     } catch (error) {
-      if (error.code === 'ENOENT') return;
+      if (error.code === 'ENOENT') return null;
       throw error;
     }
-    throw new Error('An item with that name already exists.');
+  }
+
+  // An item of the same name at the destination: a file may be replaced by a file after a native question,
+  // and null means Skip. Folders and links are refused, never merged or followed.
+  async function mayReplace(existing, source, name) {
+    if (!existing) return false;
+    if (!existing.file || !source.file) throw new Error('An item with that name already exists.');
+    return await confirm('replace-file', name) ? true : null;
+  }
+
+  const temporaryName = () => '.jovterm-' + randomUUID() + '.tmp';
+
+  // Runs `copy(target)` for a server destination. A replacement is written beside the old file with its
+  // permissions and takes its place only when complete. Returns null when the user skips it.
+  async function placeRemote(sftp, target, source, budget, copy) {
+    const existing = await sftp.exists(target) ? await sftp.stat(target, false) : null;
+    const replace = await mayReplace(existing && kindOf(existing), source, path.posix.basename(target));
+    if (replace === null) return null;
+    const written = replace ? path.posix.join(path.posix.dirname(target), temporaryName()) : target;
+    if (replace) budget.permissions = (existing.permissions ?? 0o644) & 0o7777;
+    try {
+      await copy(written);
+      checkCancel(budget);
+      if (replace) await replaceRemote(sftp, written, target);
+    } catch (error) {
+      await rollback(budget.created, item => sftp.remove(item).catch(() => sftp.rmdir(item)));
+      throw error;
+    }
+    return target;
+  }
+
+  // Without the OpenSSH extension the old file steps aside first and comes back if the new one cannot take its place.
+  async function replaceRemote(sftp, written, target) {
+    if (sftp.extensions.has('posix-rename@openssh.com')) return sftp.rename(written, target, true);
+    const aside = path.posix.join(path.posix.dirname(target), temporaryName());
+    await sftp.rename(target, aside);
+    try {
+      await sftp.rename(written, target);
+    } catch (error) {
+      await sftp.rename(aside, target).catch(() => { throw new Error('The file could not be replaced. Its old version is ' + aside + '.'); });
+      throw error;
+    }
+    await sftp.remove(aside).catch(() => {});
+  }
+
+  async function placeLocal(target, source, budget, copy) {
+    const existing = await localStat(target);
+    const replace = await mayReplace(existing && { file: existing.isFile() }, source, path.basename(target));
+    if (replace === null) return null;
+    const written = replace ? path.join(path.dirname(target), temporaryName()) : target;
+    try {
+      await copy(written);
+      checkCancel(budget);
+      if (replace) await fs.rename(written, target);
+    } catch (error) {
+      await rollback(budget.created, item => fs.unlink(item).catch(() => fs.rmdir(item)));
+      throw error;
+    }
+    return target;
   }
 
   // A local item or folder the user granted, reached without links, as File Explorer requires.
@@ -846,29 +904,29 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     const source = move === true ? await localMovable(filename) : await localTarget(filename);
     const target = childPath(directory, path.basename(source));
     if (move === true && !await confirm('upload-move', path.basename(source))) return null;
-    await ensureVacant(sftp, target);
-    try {
-      await uploadTree(sftp, source, target, budget);
-    } catch (error) {
-      await rollback(budget.created, item => sftp.remove(item).catch(() => sftp.rmdir(item)));
-      throw error;
-    }
+    const kind = { file: (await fs.lstat(source)).isFile() };
+    if (!await placeRemote(sftp, target, kind, budget, written => uploadTree(sftp, source, written, budget))) return null;
     if (move === true) {
       try { await trash(source); } catch (error) { throw new Error('Copied to the server, but ' + path.basename(source) + ' could not be recycled: ' + error.message); }
     }
     return target;
   }));
+  // A file or folder dropped from the system's file manager. The preload reads its path from the dropped File
+  // itself, so the drop is the user's choice of that one item: it is copied, never moved, and grants nothing.
+  handle('sftp:upload-dropped', crossCopy(async (sftp, budget, filename, directory) => {
+    if (!isLocalPath(filename)) throw new Error('This item has no path on this computer.');
+    const source = path.resolve(filename);
+    const info = await fs.lstat(source);
+    if (info.isSymbolicLink() || (!info.isFile() && !info.isDirectory())) throw new Error('Only files and folders can be uploaded, not links.');
+    const target = childPath(directory, path.basename(source));
+    return placeRemote(sftp, target, { file: info.isFile() }, budget, written => uploadTree(sftp, source, written, budget));
+  }));
   handle('sftp:download', crossCopy(async (sftp, budget, filename, directory, move) => {
     const source = movable(filename);
     const target = localChildPath(await localTarget(directory), path.posix.basename(source));
     if (move === true && !await confirm('download-move', path.posix.basename(source))) return null;
-    await localVacant(target);
-    try {
-      await downloadTree(sftp, source, target, budget);
-    } catch (error) {
-      await rollback(budget.created, item => fs.unlink(item).catch(() => fs.rmdir(item)));
-      throw error;
-    }
+    const kind = kindOf(await sftp.stat(source, false));
+    if (!await placeLocal(target, kind, budget, written => downloadTree(sftp, source, written, budget))) return null;
     if (move === true) {
       try { await removeTree(sftp, source); } catch (error) { throw new Error('Copied to this PC, but ' + path.posix.basename(source) + ' could not be removed from the server: ' + error.message); }
     }
@@ -895,13 +953,8 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
       const result = Promise.all([from.queue, to.queue]).then(async () => {
         checkCancel(budget);
         if (move === true && !await confirm('relay-move', name)) return null;
-        await ensureVacant(to.client, target);
-        try {
-          await relayTree(from.client, to.client, source, target, budget);
-        } catch (error) {
-          await rollback(budget.created, item => to.client.remove(item).catch(() => to.client.rmdir(item)));
-          throw error;
-        }
+        const kind = kindOf(await from.client.stat(source, false));
+        if (!await placeRemote(to.client, target, kind, budget, written => relayTree(from.client, to.client, source, written, budget))) return null;
         if (move === true) {
           try { await removeTree(from.client, source); } catch (error) { throw new Error('Copied to ' + to.name + ', but ' + name + ' could not be removed from ' + from.name + ': ' + error.message); }
         }

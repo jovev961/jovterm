@@ -167,6 +167,10 @@ const kinds = {
   'download-move': name => ({
     title: 'Move to this PC', message: 'Move ' + name + ' to this PC?', detail: 'It is copied to this PC, then permanently deleted from the server. SFTP has no Recycle Bin.', action: 'Move Item',
   }),
+  'replace-file': name => ({
+    title: 'Replace file', message: 'Replace ' + name + '?', detail: 'A file with this name is already in the destination folder. The old file stays until the new one has copied completely.',
+    cancel: 'Skip', action: 'Replace',
+  }),
   'remote-delete': name => ({
     title: 'Delete on server', message: 'Permanently delete ' + name + '?',
     detail: 'SFTP has no Recycle Bin. The item and everything inside it are removed from the server.', action: 'Delete',
@@ -195,8 +199,8 @@ function confirmation(kind, name, count) {
   const label = name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 120) || 'this item';
   if (counted.has(kind) && (!Number.isSafeInteger(count) || count < 1 || count > 10000)) return null;
   const full = name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1024);
-  const { title, message, detail, action } = kinds[kind](label, count, full);
-  return { type: 'warning', title, message, detail, buttons: ['Cancel', action], defaultId: 0, cancelId: 0, noLink: true };
+  const { title, message, detail, action, cancel = 'Cancel' } = kinds[kind](label, count, full);
+  return { type: 'warning', title, message, detail, buttons: [cancel, action], defaultId: 0, cancelId: 0, noLink: true };
 }
 
 // Returns the same confirmation for main-process services, such as Git rollback.

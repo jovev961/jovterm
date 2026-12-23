@@ -1101,6 +1101,7 @@ function commandResults() {
       [name, profile, '', () => addTerminal(active, undefined, { profile, directory: currentDirectory(active, profile) })]);
     return matching([...shells, ...widgets, ...saved, ...connections]);
   }
+  const transfers = sshProfiles.map(entry => ['Transfer files: ' + entry.name, 'compare', '', () => openTransfer(entry)]);
   const folders = projects.map(entry => ['Open project: ' + entry.name, entry.icon, '', () => openProject(entry), entry.directory]);
   const links = bookmarkRows(linkedEntries(bookmarks), 'Open bookmark: ');
   const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
@@ -1123,7 +1124,7 @@ function commandResults() {
   );
   const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
   const shells = shownProfiles().map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]);
-  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...links, ...saved, ...widgets, ...connections, ...layouts, ...openTabRows('Go to ')]);
+  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...links, ...saved, ...widgets, ...connections, ...transfers, ...layouts, ...openTabRows('Go to ')]);
 }
 
 // The open tabs of every live workspace, then the workspaces themselves, to jump to. A workspace that has

@@ -298,6 +298,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
     openRow.append(
       openButton('Terminal', 'terminal', 'Open a shell on this host beside the block (Enter)', remote => openOnHost('terminal', remote), true),
       openButton('Files', 'folder', 'Browse this host in File Explorer', remote => openOnHost('files', remote)),
+      openButton('Transfer', 'compare', 'Open this PC and this host side by side to copy files between them', openTransfer),
       openButton('Git', 'branch', 'Open a Git block on this host and choose a repository', remote => openOnHost('git', remote)),
       openButton('GitHub', 'pullRequest', 'Open a GitHub block that runs gh on this host', remote => openOnHost('github', remote)),
     );
@@ -389,6 +390,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
     showMenu($('widget-menu'), [
       actionRow('terminal', 'Open Terminal', () => openOnHost('terminal', remote)),
       actionRow('folder', 'Open Files', () => openOnHost('files', remote)),
+      actionRow('compare', 'Transfer Files', () => openTransfer(remote)),
       actionRow('branch', 'Open Git…', () => openOnHost('git', remote)),
       actionRow('pullRequest', 'Open GitHub…', () => openOnHost('github', remote)),
       actionRow('edit', 'Edit', () => { select(entry.id); details.querySelector('[name="ssh-host-name"]')?.focus(); }, 'F2'),
