@@ -34,13 +34,13 @@ function newTab() {
   return addTab();
 }
 
-// The sections of tiles, from the libraries as they are now. Each tile is [title, detail, icon, open].
+// The sections of tiles, from the libraries as they are now. Each tile is [title, detail, icon, open, color, main].
 function launchpadSections(tab) {
   const sections = [];
   sections.push(['Shells', 'shell', shownProfiles().map(([profile, name]) => {
     const directory = currentDirectory(tab, profile);
     const detail = [profile === settings.profile ? 'Default shell' : '', directory].filter(Boolean).join(' · ');
-    return [name, detail, profile, () => addTerminal(tab, undefined, { profile, directory })];
+    return [name, detail, profile, () => addTerminal(tab, undefined, { profile, directory }), undefined, profile === settings.profile];
   })]);
   sections.push(['SSH hosts', 'host', sshProfiles.map(entry =>
     [entry.name, sshAddress(entry), 'remote', () => addTerminal(tab, undefined, { remote: entry, profile: defaultShellProfile })])]);
@@ -66,9 +66,7 @@ function initializeLaunchpad({ tab, pane, signal }) {
   function render() {
     const head = uiElement('div', 'launchpad-head');
     const title = uiElement('h2');
-    const accent = uiElement('span', 'launchpad-accent');
-    accent.textContent = 'something';
-    title.append('Start ', accent);
+    title.textContent = 'Start something';
     const note = uiElement('p');
     note.textContent = 'Open a shell, a host, a project or a block here. Keys 1 to 9 open the first nine.';
     head.append(title, note);
@@ -79,14 +77,12 @@ function initializeLaunchpad({ tab, pane, signal }) {
       const label = uiElement('h3');
       label.textContent = heading;
       const grid = uiElement('div', 'launchpad-tiles');
-      grid.append(...tiles.map(([name, detail, symbol, open, color]) => {
+      grid.append(...tiles.map(([name, detail, symbol, open, color, main]) => {
         const tile = button('', () => open(), detail ? name + ' — ' + detail : name);
-        tile.className = 'launchpad-tile';
+        tile.className = main ? 'launchpad-tile primary' : 'launchpad-tile';
         delete tile.dataset.tooltip;
         tile.style.setProperty('--i', String(order));
         if (color) tile.dataset.color = color;
-        const mark = uiElement('span', 'launchpad-icon');
-        mark.append(icon(symbol));
         const text = uiElement('span', 'launchpad-text');
         const strong = uiElement('b');
         strong.textContent = name;
@@ -94,9 +90,11 @@ function initializeLaunchpad({ tab, pane, signal }) {
         if (detail) {
           const small = uiElement('small');
           small.textContent = detail;
+          // Paths, addresses and commands are mono; a sentence is not.
+          if (kind !== 'block' && detail !== 'Default shell') small.dataset.mono = '';
           text.append(small);
         }
-        tile.append(mark, text);
+        tile.append(icon(symbol), text);
         if (order < 9) {
           const key = uiElement('kbd');
           key.textContent = String(order + 1);
@@ -132,15 +130,6 @@ function initializeLaunchpad({ tab, pane, signal }) {
     if (!next) return;
     event.preventDefault();
     next.focus();
-  }, { signal });
-  // The light under the pointer on a tile is a Signal effect; Off sets nothing.
-  host.addEventListener('pointermove', event => {
-    if (settings.effects === 'off') return;
-    const tile = event.target.closest?.('.launchpad-tile');
-    if (!tile) return;
-    const box = tile.getBoundingClientRect();
-    tile.style.setProperty('--mx', Math.round(event.clientX - box.left) + 'px');
-    tile.style.setProperty('--my', Math.round(event.clientY - box.top) + 'px');
   }, { signal });
 
   render();

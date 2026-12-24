@@ -2,7 +2,7 @@
 
 ## Terminal: command cards, Find and header controls (2026-12-24)
 
-A slice of issue #106, on a branch from `main` without the launchpad and overview slice (#117).
+The fifth slice of issue #106.
 
 - `npm run check` (171 files) and `npm test` (473 passed, 5 skipped for other systems) on Windows 11. New tests: contrast of the Find result, the card labels, the sticky line and the card buttons in every theme; Run, Restart and Connect as shared, undimmed keys; the card of a shell that has ended. The test that keeps Signal styles behind Effects now covers every gated block, not only the first.
 - `npm run verify:terminal`, `verify:serial`, `verify:shortcuts` and `verify:sftp` passed. With three harnesses running at once, `verify:sftp` failed once and `verify:shortcuts` passed its checks but ended with exit code 127; both passed when run again.
@@ -11,6 +11,17 @@ A slice of issue #106, on a branch from `main` without the launchpad and overvie
 - Found and fixed on the way: after a shell ended, its last command kept the light of a running one; in a narrow block Restart covered the block's name; the accent icons in block titles, search fields and the Type in Several Blocks sheet were too pale in forced colours; "Choose at least two blocks." was shown in the colour of success.
 - Captures, looked at: `screenshots/terminal/`, with `-before` for four of them. The `terminal-*` pictures in `screenshots/ui/` still show the old look.
 - Not checked: Find over a real background image, macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
+## Launchpad and overview (2026-12-24)
+
+The fourth slice of issue #106: launchpad tiles and overview cards are shared keys.
+
+- `npm run check` (171 files) and the unit tests (474 passed, 5 skipped for other systems) on Windows 11. New tests: both screens take the shared key with and without Effects; text and icon contrast on them in every tone, theme and accent; only the default shell is a main tile.
+- In the running app with real keys: on the launchpad, arrows, Home, End, Enter and 2, with the new block taking the launchpad's place; in the overview, Ctrl+Shift+O with focus on the current card, Down into another workspace, Escape, and Enter on another tab's card. With reduced motion emulated, no tile is animated.
+- `npm run verify:shell` stops at its background video step, as on `main` (#115). Its overview steps come before that and passed; the steps after it did not run.
+- Found and fixed on the way: in forced colours the icons kept their pale theme colours, and focus did not show on the current tab's card.
+- Captures, looked at: `screenshots/launchpad-overview/`, with `-before` for four of them. They cover the three themes, pointer, focus, Effects Off, a 760 × 530 window, forced colours (emulated) and a background image. Older captures still show the old tiles and cards.
+- Not checked: the shorter entrance under Effects Subtle by eye, macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
 
 ## Settings, dialogs, menus and palette (2026-12-24)
 

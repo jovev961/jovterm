@@ -228,3 +228,42 @@ test('Cancel and Close in dialog footers are quiet, and Settings and the palette
   const glyphs = chrome.slice(0, chrome.indexOf('\n};'));
   for (const [, name] of html.matchAll(/<button data-settings="[^"]+"[^>]*><span data-icon="([^"]+)"/g)) assert.match(glyphs, new RegExp('\\n  ' + name + ': '), name);
 });
+
+test('launchpad tiles and overview cards take the shared key, with and without Effects', () => {
+  const rules = css.split(/\r?\n/).filter(line => /\.jira-preview-notice, \.launchpad\) button:not\(/.test(line));
+  assert.equal(rules.length, 2);
+  for (const rule of rules) assert.doesNotMatch(rule, /overview-card|launchpad-tile/);
+  assert.match(css, /#overview \.overview-card \{ --lit: var\(--swatch\);/);
+  assert.match(css, /\.launchpad button\.launchpad-tile \{ --lit: var\(--tone\);/);
+});
+
+test('launchpad tiles and overview cards read in every tone, at rest and under the light', () => {
+  const base = tokens(':root');
+  const names = [...css.matchAll(/^\[data-color="(\w+)"\]/gm)].map(match => match[1]);
+  for (const [name, own] of [['dark', {}], ['light', tokens(':root[data-theme="light"]')], ['midnight', tokens(':root[data-theme="midnight"]')]]) {
+    const theme = { ...base, ...own };
+    for (const accent of [theme.accent, theme.teal, theme.violet]) {
+      const used = { ...theme, accent };
+      const paint = token => color(`var(--${token})`, used);
+      const check = (text, fill, least, label) => {
+        const ratio = contrast(text, fill);
+        assert.ok(ratio >= least, `${name} ${accent} ${label}: ${ratio.toFixed(2)}`);
+      };
+      const tones = { accent: 'var(--accent)', teal: 'var(--teal)', violet: 'var(--violet)' };
+      for (const item of names) tones[item] = tokens(`[data-color="${item}"]`).swatch;
+      for (const [label, value] of Object.entries(tones)) {
+        const tone = color(value, used);
+        const lit = blend(tone, paint('cap-hover'), parseFloat(theme['cap-light']) / 100);
+        check(paint('fg'), lit, 4.5, label + ' text under the light');
+        check(tone, paint('cap'), 3, label + ' icon and current line');
+        check(tone, paint('surface'), 3, label + ' icon in a schematic');
+      }
+      check(paint('muted'), paint('cap'), 4.5, 'detail');
+      check(paint('accent'), paint('cap'), 4.5, 'running count');
+      check(paint('muted'), paint('surface'), 4.5, 'block in a schematic');
+      check(paint('fg'), blend(paint('accent'), paint('surface'), 0.14), 4.5, 'running block in a schematic');
+      check(paint('on-accent'), blend(paint('accent'), paint('fg'), 0.78), 4.5, 'default shell, pressed');
+      check(paint('danger'), paint('cap'), 3, 'failed edge');
+    }
+  }
+});
