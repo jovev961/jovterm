@@ -128,6 +128,42 @@ test('text on keys and wells keeps 4.5:1 in every theme and accent', () => {
   }
 });
 
+test('the Find result and the labels of the command cards keep 4.5:1, and their buttons 3:1, in every theme', () => {
+  const base = tokens(':root');
+  const share = name => {
+    const rule = css.slice(css.indexOf('    .terminal .command-' + name));
+    return parseFloat(/var\(--card-foreground\) ([\d.]+)%/.exec(rule)[1]) / 100;
+  };
+  const cap = parseFloat(/--card-cap: color-mix\(in srgb, var\(--card-foreground\) ([\d.]+)%/.exec(css)[1]) / 100;
+  for (const [name, own] of [['dark', {}], ['light', tokens(':root[data-theme="light"]')], ['midnight', tokens(':root[data-theme="midnight"]')]]) {
+    const theme = { ...base, ...own };
+    const paint = token => color(`var(--${token})`, theme);
+    const least = (text, fill, floor, label) => assert.ok(contrast(text, fill) >= floor, `${name} ${label}: ${contrast(text, fill).toFixed(2)}`);
+    for (const well of ['well', 'well-hover']) {
+      least(paint('muted'), paint(well), 4.5, 'match found');
+      least(paint('danger'), paint(well), 4.5, 'no matches');
+    }
+    const fill = amount => blend(paint('fg'), paint('bg'), amount);
+    for (const tone of ['ansi-green', 'ansi-red']) {
+      const status = blend(paint(tone), paint('fg'), 0.82);
+      least(status, paint('bg'), 4.5, tone + ' on the card');
+      least(status, fill(share('sticky {')), 4.5, tone + ' on the sticky line');
+      least(status, fill(share('sticky:hover')), 4.5, tone + ' on the sticky line, hovered');
+    }
+    least(paint('fg'), fill(cap), 3, 'card button');
+    least(paint('fg'), fill(share('tool:hover')), 3, 'card button, hovered');
+  }
+});
+
+test('Run, Restart and Connect are shared keys that stay bright beside dimmed header tools', () => {
+  assert.equal((css.match(/button\.pane-restart(?=\)? \{)/g) || []).length >= 2, true);
+  assert.match(css, /> \.pane-bar > \.pane-actions > :not\(\.pane-restart\) \{ opacity: \.45; \}/);
+  assert.doesNotMatch(css, /\.serial-block \.pane-restart/);
+  const html = read('src/renderer/index.html');
+  assert.doesNotMatch(html, /<input id="query"/);
+  assert.match(read('src/renderer/core/renderer.js'), /uiSearch\(\{ name: 'query'/);
+});
+
 test('a selected tab reads on its key, and every workspace and tab color shows on it and on the row', () => {
   const base = tokens(':root');
   const names = attribute => [...css.matchAll(new RegExp(`^\\[data-${attribute}="(\\w+)"\\]`, 'gm'))].map(match => match[1]);

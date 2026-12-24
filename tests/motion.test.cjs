@@ -177,7 +177,10 @@ test('every Signal style is behind the Effects setting', () => {
   const signal = css.slice(css.indexOf('/* Signal ('), css.indexOf('/* Command center and palette'));
   assert.ok(signal.length > 0 && signal.length < css.length);
   // Outside the gated blocks there are only tokens, registered properties, keyframes and the rows' positioning.
-  const outside = signal.replace(/@media \(forced-colors: none\) \{[\s\S]*?\n\}\r?\n/, '');
+  const outside = signal.replace(/@media \(forced-colors: none\) \{[\s\S]*?\n\}\r?\n/g, block => {
+    assert.match(block, /:root:not\(\[data-fx="off"\]\)|:root\[data-fx=/);
+    return '';
+  });
   assert.doesNotMatch(outside, /\.pane|\.tab-label|body|\.titlebar/);
   assert.match(signal, /:root:not\(\[data-fx="off"\]\)/);
 });

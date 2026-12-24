@@ -588,6 +588,10 @@ function layoutHeader(bar) {
   more.setAttribute('data-needed', '');
   const moreWidth = more.offsetWidth + 1;
   let excess = bar.scrollWidth - bar.clientWidth;
+  // Run, Restart or Connect needs room too. The title gives way without the bar overflowing, so its name and
+  // state would end up under the buttons.
+  const title = bar.querySelector('.pane-restart:not([hidden])') && bar.querySelector('.pane-title');
+  if (title) excess = Math.max(excess, 0) + Math.max(0, title.scrollWidth - title.clientWidth);
   if (!bar.clientWidth || excess - moreWidth <= 0) {
     more.removeAttribute('data-needed');
     return;
@@ -1971,7 +1975,7 @@ function initChrome() {
     while (walker.nextNode()) walker.currentNode.nodeValue = shortcutLabel(walker.currentNode.nodeValue.replace('Ctrl+click', '⌘-click'));
   }
   loadShellProfiles();
-  for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
+  for (const node of document.querySelectorAll('[data-icon]:not(:has(> .icon))')) node.prepend(icon(node.dataset.icon));
   for (const node of document.querySelectorAll('button[data-icon][title]')) enableTooltip(node);
   initTooltips();
   $('commands').onclick = () => openPalette();

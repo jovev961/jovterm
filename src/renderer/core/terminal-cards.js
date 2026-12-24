@@ -8,9 +8,10 @@ const cardPrompt = '❯';
 // In the page terminal-marks.js is loaded first and shares its globals; the tests load it as a module.
 const cardTime = typeof module === 'undefined' ? formatDuration : require('./terminal-marks').formatDuration;
 
-// { state, text } of a command: running, ok, fail, or done when the shell reported no exit code.
-function cardStatus(command) {
-  if (command.duration === undefined) return { state: 'running', text: '' };
+// { state, text } of a command: running, ok, fail, or done when the shell reported no exit code. Nothing runs in
+// a shell that has ended (`live` false), so its last command is done too.
+function cardStatus(command, live = true) {
+  if (command.duration === undefined) return { state: live ? 'running' : 'done', text: '' };
   const time = cardTime(command.duration);
   if (command.exit === undefined) return { state: 'done', text: time };
   return command.exit === 0 ? { state: 'ok', text: time } : { state: 'fail', text: ['exit ' + command.exit, time].filter(Boolean).join(' · ') };
@@ -48,8 +49,8 @@ function stickyCard(cards, top, base) {
   return card && top < base && card.first < top && card.last > top ? card : undefined;
 }
 
-// `hooks`: enabled(), quiet() (no sticky line, while Find is open), ready(command), copy(command),
-// put(command).
+// `hooks`: enabled(), quiet() (no sticky line, while Find is open), live() (the shell has not
+// ended), ready(command), copy(command), put(command).
 function createCommandCards(term, marks, hooks) {
   const screen = term.element.querySelector('.xterm-screen');
   const layer = uiElement('div', 'command-cards');
@@ -158,7 +159,7 @@ function createCommandCards(term, marks, hooks) {
       const { node, head, put } = item;
       const from = Math.max(first, top);
       const to = Math.min(last, top + term.rows - 1);
-      const status = cardStatus(command);
+      const status = cardStatus(command, hooks.live());
       set(item, 'top', (from - top) * cell.height, value => { node.style.top = value + 'px'; });
       set(item, 'height', (to - from + 1) * cell.height, value => { node.style.height = value + 'px'; });
       set(item, 'row', cell.height, value => { head.style.height = value + 'px'; });
@@ -182,7 +183,7 @@ function createCommandCards(term, marks, hooks) {
       stuck = undefined;
       return;
     }
-    const status = cardStatus(card.command);
+    const status = cardStatus(card.command, hooks.live());
     if (stuck?.command !== card.command || stuck.state !== status.state) {
       const text = uiElement('span', 'command-sticky-text', card.command.text || '');
       const state = uiElement('span', 'command-status');

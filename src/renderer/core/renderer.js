@@ -833,6 +833,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
   session.cards = createCommandCards(term, session.marks, {
     enabled: () => settings.effects !== 'off',
     quiet: () => searchSession === session,
+    live: () => ['running', 'Starting'].includes(session.state),
     ready: command => canPutAtPrompt(session, command),
     copy: command => copyCommand(session, command),
     put: command => putAtPrompt(session, command),
@@ -1379,6 +1380,7 @@ function find(next, incremental = false) {
   if (searchSession !== session) searchSession?.search?.clearDecorations();
   searchSession = session;
   const query = $('query').value;
+  $('find-result').removeAttribute('data-none');
   if (!session || !query) {
     session?.search?.clearDecorations();
     $('find-result').textContent = session ? '' : 'Focus a terminal pane';
@@ -1391,6 +1393,7 @@ function find(next, incremental = false) {
   const options = { incremental };
   const found = next ? session.search.findNext(query, options) : session.search.findPrevious(query, options);
   $('find-result').textContent = found ? 'Match found' : 'No matches';
+  $('find-result').toggleAttribute('data-none', !found);
 }
 
 function showFind() {
@@ -1530,6 +1533,15 @@ function readSsh() {
 }
 
 $('find').onclick = showFind;
+// Find is the shared search field, with the result at its end.
+const findField = uiSearch({ name: 'query', label: 'Find in active terminal', placeholder: 'Find in active terminal…' });
+findField.input.id = 'query';
+findField.input.maxLength = 256;
+const findResult = uiElement('span');
+findResult.id = 'find-result';
+findResult.setAttribute('role', 'status');
+findField.lastElementChild.before(findResult);
+$('find-bar').prepend(findField);
 $('query').oninput = () => find(true, true);
 $('find-prev').onclick = () => find(false);
 $('find-close').onclick = hideFind;

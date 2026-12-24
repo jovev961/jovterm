@@ -1,5 +1,17 @@
 # JovTerm verification
 
+## Terminal: command cards, Find and header controls (2026-12-24)
+
+A slice of issue #106, on a branch from `main` without the launchpad and overview slice (#117).
+
+- `npm run check` (171 files) and `npm test` (473 passed, 5 skipped for other systems) on Windows 11. New tests: contrast of the Find result, the card labels, the sticky line and the card buttons in every theme; Run, Restart and Connect as shared, undimmed keys; the card of a shell that has ended. The test that keeps Signal styles behind Effects now covers every gated block, not only the first.
+- `npm run verify:terminal`, `verify:serial`, `verify:shortcuts` and `verify:sftp` passed. With three harnesses running at once, `verify:sftp` failed once and `verify:shortcuts` passed its checks but ended with exit code 127; both passed when run again.
+- With real keys: Tab through Find (field, Clear Search, Previous, Next, Close), and Escape, which closes it and returns the focus to the terminal. Clear Search keeps the focus in the field.
+- Effects Full, Subtle and Off, reduced motion and forced colours (both emulated), and a 620 × 560 window.
+- Found and fixed on the way: after a shell ended, its last command kept the light of a running one; in a narrow block Restart covered the block's name; the accent icons in block titles, search fields and the Type in Several Blocks sheet were too pale in forced colours; "Choose at least two blocks." was shown in the colour of success.
+- Captures, looked at: `screenshots/terminal/`, with `-before` for four of them. The `terminal-*` pictures in `screenshots/ui/` still show the old look.
+- Not checked: Find over a real background image, macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## Settings, dialogs, menus and palette (2026-12-24)
 
 The third slice of issue #106. It also adds the quiet button for Cancel and Close, which the first slice had left out of the draft's controls.

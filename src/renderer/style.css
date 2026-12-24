@@ -247,9 +247,12 @@ button .icon { pointer-events: none; }
 .terminal .command-mark > button::before { content: ''; display: block; width: 2px; height: 70%; margin: 15% auto 0; border-radius: 1px; background: var(--muted); opacity: .55; }
 .terminal .command-mark[data-failed] > button::before { background: var(--danger); opacity: 1; }
 .terminal .command-mark > button:hover::before { width: 4px; opacity: 1; }
-#find-bar { display: flex; align-items: center; gap: var(--s1); margin: 0 0 var(--gap) var(--gap); padding: var(--s1) var(--s2); background: var(--panel); border: 1px solid var(--edge); border-radius: var(--block-radius); color: var(--muted); }
-#query { width: min(48%, 260px); min-width: 80px; }
-#find-result { flex: 1; padding-inline: var(--s1); font-size: var(--text-meta); }
+/* Find: the shared search field on the backdrop, with the result inside it and the arrows beside it. */
+#find-bar { flex: none; display: flex; align-items: center; gap: 2px; height: 38px; margin: 0 var(--s1) var(--gap) var(--gap); color: var(--muted); }
+#find-bar > .pane-search { flex: 0 1 480px; max-width: none; height: 30px; margin-inline: 0 var(--s1); font-size: var(--text-ui); }
+#find-result { flex: none; max-width: 45%; padding-inline: var(--s2) var(--s1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); }
+#find-result[data-none] { color: var(--danger); }
+#find-close { margin-inline-start: auto; }
 #status-bar { height: var(--status-height); display: flex; align-items: center; gap: var(--s2); flex: none; padding: 0 var(--s4) 0 var(--s3); background: var(--chrome); color: var(--muted); font: var(--text-meta)/1 var(--ui); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #session-status { display: flex; align-items: center; min-width: 0; gap: 6px; color: var(--fg); }
 #session-status .icon { color: var(--accent); width: 13px; height: 13px; }
@@ -283,7 +286,7 @@ dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min
 
 /* Plain keys: every labelled action button of a dialog or a widget. Rows, tiles and tabs that happen to be
    buttons are left out. The foot is a shadow, so a key takes no more room than its box. */
-:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .ui-segmented) > button) {
+:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.pane-restart {
   --lit: var(--accent); padding: 4px 13px; border: 0; border-radius: 7px; background-color: var(--cap); color: var(--fg); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot);
   &:hover:not(:disabled) { background-color: var(--cap-hover); }
@@ -358,7 +361,7 @@ dialog.sheet.compact { width: min(380px, calc(100vw - 32px)); }
 dialog.sheet.paste { width: min(620px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 48px)); }
 .paste .sheet-fields { gap: var(--s2); }
 .paste .sheet-foot .form-status:not([data-error]) { color: var(--muted); }
-.paste-lines { margin: 0; padding: var(--s2) 0; max-height: 320px; overflow: auto; border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); font: var(--text-meta)/1.5 var(--mono); tab-size: 4; white-space: pre; }
+.paste-lines { margin: 0; padding: var(--s2) 0; max-height: 320px; overflow: auto; border: 1px solid var(--well-edge); border-radius: 7px; background: var(--well); box-shadow: var(--well-shade); font: var(--text-meta)/1.5 var(--mono); tab-size: 4; white-space: pre; }
 .paste-lines:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .paste-line { display: grid; grid-template-columns: 4ch max-content; gap: var(--s3); padding-inline: var(--s2) var(--s3); }
 .paste-number { color: var(--muted); text-align: end; user-select: none; font-variant-numeric: tabular-nums; }
@@ -548,10 +551,12 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .pane[data-broadcast] > .pane-bar { box-shadow: inset 0 2px 0 var(--accent); }
 .pane[data-broadcast] .broadcast-tool { color: var(--accent); }
 dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(520px, calc(100vh - 48px)); }
-.broadcast-list { display: grid; gap: 2px; }
-.broadcast-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: var(--s2); padding: 6px var(--s2); border-radius: var(--radius); color: var(--fg); cursor: pointer; }
+.broadcast-list { display: grid; gap: 6px; }
+.broadcast-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: var(--s2); padding: 7px var(--s3); border-radius: 7px; color: var(--fg); cursor: pointer; }
 .broadcast-row:hover { background: var(--hover); }
-.broadcast-row:has(input:focus-visible) { outline: 1px solid var(--accent); }
+.broadcast-row:has(input:checked) { background: var(--cap); box-shadow: var(--key-on); }
+.broadcast-row:has(input:checked):hover { background: var(--cap-hover); }
+.broadcast-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .broadcast-row input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
 .broadcast-row input:focus-visible { outline: none; }
 .broadcast-row > .icon { width: 14px; height: 14px; color: var(--muted); }
@@ -559,6 +564,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .broadcast-name { display: grid; gap: 1px; min-width: 0; }
 .broadcast-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .broadcast-name small { color: var(--muted); font: var(--text-section)/1.3 var(--mono); }
+.broadcast .sheet-foot .form-status { color: var(--muted); }
 .broadcast-state { color: var(--muted); font-size: var(--text-section); }
 #chrome-tooltip { inset: auto; position: fixed; margin: 0; padding: 5px var(--s2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow); font: var(--text-meta)/1.3 var(--ui); pointer-events: none; max-width: calc(100vw - 16px); overflow-wrap: anywhere; }
 /* Only the item list scrolls; search, palette and settings stay pinned below it. The list fades at an edge
@@ -614,6 +620,8 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .pane-actions [data-overflow] { display: none !important; }
 .pane-actions > .pane-more:not([data-needed]) { display: none; }
 .pane-tools[data-collapsed] { margin-inline-end: 0; padding-inline-end: 0; border-inline-end: 0; }
+/* Run, Restart and Connect: a key as high as the tabs of a header, so its foot stays inside the bar. */
+.pane-bar button.pane-restart { min-height: 22px; margin-inline-end: var(--s1); padding: 0 10px; font-size: var(--text-meta); }
 .pane-bar button[data-icon] { min-width: var(--control-height); color: var(--muted); }
 .pane-bar button[data-icon]:hover:not(:disabled) { color: var(--fg); }
 .pane-bar button:is([aria-pressed="true"], [aria-expanded="true"]):not(:where(.ui-segmented > button)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
@@ -961,7 +969,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 #backdrop::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--chrome) var(--backdrop-dim), transparent); }
 :root[data-backdrop] body { background: transparent; }
 :root[data-backdrop] .page, :root[data-backdrop] .page:not([data-background]) { background: color-mix(in srgb, var(--tint, transparent) 20%, transparent); }
-:root[data-backdrop] :is(.widget-bar, #status-bar, .tab-strip) { background: color-mix(in srgb, var(--chrome) 62%, transparent); }
+:root[data-backdrop] :is(.widget-bar, #status-bar, .tab-strip, #find-bar) { background: color-mix(in srgb, var(--chrome) 62%, transparent); }
 :root[data-backdrop] { --theme-bg: var(--bg); --pane-fill: color-mix(in srgb, var(--bg) var(--pane-alpha), transparent); }
 :root[data-backdrop] .pane { --bg: transparent; --panel: color-mix(in srgb, var(--fg) 4%, transparent); background: var(--pane-fill); }
 :root[data-backdrop][data-blur] .pane { backdrop-filter: blur(18px) saturate(1.15); }
@@ -2251,7 +2259,6 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .serial-controls select { flex: 0 1 auto; min-width: 0; height: 22px; font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 .serial-block .serial-port { max-width: 200px; }
 .serial-block .serial-baud { max-width: 96px; }
-.serial-block .pane-restart { padding-inline: var(--s2); font-size: var(--text-meta); }
 .serial-widget { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-size: var(--text-meta); }
 .serial-widget [hidden] { display: none !important; }
 .serial-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -2340,7 +2347,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
   :root:not([data-fx="off"]) {
     --gap: 7px; --block-radius: 10px;
     .pane { --glow: 0 0 0 0 transparent; box-shadow: var(--block-shadow), var(--glow); }
-    .pane:not(.active, :hover, :focus-within) > .pane-bar > .pane-actions { opacity: .45; }
+    .pane:not(.active, :hover, :focus-within) > .pane-bar > .pane-actions > :not(.pane-restart) { opacity: .45; }
     /* One pill per tab row, placed by motion.js behind the selected item; the item's own fill steps aside. */
     :is(#space-tabs, #tabs)::before { content: ""; position: absolute; left: 0; top: 50%; width: var(--pill-w, 0); height: 28px; margin-top: -14px; translate: var(--pill-x, 0) 0; border-radius: 7px; pointer-events: none; background: var(--cap); box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), inset 0 -2px var(--pill-rule, var(--accent)), 0 1px 3px #0004; }
     :is(.space-tab, .tab-label):has([aria-selected="true"])::before { background: transparent; box-shadow: none; }
@@ -2371,7 +2378,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
     :root:not([data-fx="off"]) {
       .pane { transition: border-color 200ms, box-shadow 300ms; }
       .pane::before { transition: opacity 300ms; }
-      .pane-actions { transition: opacity 160ms; }
+      .pane-actions > :not(.pane-restart) { transition: opacity 160ms; }
       :is(#space-tabs, #tabs)[data-pill]::before { transition: translate 450ms var(--spring), width 450ms var(--spring); }
       .pane:is([data-run="ok"], [data-run="fail"])::before { animation: run-end 1800ms var(--out) both; }
       .tab-label[data-run="running"] > [role="tab"]::after { animation: run-spin 800ms linear infinite; }
@@ -2388,7 +2395,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 /* Controls: the light under the pointer, the glow of a pressed key and the sliding tab. */
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.danger) {
+    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.danger, button.pane-restart) {
       background-image: radial-gradient(var(--spread) calc(var(--spread) * .55) at var(--px, 50%) 100%, color-mix(in srgb, var(--lit) var(--cap-light), transparent), transparent);
       &:hover:not(:disabled, [aria-pressed="true"]) { --spread: 74px; box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--lit), 0 8px 20px -6px color-mix(in srgb, var(--lit) 70%, transparent); }
       &:active:not(:disabled) { --spread: 230px; translate: 0 2px; box-shadow: inset 0 1px 3px #0006, 0 2px 14px -2px color-mix(in srgb, var(--lit) 80%, transparent); }
@@ -2559,7 +2566,7 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   .widget-bar li button { border-inline-width: 1px; }
   .widget-bar li button span { max-width: none; overflow: visible; }
   /* Icons keep their own color in forced colours, so give them the system's. */
-  :is(.space-tab, .tab-label, .widget-bar li button[data-open], .settings-nav button) .icon { color: ButtonText !important; }
+  :is(.space-tab, .tab-label, .widget-bar li button[data-open], .settings-nav button, .pane-title, .pane-search > label, .broadcast-row) .icon { color: ButtonText !important; }
   .widget-bar li button[data-open] { border: 2px solid Highlight; }
   :is(.connection-chip, .zoom-chip, .git-repo, .git-branch), #broadcast-status { border: 1px solid ButtonText; }
 }
@@ -2672,19 +2679,24 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
     .command-card:not([data-open], [data-state="running"]) { box-shadow: inset 0 -1px color-mix(in srgb, var(--card-foreground) 10%, transparent); }
     .command-card[data-state="fail"] { background: color-mix(in srgb, var(--card-danger) 6%, transparent); }
     .command-card::before { content: ""; position: absolute; left: -7px; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--card-tone); opacity: .75; }
-    .command-card:is([data-state="running"], [data-state="fail"])::before { opacity: 1; box-shadow: 0 0 8px color-mix(in srgb, var(--card-tone) 60%, transparent); }
-    .command-head { position: absolute; top: 0; right: var(--s3); display: flex; align-items: center; gap: 2px; }
+    .command-card:is([data-state="running"], [data-state="fail"], [data-hover])::before { opacity: 1; }
+    /* Light is for a command that is working; a failed one keeps its colour without the glow. */
+    .command-card[data-state="running"]::before { box-shadow: 0 0 8px color-mix(in srgb, var(--card-tone) 60%, transparent); }
+    .command-head { position: absolute; top: 0; right: var(--s3); display: flex; align-items: center; gap: 4px; }
     .command-head[hidden] { display: none; }
     .command-status { display: inline-flex; align-items: center; gap: var(--s1); margin-left: var(--s1); color: color-mix(in srgb, var(--card-tone) 82%, var(--card-foreground)); white-space: nowrap; }
     .command-status .icon { width: 12px; height: 12px; stroke-width: 2.2; }
-    .terminal .command-tool { width: 22px; height: 18px; min-height: 0; display: none; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: color-mix(in srgb, var(--card-foreground) 75%, transparent); pointer-events: auto; cursor: pointer; }
+    /* The card's buttons are small keys in the terminal's own colours, no higher than a row, so they cover no text. */
+    .command-cards { --card-cap: color-mix(in srgb, var(--card-foreground) 15%, var(--card-background)); --card-foot: color-mix(in srgb, var(--card-foreground) 34%, var(--card-background)); }
+    .terminal .command-tool { width: 21px; height: min(17px, 100%); min-height: 0; display: none; place-items: center; padding: 0; border: 0; border-radius: 5px; background: var(--card-cap); box-shadow: inset 0 -1px var(--card-foot); color: var(--card-foreground); pointer-events: auto; cursor: pointer; }
     .terminal .command-card[data-hover] .command-tool { display: grid; }
-    .terminal .command-tool:hover:not(:disabled) { background: color-mix(in srgb, var(--card-foreground) 14%, transparent); color: var(--card-foreground); }
-    .terminal .command-tool:disabled { opacity: .4; cursor: default; }
+    .terminal .command-tool:hover:not(:disabled) { background: color-mix(in srgb, var(--card-foreground) 24%, var(--card-background)); box-shadow: inset 0 -2px var(--accent); }
+    .terminal .command-tool:active:not(:disabled) { background: var(--card-cap); box-shadow: inset 0 1px 3px #0006; }
+    .terminal .command-tool:disabled { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--card-foreground) 18%, transparent); color: color-mix(in srgb, var(--card-foreground) 45%, transparent); cursor: default; }
     .command-tool .icon { width: 13px; height: 13px; }
-    .terminal .command-sticky { position: absolute; inset: 0 0 auto; z-index: 1; min-height: 0; display: flex; align-items: center; gap: 1ch; padding: 0 var(--s3) 0 0; border: 0; border-radius: 0; background: color-mix(in srgb, var(--card-tone) 9%, var(--card-background)); box-shadow: 0 1px color-mix(in srgb, var(--card-foreground) 14%, transparent), 0 6px 10px -6px #0008; color: var(--card-foreground); line-height: 1; text-align: left; pointer-events: auto; cursor: pointer; }
+    .terminal .command-sticky { position: absolute; inset: 0 0 auto; z-index: 1; min-height: 0; display: flex; align-items: center; gap: 1ch; padding: 0 var(--s3) 0 0; border: 0; border-radius: 0 0 6px 6px; background: color-mix(in srgb, var(--card-foreground) 10%, var(--card-background)); box-shadow: 0 1px var(--card-foot), 0 6px 10px -6px #0008; color: var(--card-foreground); line-height: 1; text-align: left; pointer-events: auto; cursor: pointer; }
     .terminal .command-sticky[hidden] { display: none; }
-    .terminal .command-sticky:hover { background: color-mix(in srgb, var(--card-tone) 18%, var(--card-background)); }
+    .terminal .command-sticky:hover { background: color-mix(in srgb, var(--card-foreground) 16%, var(--card-background)); }
     .command-sigil { flex: none; color: var(--card-tone); }
     .command-sticky-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; line-height: 1.2; }
     .command-sticky .command-status { flex: none; font: var(--text-section)/1 var(--ui); }

@@ -15,6 +15,9 @@ test('a card reports running, passed, failed or just finished', () => {
   assert.deepEqual(cardStatus({ duration: 2600, exit: 1 }), { state: 'fail', text: 'exit 1 · 2.6 s' });
   assert.deepEqual(cardStatus({ duration: 2600, exit: -1073741510 }), { state: 'fail', text: 'exit -1073741510 · 2.6 s' });
   assert.deepEqual(cardStatus({ duration: 400 }), { state: 'done', text: '0.4 s' });
+  // Nothing runs in a shell that has ended.
+  assert.deepEqual(cardStatus({}, false), { state: 'done', text: '' });
+  assert.equal(cardStatus({ duration: 400, exit: 1 }, false).state, 'fail');
 });
 
 test('only one line without control characters may go to the prompt', () => {
@@ -95,7 +98,7 @@ test('the overlay draws the cards in view, keeps off text, and is released on di
   let quiet = false;
   const put = [];
   const marks = { commands: () => commands.slice(), current: () => running, range };
-  const cards = createCommandCards(term, marks, { enabled: () => enabled, quiet: () => quiet, ready: item => item !== commands[1], copy() {}, put: item => put.push(item) });
+  const cards = createCommandCards(term, marks, { enabled: () => enabled, quiet: () => quiet, live: () => true, ready: item => item !== commands[1], copy() {}, put: item => put.push(item) });
   const [layer] = screen.children;
   const [sticky] = layer.children;
   const drawn = () => layer.children.slice(1);
