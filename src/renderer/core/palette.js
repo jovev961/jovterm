@@ -37,18 +37,21 @@ function markMatches(node, text, words) {
   if (at < text.length) node.append(text.slice(at));
 }
 
+// The buttons are made once and then only marked, so the shared tab key can slide between them.
 function renderPaletteScopes(current, choose) {
-  $('palette-scopes').replaceChildren(...paletteScopes.map(([mode, label]) => {
+  const track = $('palette-scopes');
+  if (!track.childElementCount) track.append(...paletteScopes.map(([mode, label]) => {
     const node = document.createElement('button');
     node.type = 'button';
     node.textContent = label;
     node.tabIndex = -1;
-    node.setAttribute('aria-pressed', String(mode === current));
+    node.dataset.scope = mode;
     // Clicking a scope keeps the caret in the search field.
     node.onmousedown = event => event.preventDefault();
     node.onclick = () => choose(mode);
     return node;
   }));
+  for (const node of track.children) node.setAttribute('aria-pressed', String(node.dataset.scope === current));
 }
 
 // The scope after (or before) `current`, for Tab and Shift+Tab in the search field.

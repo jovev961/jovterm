@@ -19,6 +19,10 @@ const glyphs = {
   image: '<rect x="3" y="4" width="14" height="12" rx="1.5"/><circle cx="7.5" cy="8" r="1.2"/><path d="m4 14 4-3 3 2 3-4 3 4"/>',
   back: '<path d="m12 5-5 5 5 5"/>',
   laptop: '<rect x="4" y="5" width="12" height="8" rx="1"/><path d="M2 15.5h16"/>',
+  palette: '<path d="M10 3a7 7 0 1 0 0 14c1.3 0 1.7-.9 1.3-1.8-.5-1.2.2-2.2 1.5-2.2H15a2 2 0 0 0 2-2c0-4.5-3-8-7-8Z"/><path d="M6.5 10h.1m1.9-3.5h.1m3.9 0h.1"/>',
+  keyboard: '<rect x="2.5" y="5" width="15" height="10" rx="2"/><path d="M5.5 8h.1m2.9 0h.1m2.9 0h.1m2.9 0h.1M7 12h6"/>',
+  shield: '<path d="m10 3 6 2v5c0 3.5-2.5 6-6 7-3.5-1-6-3.5-6-7V5l6-2Z"/><path d="m7.5 10 1.8 1.8 3.2-3.5"/>',
+  info: '<circle cx="10" cy="10" r="7"/><path d="M10 9.5V13m0-6h.1"/>',
   phone: '<rect x="6" y="2.5" width="8" height="15" rx="2"/><path d="M9 15h2"/>',
   eye: '<path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/>',
   eyeOff: '<path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5ZM4 16 16 4"/>',
@@ -464,7 +468,7 @@ function showSegmentedMenu(element, anchor) {
   const rows = [...element.children].map(node => {
     const on = node.getAttribute('aria-pressed') === 'true';
     const row = actionRow('check', node.textContent.trim() || node.getAttribute('aria-label') || node.dataset.tooltip || '', () => node.click());
-    if (!on) row.querySelector('.icon').style.visibility = 'hidden';
+    row.querySelector('.icon').remove();
     if (on) row.setAttribute('aria-current', 'true');
     return row;
   });
