@@ -144,6 +144,7 @@ function showNextSshPrompt() {
     fields.append(caption);
   }
   const cancel = button('Cancel', () => dialog.close());
+  cancel.className = 'quiet';
   const submit = uiElement('button', 'primary', confirmHost ? 'Trust Host' : 'Continue');
   submit.type = 'submit';
   const foot = uiElement('footer', 'sheet-foot');
@@ -235,7 +236,9 @@ function fileDialog({ title, description, label, action, value = '' }) {
   const submit = uiElement('button', 'primary', action);
   submit.type = 'submit';
   const foot = uiElement('footer', 'sheet-foot');
-  foot.append(status, button('Close', () => dialog.close()), submit);
+  const close = button('Close', () => dialog.close());
+  close.className = 'quiet';
+  foot.append(status, close, submit);
   form.append(head, fields, foot);
   dialog.append(form);
   document.body.append(dialog);

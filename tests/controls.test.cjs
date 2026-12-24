@@ -116,6 +116,14 @@ test('text on keys and wells keeps 4.5:1 in every theme and accent', () => {
       check(paint('muted'), paint('well'), 'placeholder');
       check(paint('muted'), paint('well-hover'), 'placeholder, hovered');
       check(paint('fg'), paint('well'), 'field text');
+      check(paint('muted'), paint('cap'), 'detail on a selected row');
+      check(paint('muted'), paint('side'), 'Settings category');
+      check(paint('fg'), blend(paint('fg'), paint('surface'), 0.15), 'quiet button, pressed');
+      for (const share of [0.17, 0.26]) {
+        const row = blend(paint('accent'), paint('surface'), share);
+        check(paint('fg'), row, 'current choice in a menu');
+        check(blend(paint('fg'), paint('muted'), 0.55), row, 'detail of the current choice in a menu');
+      }
     }
   }
 });
@@ -169,4 +177,18 @@ test('the caption strip dims with every open dialog and stays readable', () => {
   // Half of white over black, and a scrim that cannot be read leaves the strip as it is.
   assert.deepEqual(captions({ chrome: '#000000', fg: '#ffffff', scrim: '#ffffff80', depth: 1 }), ['#808080', '#ffffff']);
   assert.deepEqual(captions({ chrome: '#000000', fg: '#ffffff', scrim: 'none', depth: 1 }), ['#000000', '#ffffff']);
+});
+
+test('Cancel and Close in dialog footers are quiet, and Settings and the palette scopes share the tab key', () => {
+  const html = read('src/renderer/index.html');
+  const footers = [...html.matchAll(/<footer class="sheet-foot">[\s\S]*?<\/footer>/g)].map(match => match[0]);
+  assert.ok(footers.length > 8);
+  for (const footer of footers) {
+    for (const [node, label] of footer.matchAll(/<button[^>]*>(Close|Cancel)<\/button>/g)) assert.match(node, /class="quiet"/, label);
+    assert.ok((footer.match(/class="primary"/g) || []).length <= 1, 'one main button');
+  }
+  assert.match(html, /id="palette-scopes" class="palette-scopes ui-segmented"/);
+  assert.match(css, /\.ui-segmented::before, \.settings-nav::before \{[^}]*anchor\(top\)/);
+  const glyphs = chrome.slice(0, chrome.indexOf('\n};'));
+  for (const [, name] of html.matchAll(/<button data-settings="[^"]+"[^>]*><span data-icon="([^"]+)"/g)) assert.match(glyphs, new RegExp('\\n  ' + name + ': '), name);
 });

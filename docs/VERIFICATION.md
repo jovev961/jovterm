@@ -1,5 +1,17 @@
 # JovTerm verification
 
+## Settings, dialogs, menus and palette (2026-12-24)
+
+The third slice of issue #106. It also adds the quiet button for Cancel and Close, which the first slice had left out of the draft's controls.
+
+- `npm run check` (171 files) and `npm test` (471 passed, 5 skipped for other systems) on Windows 11. New tests: contrast of details on a selected row, Settings categories, a pressed quiet button and a menu's current choice in every theme and accent; quiet Cancel and Close in every dialog footer in `index.html`; one shared sliding key for Settings and the palette scopes.
+- `npm run verify:shortcuts`, `verify:ssh-hosts`, `verify:git`, `verify:github` and `verify:docker` passed. `npm run verify:shell` stops at its background video step, as on `main` (#115); the steps after it did not run.
+- With real keys at 760 × 530: Tab and Shift+Tab through Settings (the pinned title and Close never cover the focused control), Escape back to the control that opened it, Tab and Shift+Tab through the palette scopes with the focus in the search field, and arrows and Escape in a tab menu.
+- Effects Full, Subtle and Off, reduced motion and forced colours (both emulated), and a 760 × 530 window.
+- Found and fixed on the way: a path beside a menu's current choice fell to 3.6:1 under the pointer, and the chosen Settings category's icon was too pale in forced colours.
+- Captures, looked at: `screenshots/sheets/`, with `-before` for four of them. Push Commits shows sample commits. Other reference captures still show the old dialogs.
+- Not checked: macOS and Linux in the running app (including the macOS-only Permissions page), a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## Window frame (2026-12-23)
 
 The second slice of issue #106: workspace and tab rows, command center, activity island, header chips, widget bar and status bar. It also dims the native caption buttons behind dialogs (#111) and gives the Git views their room in a narrow header (#113).
