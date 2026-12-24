@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## Launchpad and overview (2026-12-24)
+
+The fourth slice of issue #106: launchpad tiles and overview cards are shared keys.
+
+- `npm run check` (171 files) and the unit tests (474 passed, 5 skipped for other systems) on Windows 11. New tests: both screens take the shared key with and without Effects; text and icon contrast on them in every tone, theme and accent; only the default shell is a main tile.
+- In the running app with real keys: on the launchpad, arrows, Home, End, Enter and 2, with the new block taking the launchpad's place; in the overview, Ctrl+Shift+O with focus on the current card, Down into another workspace, Escape, and Enter on another tab's card. With reduced motion emulated, no tile is animated.
+- `npm run verify:shell` stops at its background video step, as on `main` (#115). Its overview steps come before that and passed; the steps after it did not run.
+- Found and fixed on the way: in forced colours the icons kept their pale theme colours, and focus did not show on the current tab's card.
+- Captures, looked at: `screenshots/launchpad-overview/`, with `-before` for four of them. They cover the three themes, pointer, focus, Effects Off, a 760 × 530 window, forced colours (emulated) and a background image. Older captures still show the old tiles and cards.
+- Not checked: the shorter entrance under Effects Subtle by eye, macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## Settings, dialogs, menus and palette (2026-12-24)
 
 The third slice of issue #106. It also adds the quiet button for Cancel and Close, which the first slice had left out of the draft's controls.

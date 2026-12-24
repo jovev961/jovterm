@@ -281,9 +281,9 @@ input.mono, textarea.mono { font: var(--text-meta)/1.5 var(--mono); }
 }
 dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min-height: 30px; }
 
-/* Plain keys: every labelled action button of a dialog or a widget. Rows, tiles and tabs that happen to be
-   buttons are left out. The foot is a shadow, so a key takes no more room than its box. */
-:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .ui-segmented) > button) {
+/* Plain keys: every labelled action button of a dialog or a widget, launchpad tiles and overview cards. Rows
+   and tabs that happen to be buttons are left out. The foot is a shadow, so a key takes no more room than its box. */
+:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button) {
   --lit: var(--accent); padding: 4px 13px; border: 0; border-radius: 7px; background-color: var(--cap); color: var(--fg); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot);
   &:hover:not(:disabled) { background-color: var(--cap-hover); }
@@ -2388,7 +2388,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 /* Controls: the light under the pointer, the glow of a pressed key and the sliding tab. */
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .overview-card, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.danger) {
+    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.danger) {
       background-image: radial-gradient(var(--spread) calc(var(--spread) * .55) at var(--px, 50%) 100%, color-mix(in srgb, var(--lit) var(--cap-light), transparent), transparent);
       &:hover:not(:disabled, [aria-pressed="true"]) { --spread: 74px; box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--lit), 0 8px 20px -6px color-mix(in srgb, var(--lit) 70%, transparent); }
       &:active:not(:disabled) { --spread: 230px; translate: 0 2px; box-shadow: inset 0 1px 3px #0006, 0 2px 14px -2px color-mix(in srgb, var(--lit) 80%, transparent); }
@@ -2499,50 +2499,53 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @keyframes toast-in { from { opacity: 0; translate: 40px 0; scale: .96; } }
 @keyframes toast-out { to { opacity: 0; translate: 30px 0; } }
 @keyframes toast-life { to { scale: 0 1; } }
-/* Overview (docs/plans/UI-PLAN.md, slice 8): every workspace and tab as a schematic of its blocks. The
-   schematics are information, so they show at every Effects level; the glass and the motion are Signal. */
+/* Overview (docs/plans/UI-PLAN.md, slice 8): every workspace and tab as a schematic of its blocks. A card is
+   a shared key (see Controls) with its schematic sunk into it. The schematics are information, so they show
+   at every Effects level; the glass and the motion are Signal. */
 dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780px, calc(100vh - 48px)); }
-.overview-actions { display: flex; align-items: center; gap: var(--s2); }
-#overview-new { display: inline-flex; align-items: center; gap: 6px; margin-top: -3px; color: var(--fg); }
-.overview-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 22px; padding: 18px 20px 24px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
-.overview-space { scroll-margin-top: 18px; }
-.overview-space h3 { display: flex; align-items: center; gap: var(--s2); margin: 0 0 10px; font-size: var(--text-ui); font-weight: 650; }
-.overview-space h3 .icon { width: 16px; height: 16px; color: var(--swatch); }
+.overview-actions { flex: none; display: flex; align-items: center; gap: var(--s2); }
+#overview-new { display: inline-flex; align-items: center; gap: 6px; }
+.overview-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 28px; padding: 10px var(--s6) var(--s6); overflow: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+.overview-space { scroll-margin-top: 10px; }
+.overview-space h3 { display: flex; align-items: center; gap: var(--s2); margin: 0 0 10px; font: 650 15px/1.3 var(--ui); }
+.overview-space h3 .icon { flex: none; width: 17px; height: 17px; color: var(--swatch); }
 .overview-space h3 small { color: var(--muted); font-size: var(--text-meta); font-weight: 400; }
-.overview-tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
-#overview .overview-card { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; height: auto; scroll-margin-block: 44px 12px; padding: var(--s2); border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); color: var(--fg); text-align: left; }
-#overview .overview-card:hover:not(:disabled) { border-color: color-mix(in srgb, var(--swatch) 55%, var(--edge)); background: var(--panel); }
-#overview .overview-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#overview .overview-card[aria-current="true"] { border-color: var(--swatch); background: color-mix(in srgb, var(--swatch) 8%, var(--panel)); }
-#overview .overview-card[data-run="fail"] { border-color: color-mix(in srgb, var(--danger) 60%, var(--edge)); }
-.overview-picture { display: flex; aspect-ratio: 16 / 9; min-height: 0; }
+.overview-tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+#overview .overview-card { --lit: var(--swatch); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; height: auto; scroll-margin-block: 44px 14px; padding: 7px 7px 9px; border-radius: 11px; text-align: left; }
+/* The line in the workspace's color means the current tab, as in the tab rows. A failed tab has a red edge. */
+#overview .overview-card[aria-current="true"] { box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), inset 0 -3px var(--swatch), 0 1px 3px #0004; }
+#overview .overview-card[data-run="fail"] { --cap-edge: var(--danger); }
+.overview-picture { display: flex; aspect-ratio: 16 / 9; min-height: 0; padding: 4px; border-radius: 7px; background: var(--well); box-shadow: inset 0 0 0 1px var(--well-edge), var(--well-shade); }
 .overview-split { flex: 1 1 0; display: flex; gap: 3px; min-width: 0; min-height: 0; }
 .overview-split.vertical { flex-direction: column; }
-.overview-leaf { flex: 1 1 0; display: flex; align-items: flex-start; gap: 4px; min-width: 0; min-height: 0; padding: 4px 5px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--fg) 5%, transparent); box-shadow: inset 0 0 0 1px var(--edge); color: var(--muted); font-size: var(--text-micro); line-height: 12px; }
+.overview-leaf { flex: 1 1 0; display: flex; align-items: flex-start; gap: 4px; min-width: 0; min-height: 0; padding: 4px 5px; overflow: hidden; border-radius: 4px; background: var(--surface); color: var(--muted); font-size: var(--text-micro); font-weight: 400; line-height: 12px; }
 .overview-leaf .icon { flex: none; width: 12px; height: 12px; color: var(--swatch); }
 .overview-leaf span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .overview-leaf[data-current] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--swatch) 70%, transparent); color: var(--fg); }
-.overview-leaf[data-run="running"] { box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--fg); }
+.overview-leaf[data-run="running"] { box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--fg); }
 .overview-leaf[data-run="ok"] { box-shadow: inset 0 0 0 1px var(--ok, var(--ansi-green)); }
 .overview-leaf[data-run="fail"] { box-shadow: inset 0 0 0 1px var(--danger); }
-.overview-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-meta); }
+.overview-name { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 4px; font-size: var(--text-ui); }
 .overview-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.overview-name small { flex: none; margin-left: auto; color: var(--muted); font-size: var(--text-section); }
-.overview-name small[data-run] { color: var(--accent); }
+.overview-name small { flex: none; margin-left: auto; color: var(--muted); font-size: var(--text-section); font-weight: 400; }
+.overview-name small[data-run] { color: var(--accent); font-weight: 600; }
+/* The light under the pointer is too bright for muted or accent text. */
+.overview-card:hover .overview-name small, .overview-card:focus-visible .overview-name small:not([data-run]) { color: var(--fg); }
+@media (forced-colors: active) { #overview .overview-card[aria-current="true"] { border: 3px solid Highlight; } .overview-leaf { border: 1px solid GrayText; } :is(.overview-space h3, .overview-leaf) .icon { color: CanvasText; } }
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    #overview { border-radius: 16px; border-color: color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: blur(24px) saturate(1.4); box-shadow: 0 30px 80px -20px #000c, 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); }
+    #overview { border-color: color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: blur(24px) saturate(1.4); box-shadow: 0 30px 80px -20px #000c, 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); }
     #overview::before { content: ""; position: absolute; inset: 0 0 auto; height: 1.5px; background: var(--grad); }
     #overview::backdrop { backdrop-filter: blur(4px); }
-    #overview .overview-card { border-color: color-mix(in srgb, var(--fg) 10%, transparent); background: color-mix(in srgb, var(--panel) 82%, transparent); box-shadow: var(--block-shadow); }
-    #overview .overview-card:hover:not(:disabled) { border-color: color-mix(in srgb, var(--swatch) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--swatch) 14%, transparent), 0 16px 36px -14px color-mix(in srgb, var(--swatch) 40%, transparent); }
-    #overview .overview-card[aria-current="true"] { border-color: var(--swatch); background: color-mix(in srgb, var(--swatch) 9%, var(--panel)); }
   }
   @media (prefers-reduced-motion: no-preference) {
     :root:not([data-fx="off"]) {
       #overview[open] { animation: palette-in 380ms var(--spring); }
-      #overview .overview-card { animation: overview-in 520ms var(--spring) both; animation-delay: min(calc(var(--i) * 35ms), 420ms); transition: translate 300ms var(--spring), border-color 200ms, box-shadow 300ms; }
-      #overview .overview-card:is(:hover, :focus-visible) { translate: 0 -3px; }
+      #overview .overview-card { animation: overview-in 520ms var(--spring) backwards; animation-delay: min(calc(var(--i) * 35ms), 420ms); }
+    }
+    :root[data-fx="subtle"] {
+      #overview[open] { animation: palette-in 200ms var(--out); }
+      #overview .overview-card { animation: overview-in 200ms var(--out) backwards; animation-delay: 0ms; }
     }
   }
 }
@@ -2580,43 +2583,32 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
     }
   }
 }
-/* Launchpad (docs/plans/UI-PLAN.md, slice 10): a new-tab page of tiles. The tiles are the page and show at
-   every Effects level; the light under the pointer, the lift and the entrance are Signal. */
-.launchpad { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 20px; padding: clamp(16px, 5%, 44px) clamp(14px, 6%, 64px); scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+/* Launchpad (docs/plans/UI-PLAN.md, slice 10): a new-tab page of tiles. A tile is a shared key (see Controls),
+   lit in its section's color; the default shell is the one main key. Only the entrance is its own Signal. */
+.launchpad { container-type: inline-size; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 28px; padding: clamp(18px, 5%, 48px) clamp(14px, 6%, 64px); scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
 .launchpad > * { width: min(920px, 100%); margin-inline: auto; flex: none; }
-.launchpad-head h2 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
-.launchpad-head p { margin: 4px 0 0; color: var(--muted); font-size: var(--text-meta); }
-.launchpad-section h3 { margin: 0 0 var(--s2); color: var(--muted); font-size: var(--text-section); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.launchpad-head h2 { margin: 0; font: 700 clamp(var(--text-title), 5cqi, 36px)/1.1 var(--display); letter-spacing: -.025em; }
+.launchpad-head p { margin: 6px 0 0; color: var(--muted); font-size: var(--text-ui); }
 .launchpad-section { --tone: var(--accent); }
 .launchpad-section[data-kind="host"] { --tone: var(--teal); }
 .launchpad-section[data-kind="block"], .launchpad-section[data-kind="command"] { --tone: var(--violet); }
-.launchpad-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(196px, 100%), 1fr)); gap: var(--s2); }
-.launchpad .launchpad-tile { position: relative; height: 54px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 10px; overflow: hidden; border: 1px solid var(--edge); border-radius: 10px; background: color-mix(in srgb, var(--fg) 3%, transparent); color: var(--fg); text-align: left; }
-.launchpad .launchpad-tile[data-color] { --tone: var(--swatch); }
-.launchpad .launchpad-tile:hover:not(:disabled) { border-color: color-mix(in srgb, var(--tone) 55%, var(--edge)); background: color-mix(in srgb, var(--fg) 5%, transparent); }
-.launchpad .launchpad-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.launchpad-icon { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); }
-.launchpad-icon .icon { width: 17px; height: 17px; }
+.launchpad-section h3 { margin: 0 0 10px; font: 650 15px/1.3 var(--ui); }
+.launchpad-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 10px; }
+.launchpad button.launchpad-tile { --lit: var(--tone); height: 54px; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 14px; border-radius: 10px; font-size: var(--text-ui); text-align: left; }
+.launchpad button.launchpad-tile[data-color] { --tone: var(--swatch); }
+.launchpad-tile > .icon { flex: none; width: 20px; height: 20px; color: var(--tone); }
 .launchpad-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.launchpad-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-ui); }
-.launchpad-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--text-section) var(--mono); }
-.launchpad-tile kbd { flex: none; min-width: 18px; padding: 1px 4px; border: 1px solid var(--edge); border-radius: 4px; color: var(--muted); font: var(--text-micro) var(--mono); text-align: center; }
-@media (forced-colors: none) {
-  :root:not([data-fx="off"]) {
-    .launchpad-accent { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .launchpad .launchpad-tile::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(160px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--tone) 20%, transparent), transparent 70%); opacity: 0; }
-    .launchpad .launchpad-tile:is(:hover, :focus-visible)::before { opacity: 1; }
-    .launchpad .launchpad-tile:hover:not(:disabled) { box-shadow: 0 10px 26px -8px color-mix(in srgb, var(--tone) 30%, transparent); }
-    .launchpad .launchpad-tile > * { position: relative; }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    :root:not([data-fx="off"]) {
-      .launchpad .launchpad-tile { animation: launchpad-in 480ms var(--spring) both; animation-delay: min(calc(var(--i) * 26ms), 400ms); transition: translate 300ms var(--spring), border-color 200ms, box-shadow 300ms; }
-      .launchpad .launchpad-tile::before { transition: opacity 250ms; }
-      .launchpad .launchpad-tile:hover:not(:disabled) { translate: 0 -2px; }
-      .launchpad .launchpad-tile:active { translate: 0; scale: .98; }
-    }
-  }
+.launchpad-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.launchpad-text b { font-weight: 600; }
+.launchpad-text small { color: var(--muted); font: var(--text-section) var(--ui); }
+.launchpad-text small[data-mono] { font-family: var(--mono); }
+.launchpad-tile kbd { flex: none; min-width: 18px; padding: 1px 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 4px; color: var(--muted); font: var(--text-micro) var(--mono); text-align: center; }
+.launchpad-tile:is(:hover, :focus-visible) :is(small, kbd) { color: var(--fg); }
+.launchpad-tile.primary :is(.icon, small, kbd) { color: inherit; }
+@media (forced-colors: active) { .launchpad-tile > .icon { color: ButtonText; } }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root:not([data-fx="off"]) .launchpad-tile { animation: launchpad-in 480ms var(--spring) backwards; animation-delay: min(calc(var(--i) * 26ms), 400ms); }
+  :root[data-fx="subtle"] .launchpad-tile { animation: launchpad-in 200ms var(--out) backwards; animation-delay: 0ms; }
 }
 @keyframes launchpad-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
 /* Monitoring (docs/plans/UI-PLAN.md, slice 13): the trace glows, the newest sample has a halo, and under Full
