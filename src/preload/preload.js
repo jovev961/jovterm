@@ -189,6 +189,8 @@ contextBridge.exposeInMainWorld('jov', {
   // dockerSshConnect for an SSH host.
   dockerInfo: target => ipcRenderer.invoke('docker:info', target ?? null),
   dockerContexts: () => ipcRenderer.invoke('docker:contexts'),
+  dockerContextFile: kind => ipcRenderer.invoke('docker:context-file', kind),
+  dockerContextCreate: request => ipcRenderer.invoke('docker:context-create', request),
   dockerContainers: target => ipcRenderer.invoke('docker:containers', target ?? null),
   dockerImages: target => ipcRenderer.invoke('docker:images', target ?? null),
   dockerVolumes: target => ipcRenderer.invoke('docker:volumes', target ?? null),

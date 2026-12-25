@@ -42,6 +42,8 @@ const logs = Array.from({ length: 40 }, (_, i) =>
   'Z 172.18.0.1 - - "GET /' + ['', 'api/cart', 'static/app.js', 'health'][i % 4] + ' HTTP/1.1" ' + [200, 200, 304, 200][i % 4] + ' ' + (612 + i * 31)).join('\n');
 
 let mode = 'ok';
+// Contexts the New Docker Context sheet made in this run.
+const madeContexts = [];
 const reader = { children: [], spawned: 0, stats: [], pulls: [], builds: [] };
 const ran = [];
 const fake = {
@@ -53,9 +55,14 @@ const fake = {
       if (args[1] === 'gone') throw Object.assign(new Error('exit 1'), { stderr: 'context "gone" does not exist' });
       args = args.slice(2);
     }
+    if (args[0] === 'context' && args[1] === 'create') {
+      if (madeContexts.some(row => row.Name === args.at(-1))) throw Object.assign(new Error('exit 1'), { stderr: 'context "' + args.at(-1) + '" already exists' });
+      madeContexts.push({ Name: args.at(-1), Current: false, DockerEndpoint: /host=([^,]*)/.exec(args.at(-2))[1] });
+      return { stdout: args.at(-1) + '\n', stderr: '' };
+    }
     if (args[0] === 'context') {
       return { stdout: [{ Name: 'default', Current: true, DockerEndpoint: 'npipe:////./pipe/docker_engine' },
-        { Name: 'lab-tls', Current: false, Description: 'Lab engine', DockerEndpoint: 'tcp://10.0.0.5:2376' }].map(row => JSON.stringify(row)).join('\n'), stderr: '' };
+        { Name: 'lab-tls', Current: false, Description: 'Lab engine', DockerEndpoint: 'tcp://10.0.0.5:2376' }, ...madeContexts].map(row => JSON.stringify(row)).join('\n'), stderr: '' };
     }
     if (mode === 'nodaemon') throw Object.assign(new Error('exit 1'), { stderr: 'error during connect: this error may indicate that the docker daemon is not running' });
     const [verb] = args;
@@ -160,7 +167,7 @@ require.cache[modulePath].exports = options => {
   // Build Image picks this folder through the native picker, which grants it.
   const buildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jovterm-docker-build-'));
   await fs.writeFile(path.join(buildDir, 'Dockerfile'), 'FROM alpine:3.20\nRUN make\n');
-  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [buildDir] });
+  dialog.showOpenDialog = async (_, { title }) => ({ canceled: false, filePaths: [/Certificate|Key/.test(title || '') ? path.join(buildDir, 'ca.pem') : buildDir] });
   dialog.showMessageBox = async (_, options) => {
     prompts.push(options.message);
     assert.equal(options.defaultId, 0);
@@ -508,6 +515,37 @@ require.cache[modulePath].exports = options => {
         assert.match(await js('$("widget-menu").textContent'), /lab-tls.*tcp:\/\/10\.0\.0\.5:2376/s);
         assert.doesNotMatch(await js('$("widget-menu").textContent'), /default/);
         await shot('docker-context-menu');
+        // New Docker Context…: the note follows the address, the certificates come from the native picker, a mistake is
+        // told at its field, and the block moves to the new context.
+        const sheet = 'document.querySelector("dialog[open]")';
+        const fill = (name, value) => js(`(() => { const field = ${sheet}.querySelector('[name="docker-context-${name}"]'); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('input')); })()`);
+        const note = () => js(`${sheet}.querySelector('[id$="-note"]').textContent`);
+        await js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent === "New Docker Context…").click()`);
+        await until(() => js(`${sheet}?.querySelector('h2').textContent === 'New Docker context'`));
+        assert.deepEqual(await js(`[document.activeElement.name, ${sheet}.querySelectorAll('.field-row').length, Array.from(${sheet}.querySelectorAll('.field-row')).filter(node => node.offsetParent).length]`), ['docker-context-name', 3, 0]);
+        await js(`${sheet}.querySelector('form').requestSubmit()`);
+        assert.equal(await js(`${sheet}.querySelector('output').textContent`), 'Enter a name.');
+        await fill('name', 'lab-new');
+        await fill('address', 'ssh://me:secret@build-box');
+        assert.match(await note(), /SSH keys and agent/);
+        await js(`${sheet}.querySelector('form').requestSubmit()`);
+        await until(() => js(`/password out/.test(${sheet}.querySelector('output').textContent)`));
+        assert.deepEqual(await js(`[document.activeElement.name, document.activeElement.getAttribute('aria-invalid')]`), ['docker-context-address', 'true']);
+        await shot('docker-context-new-error');
+        await fill('address', 'tcp://build-box:2376');
+        assert.match(await note(), /not encrypted/);
+        await js(`Array.from(${sheet}.querySelectorAll('.field-row button')).find(node => node.textContent === 'Browse…').click()`);
+        await until(async () => /uses TLS/.test(await note()));
+        for (const name of ['light', 'midnight', 'dark']) {
+          await theme(name);
+          await shot('docker-context-new-' + name);
+        }
+        await js(`${sheet}.querySelector('form').requestSubmit()`);
+        await until(() => js('active.page.querySelector(".pane.docker-block .connection-chip")?.textContent === "lab-new"'));
+        assert.equal(ran.find(line => line.startsWith('context create')), 'context create --docker host=tcp://build-box:2376,ca=' + path.join(buildDir, 'ca.pem') + ' lab-new');
+        assert.equal(await js('JSON.stringify(localStorage).includes("ca.pem")'), false);
+        await js(`active.page.querySelector('.pane.docker-block .connection-chip').click()`);
+        await until(() => js('$("widget-menu").textContent.includes("lab-new")'));
         await js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.includes("lab-tls")).click()`);
         await until(() => js('active.page.querySelector(".pane.docker-block .connection-chip")?.textContent === "lab-tls"'));
         await js('window.contextPane = active.page.querySelector(".pane.docker-block"); 0');
@@ -519,9 +557,9 @@ require.cache[modulePath].exports = options => {
         await js(`Array.from(contextPane.querySelectorAll('.docker-row:not([hidden])')).find(row => row.textContent.includes('web')).click()`);
         // New Command… on a context: Run on lists the CLI's contexts, and the saved command names its own.
         await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'New Command…').click()`);
-        await until(() => js('$("saved-command-dialog").open && $("saved-command-host").querySelectorAll("optgroup option").length === 1'));
+        await until(() => js('$("saved-command-dialog").open && $("saved-command-host").querySelectorAll("optgroup option").length === 2'));
         assert.deepEqual(await js('[$("saved-command-host").value, $("saved-command-container").value, $("saved-command-shell-row").hidden, ...Array.from($("saved-command-host").querySelectorAll("optgroup option"), node => node.textContent)]'),
-          ['context:lab-tls', 'web', true, 'lab-tls']);
+          ['context:lab-tls', 'web', true, 'lab-tls', 'lab-new']);
         await js('$("saved-command-container").focus(); void 0');
         await until(() => js('$("saved-command-containers").children.length > 0'));
         await js(`$("saved-command-text").value = 'npm run seed'; $("saved-command-container").value = ''; $("saved-command-form").requestSubmit()`);

@@ -212,12 +212,74 @@ function parseBuildArgs(value) {
 // A Docker context name as the CLI allows it; it cannot start with a dash.
 const validContext = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
 
+// The certificate files a TCP context may name, with the titles of their pickers.
+const contextFileTitles = { ca: 'Choose the CA Certificate', cert: 'Choose the Client Certificate', key: 'Choose the Client Key' };
+const contextFiles = Object.keys(contextFileTitles);
+
 // One row of `docker context ls`. Endpoints are shown, never used: the CLI resolves them itself.
 function contextRow(row) {
   return {
     name: String(row.Name || ''), description: String(row.Description || '').slice(0, 200),
     endpoint: String(row.DockerEndpoint || '').slice(0, 300), current: row.Current === true || String(row.Current) === 'true',
   };
+}
+
+// The address of a new context: a TCP, SSH, Unix socket or named pipe endpoint. The Docker CLI saves it as plain
+// text, so an address with a password is refused; so is anything ssh could read as an option.
+function contextAddress(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  const fail = message => { throw new Error('ADDRESS: ' + message); };
+  if (!text || text.length > 300 || /[\x00-\x1f\x7f"]/.test(text)) fail('Enter an address such as tcp://build-box:2376.');
+  const [, scheme, rest] = /^([a-z]+):\/\/(.*)$/i.exec(text) || [];
+  const kind = scheme?.toLowerCase();
+  if (kind === 'unix') {
+    if (!/^\/[^/]/.test(rest)) fail('Enter the full path of the socket, such as unix:///var/run/docker.sock.');
+    return 'unix://' + rest;
+  }
+  if (kind === 'npipe') {
+    if (!/^\/\/[a-z0-9._-]+\/pipe\/[^/\\]+$/i.test(rest)) fail('Enter a named pipe such as npipe:////./pipe/docker_engine.');
+    return 'npipe://' + rest;
+  }
+  if (kind !== 'tcp' && kind !== 'ssh') fail('Start the address with tcp://, ssh://, unix:// or npipe://.');
+  const [, login, host, port, end] = /^(?:([^/]*)@)?(\[[0-9a-f:.]+(?:%25[a-z0-9_.-]+)?\]|[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9_.])?)(?=[:/?#,]|$)(?::(\d{1,5}))?(.*)$/i.exec(rest) || [];
+  if (login?.includes(':')) fail('Leave the password out of the address. Docker saves it as plain text.');
+  if (!host || (port !== undefined && (Number(port) < 1 || Number(port) > 65535))) fail('Enter a host name or IP address, and a port from 1 to 65535.');
+  // Over SSH a path names the engine's socket on the host.
+  const socket = kind === 'ssh' && /^\/[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/i.test(end) ? end : '';
+  if (end && end !== '/' && !socket) fail('Enter only the host and port.');
+  if (kind === 'tcp') {
+    if (login !== undefined) fail('A TCP address has no user name.');
+    if (!port) fail('Add the port, such as tcp://' + host + ':2376.');
+  } else if (login !== undefined && !/^[a-z0-9_][a-z0-9_.+-]*\$?$/i.test(login)) fail('Enter a valid user name before the @.');
+  return kind + '://' + (login ? login + '@' : '') + host + (port ? ':' + port : '') + socket;
+}
+
+// The value of `--docker`: key=value pairs. The CLI reads a value with one `=` as it stands and any other as a CSV
+// line, so only the second kind is quoted.
+function endpointOption(pairs) {
+  const fields = Object.entries(pairs).filter(([, value]) => value).map(([key, value]) => key + '=' + value);
+  if (fields.join('').split('=').length === 2) return fields[0];
+  return fields.map(field => (/[",]/.test(field) ? '"' + field.replaceAll('"', '""') + '"' : field)).join(',');
+}
+
+// Arguments for `docker context create`. `chosen` holds the certificate files picked in the native dialog.
+function contextArgs(request, chosen) {
+  const { name, description, address, ...files } = request && typeof request === 'object' ? request : {};
+  // The CLI wants two characters or more, and keeps the name `default` for itself.
+  if (!validContext(name) || name.length < 2 || name === 'default') throw new Error('NAME: Enter a name of at least two letters, digits, dots, dashes, plus signs or underscores. It cannot be “default”.');
+  const host = contextAddress(address);
+  const text = typeof description === 'string' ? description.trim() : '';
+  if (text.length > 200 || /[\x00-\x1f\x7f]/.test(text)) throw new Error('Enter a description of one line, up to 200 characters.');
+  const pairs = { host };
+  if (host.startsWith('tcp:')) {
+    for (const kind of contextFiles) {
+      if (!files[kind]) continue;
+      if (!chosen.has(files[kind])) throw new Error('Choose the certificate files with Browse.');
+      pairs[kind] = files[kind];
+    }
+    if (Boolean(pairs.cert) !== Boolean(pairs.key)) throw new Error('Choose the client certificate together with its key.');
+  }
+  return ['context', 'create', ...(text ? ['--description=' + text] : []), '--docker', endpointOption(pairs), name];
 }
 
 function validTarget(value) {
@@ -227,7 +289,9 @@ function validTarget(value) {
 // Maps CLI failures to codes the block shows as states. `host` names an SSH host's engine.
 function dockerError(error, fallback, host) {
   const text = util.errorText(error, fallback);
-  if (/error during connect|cannot connect to the docker daemon|docker daemon is not running|the system cannot find the file specified|open \/\/\.\/pipe\/docker|permission denied while trying to connect to the docker daemon/i.test(text)) {
+  const refused = /permission denied while trying to connect to the docker (?:daemon|api)/i.test(text);
+  if (refused && !host) return new Error('NODAEMON: This user may not use the Docker engine on this computer. ' + text);
+  if (refused || /error during connect|cannot connect to the docker daemon|failed to connect to the docker api|docker daemon is not running|the system cannot find the file specified|open \/\/\.\/pipe\/docker/i.test(text)) {
     return new Error(host
       ? 'NODAEMON: The Docker engine on ' + host + ' is not running, or this user cannot reach it. ' + text
       : 'NODAEMON: The Docker engine is not running. Start Docker Desktop, then retry.');
@@ -241,7 +305,7 @@ function dockerError(error, fallback, host) {
   return new Error(text);
 }
 
-module.exports = function registerDocker({ handle, send, confirm, sshExec, grants, tools = {} }) {
+module.exports = function registerDocker({ handle, send, confirm, sshExec, grants, chooseFile, tools = {} }) {
   const which = tools.which || util.which;
   const run = tools.run || util.run;
   const spawn = tools.spawn || childProcess.spawn;
@@ -317,6 +381,32 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   handle('docker:contexts', async () => {
     const { stdout } = await docker(engine(local), ['context', 'ls', '--format', '{{json .}}'], { timeout: 10000 });
     return parseLines(stdout).map(contextRow).filter(row => validContext(row.name)).slice(0, 64);
+  });
+  // Certificate files for a new context, picked in the native dialog. Only these may be named in a request; the paths
+  // are kept in memory alone, and the CLI copies the files into its own store.
+  const certificates = new Set();
+  handle('docker:context-file', async kind => {
+    if (!Object.hasOwn(contextFileTitles, kind)) throw new Error('Choose a certificate or a key.');
+    const file = await chooseFile(contextFileTitles[kind]);
+    if (!file) return null;
+    if (/[\x00-\x1f\x7f]/.test(file)) throw new Error('Choose a file whose path has no line breaks or other control characters.');
+    // Choosing a file again keeps it among the latest ones.
+    certificates.delete(file);
+    if (certificates.size >= 32) certificates.delete(certificates.values().next().value);
+    certificates.add(file);
+    return file;
+  });
+  // Creates a context in this PC's CLI, which reaches no engine. Returns its name.
+  handle('docker:context-create', async request => {
+    const args = contextArgs(request, certificates);
+    try {
+      await run(await executable(), args, { timeout: 20000 });
+    } catch (error) {
+      if (/^NODOCKER: /.test(error.message)) throw error;
+      const text = util.errorText(error, 'Docker could not create the context.');
+      throw new Error((/already exists/i.test(text) ? 'NAME: ' : '') + text);
+    }
+    return request.name;
   });
   handle('docker:info', async target => {
     const { stdout } = await docker(resolve(target), ['version', '--format', '{{json .}}'], { timeout: 10000 });
@@ -502,8 +592,9 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
     if (result.ok || result.cancelled) return { built: result.ok, log };
     if (result.expired) throw new Error('The build ran longer than 30 minutes and was stopped.');
     const problem = dockerError({ stderr: result.error }, 'Docker could not build the image.', hostName(item));
-    // An engine that is off or a missing CLI is a state of the block, not a failed build.
-    if (/^NO[A-Z]+: /.test(problem.message)) throw problem;
+    // An engine that is off or a missing CLI is a state of the block, not a failed build. Once a step ran, the
+    // engine was there, and the message comes from the build itself (a step that uses Docker, say).
+    if (/^NO[A-Z]+: /.test(problem.message) && !/^(?:#\d+ |Step \d+\/)/m.test(result.log)) throw problem;
     const lines = log.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const message = lines.findLast(line => /\berror\b/i.test(line)) || lines.at(-1) || problem.message;
     return { built: false, failed: true, message: message.slice(0, 400), log };
@@ -786,4 +877,5 @@ module.exports.volumeSizes = volumeSizes;
 module.exports.parseBuildArgs = parseBuildArgs;
 module.exports.validContext = validContext;
 module.exports.contextRow = contextRow;
+module.exports.contextArgs = contextArgs;
 module.exports.stripEscapes = stripEscapes;

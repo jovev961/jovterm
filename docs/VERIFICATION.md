@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## New Docker context (2026-12-25)
+
+Issue #93. New Docker Context… in the Docker block's connection menu adds a context to the Docker CLI on this computer and moves the block to it.
+
+- `npm run check` (173 files) and the unit tests (496 passed, 5 skipped for other systems) on Windows 11. New tests in `tests/docker.test.cjs`: which addresses and names are accepted, a password in an address refused, the quoting of `--docker`, certificate files only from the native picker, errors that name their field, Docker 29's wording for an engine that is off, a local user without permission told apart from it, and a build step that finds no engine kept as a failed build with its log.
+- `npm run verify:docker` (extended; passed) against its scripted Docker CLI: the note under the address, the certificate rows only for TCP, a mistake shown at its field, the created context in the menu, and no certificate path in saved settings. Captures, looked at: `screenshots/docker/docker-context-new-dark.png`, `-light`, `-midnight` and `-error`.
+- With the real Docker CLI 29.9.2 on Windows and a temporary `DOCKER_CONFIG`: contexts for `tcp://` with a CA, certificate and key (one file name with a space, a comma and `=`), `ssh://`, `npipe://` and `unix://` addresses with commas, spaces and `=` read back exactly as given; a name that exists and a missing file report Docker's own message.
+- Not checked: a connection to a real TLS engine, macOS and Linux in the running app. No benchmark was run.
+
 ## Saved commands on a Docker context (2026-12-25)
 
 Issue #94. Run on in the saved command sheet lists the Docker CLI's contexts after the SSH profiles; the command runs with `docker --context <name> exec` in the container named there. New Command… in the Docker block also works on a context.

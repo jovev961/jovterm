@@ -514,6 +514,8 @@ function initializeDocker({ tab, pane, record, signal }) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Engine of context ' + context + ' unreachable', detail: problem.text.replace(/^The Docker engine on context \S+ is not running, or this user cannot reach it\. /, ''), actions: [retry] });
       } else if (problem.code === 'NODAEMON' && remote) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine unavailable on ' + remote.name, detail: 'Start the engine there, or add this user to the docker group, then choose Retry.', actions: [retry] });
+      } else if (problem.code === 'NODAEMON' && /^This user may not/.test(problem.text)) {
+        state.show({ symbol: 'docker', tone: 'error', title: 'No access to the Docker engine', detail: problem.text, actions: [retry] });
       } else if (problem.code === 'NODAEMON') {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine is not running', detail: 'Start Docker Desktop, then choose Retry.', actions: [retry] });
       } else if (remote && !service.info) {
@@ -839,7 +841,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   let contextsRead;
   async function connectionMenu(anchor) {
     const target = anchor?.isConnected ? anchor : panel.button;
-    let contexts = [];
+    let contexts;
     try {
       contextsRead ||= Promise.race([window.jov.dockerContexts(), new Promise(done => setTimeout(() => done([]), 3000))]);
       contexts = await contextsRead;
@@ -851,11 +853,18 @@ function initializeDocker({ tab, pane, record, signal }) {
       replaceWidget(tab, pane, dockerRecord({ ...rest, ...settings }));
     };
     // The default context and the CLI's current one are This PC.
-    const extra = contexts.filter(row => row.name !== 'default' && !row.current).map(row => {
+    const extra = (contexts || []).filter(row => row.name !== 'default' && !row.current).map(row => {
       const node = actionRow('docker', row.name, () => { if (row.name !== context) replace({ context: row.name }); }, row.endpoint || row.description);
       if (row.name === context) node.setAttribute('aria-current', 'true');
       return node;
     });
+    // Without a Docker CLI there is nothing to add a context to.
+    if (contexts) {
+      extra.push(actionRow('plus', 'New Docker Context…', async () => {
+        const name = await dockerContextDialog(signal);
+        if (name && !signal.aborted) replace({ context: name });
+      }));
+    }
     showConnectionMenu(target, remote, choice => {
       if (!context && (choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
       replace(choice ? { remote: choice } : {});
