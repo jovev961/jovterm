@@ -35,10 +35,11 @@ function transferSummary({ total, done, skipped = 0, failed = 0, links = 0, canc
 // Every open Explorer, so that one can send its selection to the other side of its tab.
 const explorerPanes = new Map();
 
-// The first Explorer in the tab that shows another filesystem than `pane`.
+// The first Explorer in the tab that shows another filesystem than `pane` and can take its files: nothing is copied
+// into a container, and out of one only to this PC.
 function otherExplorer(tab, pane) {
   const own = explorerPanes.get(pane);
-  return own && [...tab.page.querySelectorAll('.pane')].map(item => explorerPanes.get(item)).find(item => item && item.context !== own.context);
+  return own && [...tab.page.querySelectorAll('.pane')].map(item => explorerPanes.get(item)).find(item => item && item.context !== own.context && !item.container && !(own.container && item.remote));
 }
 
 // A new tab with this PC on the left and the server, connecting at once, on the right. The left side opens the
@@ -51,4 +52,4 @@ function openTransfer(profile) {
   addWidget(tab, explorerRecord({ remote }), 'horizontal', undefined, { connect: true });
 }
 
-if (typeof module !== 'undefined') module.exports = { pickPaths, transferSummary };
+if (typeof module !== 'undefined') module.exports = { explorerPanes, otherExplorer, pickPaths, transferSummary };

@@ -18,6 +18,7 @@ const registerGit = require('./git');
 const registerDocker = require('./docker');
 const registerContainerFiles = require('./container-files');
 const registerSftp = require('./sftp');
+const { copiesSettled } = require('./local-copies');
 const { createAskpass } = require('./askpass');
 const { createSshPrompts } = require('./ssh-prompt');
 const { createSshExec } = require('./ssh-exec');
@@ -177,8 +178,8 @@ const docker = registerDocker({
     return result.canceled ? null : result.filePaths[0];
   },
 });
-// Files inside running containers, view only, through the Docker block's engines.
-registerContainerFiles({ handle, exec: docker.exec });
+// Files inside running containers, to look at and to copy to this PC, through the Docker block's engines.
+const containerFiles = registerContainerFiles({ handle, exec: docker.exec, open: docker.open, grants: filesystemGrants, confirm });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
 const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
 // Phone access: off until turned on in Settings; terminals are shared one by one from their header.
@@ -257,6 +258,7 @@ app.whenReady().then(async () => {
       filesystem.stopAll();
       git.stopAll();
       sshExec.stopAll();
+      containerFiles.stopAll();
       docker.stopAll();
       github.stopAll();
       jira.stopAll();
@@ -268,7 +270,7 @@ app.whenReady().then(async () => {
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { share.stop(); filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); docker.stopAll(); github.stopAll(); jira.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { share.stop(); filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); containerFiles.stopAll(); docker.stopAll(); github.stopAll(); jira.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -303,6 +305,7 @@ app.whenReady().then(async () => {
     filesystem.stopAll();
     git.stopAll();
     sshExec.stopAll();
+    containerFiles.stopAll();
     docker.stopAll();
     github.stopAll();
     jira.stopAll();
@@ -322,5 +325,6 @@ app.on('window-all-closed', async () => {
   await share.stop();
   await docklyLink.stop();
   await terminals.settled();
+  await copiesSettled();
   app.quit();
 });

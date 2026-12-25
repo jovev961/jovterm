@@ -1,11 +1,15 @@
 'use strict';
 const path = require('node:path');
-const { errorText } = require('./util');
+const { errorText, isId, localChildPath } = require('./util');
 const { readContent, previewLimit, imageLimit } = require('./file-content');
+const { createLocalCopies, newBudget, checkCancel } = require('./local-copies');
+const { extractTar } = require('./tar-stream');
 
-// Browses and reads files inside a running container, view only: one `docker exec … sh -c <helper>` per call.
+// Browses and reads files inside a running container: one `docker exec … sh -c <helper>` per call. Copies to this PC
+// go through `docker cp`; nothing here changes a file in the container.
 // `exec` is the Docker block's CLI runner, so the engine can be this PC's, a context's or an SSH host's.
 const listLimit = 10000;
+const copyLimit = 8;
 // What readContent asks for first, to tell encodings and binary files apart.
 const headLimit = 8192;
 // readContent starts a UTF-16 tail on an even offset, one byte earlier when the size is odd.
@@ -176,7 +180,11 @@ function containerFileError(error, container) {
   return new Error(text);
 }
 
-module.exports = function registerContainerFiles({ handle, exec }) {
+module.exports = function registerContainerFiles({ handle, exec, open, grants, confirm }) {
+  const { placeLocal, localTarget } = createLocalCopies({ grants, confirm });
+  // Running copies by the id the block chose for them.
+  const copies = new Map();
+
   async function run(target, container, args, options) {
     try {
       return (await exec(target, ['exec', container, 'sh', '-c', helper, 'jovterm', ...args], { timeout: 20000, fallback: 'The container could not complete the request.', ...options })).stdout;
@@ -215,5 +223,49 @@ module.exports = function registerContainerFiles({ handle, exec }) {
     if (kind === 'special') throw new Error('Choose a regular file or a folder.');
     throw stateError(kind, file, 'file or folder') || unexpected();
   });
+  // Copies a file or folder into a granted folder on this PC, unpacked from the tar stream of `docker cp`. Returns
+  // { path, left }, where `left` counts the links and devices inside that were left out, or null when skipped.
+  handle('container:download', async (target, copy, container, filename, directory) => {
+    checkContainer(container);
+    const source = checkPath(filename);
+    if (source === '/') throw new Error('Choose an item inside a folder.');
+    if (!isId(copy)) throw new Error('Invalid copy request.');
+    if (copies.has(copy)) throw new Error('A copy is already running in this block.');
+    if (copies.size >= copyLimit) throw new Error('Too many copies are running. Wait for one to finish.');
+    const budget = newBudget();
+    copies.set(copy, budget);
+    try {
+      const local = localChildPath(await localTarget(directory), path.posix.basename(source));
+      const kind = String(await run(target, container, ['inspect', source])).trim();
+      checkCancel(budget);
+      if (kind !== 'file' && kind !== 'folder') throw (kind !== 'special' && stateError(kind, source, 'file or folder')) || new Error('Only files and folders can be copied.');
+      let left = 0;
+      const placed = await placeLocal(local, { file: kind === 'file' }, budget, async written => {
+        checkCancel(budget);
+        const output = await open(target, ['cp', container + ':' + source, '-'], 'Docker could not copy ' + path.posix.basename(source) + '.');
+        budget.stop = () => output.destroy(new Error('The copy was cancelled.'));
+        try {
+          const result = await extractTar(output, { target: written, budget });
+          if (result.kind !== kind) throw new Error(path.posix.basename(source) + ' changed while it was copied. Try again.');
+          left = result.skipped;
+        } catch (error) {
+          checkCancel(budget);
+          throw containerFileError(error, container);
+        } finally { output.destroy(); }
+      });
+      return placed && { path: placed, left };
+    } finally { copies.delete(copy); }
+  });
+  function cancel(budget) {
+    budget.cancelled = true;
+    budget.stop?.();
+  }
+  handle('container:cancel', copy => {
+    const budget = isId(copy) ? copies.get(copy) : undefined;
+    if (budget) cancel(budget);
+    return Boolean(budget);
+  });
+  // The page is gone: also stops a copy that has not started its command yet.
+  return { stopAll() { for (const budget of copies.values()) cancel(budget); } };
 };
 Object.assign(module.exports, { helper, listLimit, isContainerPath, checkContainer, parseList, parseRead, containerFileError });

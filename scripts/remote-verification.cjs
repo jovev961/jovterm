@@ -19,7 +19,7 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const sshModule = require('../src/main/ssh-exec');
 const { metricsProbe, readerCommand } = require('../src/main/remote-metrics');
 const { probeMarker, dockerProbe } = sshModule;
-const { containerReply, sampleTree } = require('./container-tree.cjs');
+const { containerArchive, containerReply, sampleTree } = require('./container-tree.cjs');
 const tree = sampleTree();
 
 // The scripted host.
@@ -120,7 +120,7 @@ function launch(args) {
   launched.push(args);
   const command = args.at(-1);
   const child = new EventEmitter();
-  child.stdout = new EventEmitter();
+  child.stdout = Object.assign(new EventEmitter(), { pause() {}, resume() {} });
   child.stderr = new EventEmitter();
   let input = '';
   let closed = false;
@@ -167,7 +167,7 @@ function launch(args) {
       child.once('close', () => clearInterval(timer));
       return;
     }
-    const files = containerReply(tree, dockerArgs);
+    const files = containerReply(tree, dockerArgs) || containerArchive(tree, dockerArgs);
     if (files) { child.stdout.emit('data', files); setTimeout(() => close(0), 5); return; }
     try { out(dockerReply(dockerArgs)); setTimeout(() => close(0), 5); } catch (error) { child.stderr.emit('data', Buffer.from(error.message)); close(1); }
   });

@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## Copying from a container to this PC (2026-12-25)
+
+Issue #132. File Explorer copies files and folders out of a container with Copy and Paste, by dragging, and with F5 to a local Explorer in the same tab.
+
+- `npm run check` (180 files) and the unit tests on Windows 11: 543 passed, 11 skipped for other systems. New: `tests/tar-stream.test.cjs` (names, limits, links, hard links, damaged and cut-off archives), `tests/container-download.test.cjs` (Replace and Skip, cancel at any moment, waiting for the clean-up before the app quits, a copy that breaks off, refused requests, back-pressure of the CLI's output) and the choice of the other side in `tests/file-transfer.test.cjs`.
+- `npm run verify:docker` (extended; passed): the menu, a question before replacing and Skip, a folder with Copy and Paste Here, dragging out, no drop into a container, and Cancel, which stops the CLI and leaves nothing. Captures, looked at: `screenshots/docker/container-copy-menu.png` and `container-copy-running.png`.
+- `npm run verify:remote` and `npm run verify:sftp` (its download code moved to a shared file): passed. Neither copies out of a container over SSH; pausing and resuming the ssh stream is covered by `tests/ssh-exec.test.cjs`.
+- With the real Docker engine 29.9.2: a folder with links, a hard link, a pipe, names with spaces and accents, a long name and a 40 MB file arrived whole except for the links and the pipe, with the hard link as a file of its own; a link, a pipe, a missing file, names that differ only in case and a name with a colon were refused with nothing left behind; Cancel worked. A warm copy of 40 MB took 0.5 s; the first read of that file took Docker 6.5 s by itself.
+- Not checked: a real SSH host, macOS and Linux in the running app. No benchmark was run.
+
 ## Paths in container shells (2026-12-25)
 
 The container part of issue #47. Ctrl+click on an absolute path in a container shell opens it in that container.

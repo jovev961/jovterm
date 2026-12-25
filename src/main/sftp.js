@@ -7,6 +7,7 @@ const { sshProgram, isId, isLocalPath, localChildPath } = require('./util');
 const { sshArgs } = require('./terminal');
 const { readContent, encodeText, editLimit } = require('./file-content');
 const { createSshPrompts, promptKind } = require('./ssh-prompt');
+const { createLocalCopies, newBudget, checkCancel, temporaryName, rollback } = require('./local-copies');
 
 // SFTP version 3 over Windows OpenSSH (`ssh -s <host> sftp`). OpenSSH keeps doing host-key checks, config
 // aliases, agents and authentication; prompts reach JovTerm through SSH_ASKPASS. Nothing is stored.
@@ -362,6 +363,7 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
   const connections = new Map();
   const leases = new Map();
   const copies = new Map();
+  const { mayReplace, placeLocal, localTarget } = createLocalCopies({ grants, confirm });
   const start = launch || ((args, env) => spawn(sshProgram(), args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
 
   function state(connection, value, message = '') {
@@ -625,10 +627,6 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
 
   // Copies between this PC and the server. Links are skipped on both sides, like the copies above; the same
   // item and byte limits apply, and a failed or cancelled copy removes what it created, newest first.
-  function checkCancel(budget) {
-    if (budget.cancelled) throw new Error('The copy was cancelled.');
-  }
-
   function spend(budget, bytes = 0) {
     checkCancel(budget);
     if (++budget.entries > copyEntryLimit) throw new Error('Copies are limited to ' + copyEntryLimit + ' items.');
@@ -746,25 +744,6 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     }
   }
 
-  async function localStat(target) {
-    try {
-      return await fs.lstat(target);
-    } catch (error) {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    }
-  }
-
-  // An item of the same name at the destination: a file may be replaced by a file after a native question,
-  // and null means Skip. Folders and links are refused, never merged or followed.
-  async function mayReplace(existing, source, name) {
-    if (!existing) return false;
-    if (!existing.file || !source.file) throw new Error('An item with that name already exists.');
-    return await confirm('replace-file', name) ? true : null;
-  }
-
-  const temporaryName = () => '.jovterm-' + randomUUID() + '.tmp';
-
   // Runs `copy(target)` for a server destination. A replacement is written beside the old file with its
   // permissions and takes its place only when complete. Returns null when the user skips it.
   async function placeRemote(sftp, target, source, budget, copy) {
@@ -798,31 +777,6 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     await sftp.remove(aside).catch(() => {});
   }
 
-  async function placeLocal(target, source, budget, copy) {
-    const existing = await localStat(target);
-    const replace = await mayReplace(existing && { file: existing.isFile() }, source, path.basename(target));
-    if (replace === null) return null;
-    const written = replace ? path.join(path.dirname(target), temporaryName()) : target;
-    try {
-      await copy(written);
-      checkCancel(budget);
-      if (replace) await fs.rename(written, target);
-    } catch (error) {
-      await rollback(budget.created, item => fs.unlink(item).catch(() => fs.rmdir(item)));
-      throw error;
-    }
-    return target;
-  }
-
-  // A local item or folder the user granted, reached without links, as File Explorer requires.
-  async function localTarget(filename) {
-    if (!grants || !isLocalPath(filename)) throw new Error('Choose a local path.');
-    const original = path.resolve(filename);
-    const real = await grants.check(original);
-    if (original.toLowerCase() !== real.toLowerCase()) throw new Error('Operations through links are unavailable.');
-    return real;
-  }
-
   async function localMovable(filename) {
     const real = await localTarget(filename);
     if (!grants.rootFor(path.dirname(real)) || grants.roots.some(root => root.toLowerCase() === real.toLowerCase())) {
@@ -836,7 +790,7 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
     return async (lease, ...args) => {
       if (copies.has(lease)) throw new Error('A copy is already running in this block.');
       // Registered before connecting, so Cancel works from the moment the copy is asked for.
-      const budget = { entries: 0, bytes: 0, created: [], cancelled: false };
+      const budget = newBudget();
       if (isId(lease)) copies.set(lease, budget);
       try {
         const connection = await client(lease);
@@ -852,10 +806,6 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
         if (copies.get(lease) === budget) copies.delete(lease);
       }
     };
-  }
-
-  async function rollback(created, remove) {
-    for (const item of created.reverse()) await remove(item).catch(() => {});
   }
 
   handle('sftp:connect', connect);
@@ -938,7 +888,7 @@ function registerSftp({ handle, send, confirm, askpass, launch, prompts = create
   handle('sftp:relay', async (lease, sourceLease, filename, directory, move) => {
     if (!isId(lease) || !isId(sourceLease) || lease === sourceLease) throw new Error('Invalid copy request.');
     if (copies.has(lease) || copies.has(sourceLease)) throw new Error('A copy is already running in this block.');
-    const budget = { entries: 0, bytes: 0, created: [], cancelled: false };
+    const budget = newBudget();
     copies.set(lease, budget);
     copies.set(sourceLease, budget);
     try {

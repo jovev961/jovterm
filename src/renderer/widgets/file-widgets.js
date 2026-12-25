@@ -1,7 +1,7 @@
 'use strict';
 
 // Explorer and Viewer talk to one of three providers with the same method names: the local filesystem
-// (window.jov), an SSH host over SFTP, or a running container through docker exec, which only lists and reads. A
+// (window.jov), an SSH host over SFTP, or a running container through docker exec, whose files are only read. A
 // remote provider holds one lease on the shared connection for its host and releases it when the block closes.
 function fileServiceFor(record, signal) {
   if (record.context?.kind === 'container' && record.config.container) return containerFileService(record.config, signal);
@@ -29,13 +29,20 @@ function containerFileService({ remote, container }, signal) {
   const service = {
     remote, container, connected: !remote, home: '', listeners: new Set(), pending: undefined,
     connect() {
-      service.pending ||= plain(window.jov.dockerSshConnect(lease, remote)).then(() => { service.connected = true; }).finally(() => { service.pending = undefined; });
+      // Cancel (or closing the block) ends the wait at once, also while OpenSSH is still connecting.
+      service.pending ||= Promise.race([
+        plain(window.jov.dockerSshConnect(lease, remote)),
+        new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('The connection was cancelled.')), { once: true })),
+      ]).then(() => { service.connected = true; }).finally(() => { service.pending = undefined; });
       return service.pending;
     },
     // Without a folder this lists the container's working folder.
     fsList: directory => plain(window.jov.containerList(target, container.id, directory)),
     fsRead: (filename, tail) => plain(window.jov.containerRead(target, container.id, filename, tail)),
     fsInspect: filename => plain(window.jov.containerInspect(target, container.id, filename)),
+    // Copies to this PC only; the lease names the copy for cancelCopy.
+    fsDownload: (filename, localDirectory) => plain(window.jov.containerDownload(target, lease, container.id, filename, localDirectory)),
+    cancelCopy: () => window.jov.containerCancel(lease),
     fsConfirmDiscard: () => window.jov.fsConfirmDiscard(),
     writeClipboard: text => window.jov.writeClipboard(text),
   };
@@ -718,7 +725,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   function selection(move = false) {
     const chosen = rows.filter(row => picked.has(row.path));
     const items = chosen.filter(row => !row.link).map(({ path, name }) => ({ path, name }));
-    return { items, links: chosen.length - items.length, move, context: contextKey, remote };
+    return { items, links: chosen.length - items.length, move, context: contextKey, remote, container };
   }
 
   const selectionName = ({ items }) => items.length === 1 ? items[0].name : items.length + ' items';
@@ -737,7 +744,8 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const same = inside && draggedFiles.context === contextKey;
     if (same && draggedFiles.items.some(({ path }) => sameFilePath(path, directory) || sameFilePath(fileParent(path), directory) ||
         directory.startsWith(path + fileSeparator))) return undefined;
-    // Within one filesystem a drop moves (Ctrl copies); between this PC and a server it copies.
+    if (inside && remote && draggedFiles.container) return undefined;
+    // Within one filesystem a drop moves (Ctrl copies); between this PC and a server or a container it copies.
     return { directory, inside, node: folder ? row : viewport, move: same && !copyModifier(event) };
   }
 
@@ -810,7 +818,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         if (picked.has(entry.path)) { selected = index; paintSelection(); } else chooseRow(index);
         actions(event.clientX, event.clientY, entry);
       };
-      row.draggable = !entry.link && !entry.parent && !container;
+      row.draggable = !entry.link && !entry.parent;
       row.ondragstart = event => {
         if (!picked.has(entry.path)) chooseRow(index);
         draggedFiles = selection();
@@ -932,8 +940,8 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     if (set && !set.size) explorerRefreshers.delete(contextKey);
   }, { once: true });
 
-  if (!container) explorerPanes.set(pane, {
-    context: contextKey, remote, receive: (source, move) => receive(source, listing.directory, move),
+  explorerPanes.set(pane, {
+    context: contextKey, remote, container, receive: (source, move) => receive(source, listing.directory, move),
     get open() { return Boolean(visible && listing); },
   });
 
@@ -947,19 +955,22 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   // Puts the items of `source` into `directory`, one after another: within this filesystem, or between this PC and
   // a server, or two servers, through SFTP leases. The block borrows a lease on the source server for the copy (and
   // a local block one on the destination); connections are shared per host, so an open block's connection on that
-  // host is reused. Between servers the data passes through this PC. Cancel stops the running item and the rest;
+  // host is reused. Between servers the data passes through this PC. From a container items only come to this PC,
+  // unpacked from `docker cp`. Cancel stops the running item and the rest;
   // one failed item does not. Returns the items that arrived.
   let copying;
   async function receive(source, directory, move = false) {
     if (copying) { setStatus('A copy is already running in this block.'); return []; }
+    if (container) { setStatus('Files cannot be copied into a container.'); return []; }
+    if (source.container && remote) { setStatus('Files in a container copy to This PC only. Copy them there first, then to the server.'); return []; }
     const { items } = source;
     const cross = source.dropped || source.context !== contextKey;
     const upload = cross && source.context === 'local';
     const relay = cross && !upload && Boolean(remote);
     const host = upload ? remote : source.remote;
-    if (cross && !host) { setStatus('The server for this item is no longer known. Copy it again.'); return []; }
+    if (cross && !host && !source.container) { setStatus('The server for this item is no longer known. Copy it again.'); return []; }
     const borrowed = new AbortController();
-    const origin = cross && !upload ? remoteFileService(host, borrowed.signal) : undefined;
+    const origin = source.container ? containerFileService(source, borrowed.signal) : cross && !upload ? remoteFileService(host, borrowed.signal) : undefined;
     const service = upload || relay || !cross ? fileApi : origin;
     const run = copying = { cancelled: false };
     // Releasing the borrowed lease also cancels, including while its connection is still opening.
@@ -969,7 +980,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       borrowed.abort();
     };
     signal.addEventListener('abort', cancel, { once: true });
-    const place = !cross ? '' : relay ? ' from ' + host.name + ' to ' + remote.name : upload ? ' to ' + host.name : ' to this PC';
+    const place = !cross ? '' : relay ? ' from ' + host.name + ' to ' + remote.name : upload ? ' to ' + host.name : (source.container ? ' from ' + source.container.name : '') + ' to this PC';
     const send = item => !cross ? fileApi.fsTransfer(item.path, directory, move)
       : source.dropped ? fileApi.fsUploadDropped(item.file, directory)
         : relay ? fileApi.fsRelay(origin, item.path, directory, move)
@@ -977,6 +988,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const done = [];
     let skipped = 0;
     let failed = 0;
+    let links = source.links;
     let error = '';
     outcome = '';
     const end = cross ? startRun(tab, pane, (move ? 'Moving ' : 'Copying ') + selectionName(source) + place) : undefined;
@@ -988,8 +1000,11 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         try {
           if (origin && !origin.connected) await origin.connect();
           if (run.cancelled) break;
-          if (await send(item)) done.push(item);
+          const placed = await send(item);
+          if (placed) done.push(item);
           else skipped++;
+          // Links inside a folder from a container.
+          links += placed?.left || 0;
         } catch (reason) {
           if (run.cancelled) break;
           failed++;
@@ -1002,7 +1017,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       borrowed.abort();
       end?.(failed ? 'fail' : run.cancelled || !done.length ? undefined : 'ok');
     }
-    outcome = transferSummary({ total: items.length, done: done.length, skipped, failed, links: source.links, cancelled: run.cancelled, move, error });
+    outcome = transferSummary({ total: items.length, done: done.length, skipped, failed, links, cancelled: run.cancelled, move, error });
     if (visible) setStatus(outcome);
     if (done.length) {
       reloadShown();
@@ -1013,11 +1028,10 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
 
   // Sends the selection to the folder open on the other side of this tab.
   function sendAcross() {
-    if (container) { setStatus('Copying from a container is not available.'); return; }
     const other = otherExplorer(tab, pane);
     const source = selection();
     if (!source.items.length) setStatus('Select files or folders to copy first.');
-    else if (!other) setStatus('Open a File Explorer on another connection in this tab first.');
+    else if (!other) setStatus(container ? 'Open a File Explorer on This PC in this tab first.' : 'Open a File Explorer on another connection in this tab first.');
     else if (!other.open) setStatus('Open a folder on the other side first.');
     else other.receive(source);
   }
@@ -1082,7 +1096,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const menu = [];
     const add = (symbol, label, action, detail) => menu.push(actionRow(symbol, label, action, detail));
     const source = selection();
-    const several = entry && picked.size > 1 && !container;
+    const several = entry && picked.size > 1;
     const other = otherExplorer(tab, pane);
     if (entry && other && source.items.length) {
       add(other.remote ? 'up' : 'down', other.remote ? (remote ? 'Copy to ' : 'Upload to ') + other.remote.name : 'Download to This PC', sendAcross, shortcutText('explorer.transfer'));
@@ -1097,9 +1111,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       if (entry && source.items.length) {
         const left = source.links ? ' · ' + source.links + (source.links === 1 ? ' link left out' : ' links left out') : '';
         add('stack', 'Copy', () => { fileTransfer = source; setStatus('Ready to paste ' + selectionName(source) + left); });
-        add('right', 'Cut', () => { fileTransfer = { ...source, move: true }; setStatus('Ready to move ' + selectionName(source) + left); });
+        if (!container) add('right', 'Cut', () => { fileTransfer = { ...source, move: true }; setStatus('Ready to move ' + selectionName(source) + left); });
       }
-      if (fileTransfer) add('down', 'Paste Here', async () => {
+      if (fileTransfer && !container && !(remote && fileTransfer.container)) add('down', 'Paste Here', async () => {
         const transfer = fileTransfer;
         if (!transfer) return;
         const done = await receive(transfer, several ? listing.directory : directory, transfer.move);
@@ -1113,8 +1127,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       add('file', container && entry.link ? 'Open' : 'Open in File Viewer', () => open(entry));
       if (!container || !entry.link) add('split', 'Open in New Block', () => openViewer(entry, true));
     }
-    // A container's files are only shown.
+    // A container's files are only read.
     if (container) {
+      transferActions();
       add('copy', 'Copy Path', () => fileApi.writeClipboard(entry ? entry.path : directory).then(() => setStatus('Copied the path.'), error => setStatus(errorText(error))));
       showMenu($('widget-menu'), menu, x, y);
       return;

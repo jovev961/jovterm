@@ -8,6 +8,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
 const { setTimeout: wait } = require('node:timers/promises');
 const { app, dialog, protocol } = require('electron');
 protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privilegedScheme]);
@@ -41,12 +42,12 @@ const logs = Array.from({ length: 40 }, (_, i) =>
   '2026-12-09T09:' + String(10 + Math.floor(i / 4)).padStart(2, '0') + ':' + String((i * 13) % 60).padStart(2, '0') + '.' + String(100 + i * 7).padStart(9, '0') +
   'Z 172.18.0.1 - - "GET /' + ['', 'api/cart', 'static/app.js', 'health'][i % 4] + ' HTTP/1.1" ' + [200, 200, 304, 200][i % 4] + ' ' + (612 + i * 31)).join('\n');
 
-const { containerReply, sampleTree } = require('./container-tree.cjs');
+const { containerArchive, containerReply, sampleTree } = require('./container-tree.cjs');
 const tree = sampleTree();
 let mode = 'ok';
 // Contexts the New Docker Context sheet made in this run.
 const madeContexts = [];
-const reader = { children: [], spawned: 0, stats: [], pulls: [], builds: [] };
+const reader = { children: [], spawned: 0, stats: [], pulls: [], builds: [], copies: [], hold: false };
 const ran = [];
 const fake = {
   which: async () => mode === 'nodocker' ? null : 'C:\\fake\\docker.exe',
@@ -140,6 +141,16 @@ const fake = {
     child.killed = false;
     child.kill = () => { child.killed = true; setImmediate(() => child.emit('exit', null)); };
     if (args[0] === '--context') args = args.slice(2);
+    if (args[0] === 'cp') {
+      child.stdout = new PassThrough();
+      child.stdout.once('end', () => child.emit('close', 0));
+      reader.copies.push(child);
+      const bytes = containerArchive(tree, args);
+      // A held copy stops halfway, for Cancel.
+      if (reader.hold) child.stdout.write(bytes.subarray(0, 600));
+      else child.stdout.end(bytes);
+      return child;
+    }
     if (args[0] === 'pull') {
       reader.pulls.push(child);
       return child;
@@ -530,6 +541,8 @@ require.cache[modulePath].exports = options => {
           win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
           win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
         };
+        // This engine has no such container, so the shell ends; until then the console can redraw over a written line.
+        await until(() => js('!["running", "Starting"].includes(terminals.get(shellPane.dataset.id).state)'));
         const pathMenu = () => js('Array.from(document.querySelectorAll("#widget-menu:popover-open button"), node => node.textContent)');
         const choose = text => js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent === ${JSON.stringify(text)}).click()`);
         await printed('/srv/app/server.js:3:1');
@@ -584,9 +597,9 @@ require.cache[modulePath].exports = options => {
         assert.deepEqual(await js('JSON.parse(JSON.stringify(workspaceWidgets.get(filesPane).record.context))'), { kind: 'container', reference: 'web' });
         assert.deepEqual(await js('JSON.parse(JSON.stringify(workspaceWidgets.get(filesPane).serialize().config.container))'), { id: 'web', name: 'web' });
         assert.equal(await js('filesPane.querySelector(".explorer-connection").textContent'), 'web');
-        assert.equal(await js(`${row('server.js')}.draggable`), false);
+        assert.equal(await js(`${row('server.js')}.draggable`), true);
         await js(`${row('server.js')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 700, clientY: 300 }))`);
-        assert.deepEqual(await js('Array.from(document.querySelectorAll("#widget-menu button"), node => node.textContent)'), ['Open in File Viewer', 'Open in New Block', 'Copy Path']);
+        assert.deepEqual(await js('Array.from(document.querySelectorAll("#widget-menu button"), node => node.textContent)'), ['Open in File Viewer', 'Open in New Block', 'Copy', 'Copy Path']);
         await js('$("widget-menu").hidePopover()');
         // A link opens as what it points to; a folder that is not there leaves the list.
         await openRow('current');
@@ -616,6 +629,60 @@ require.cache[modulePath].exports = options => {
         await until(() => reads() > readsShown);
         await until(() => js('filesPane.querySelectorAll(".file-row").length > 5'));
         await js('closeTab(tabs.find(tab => tab !== filesTab)); 0');
+        // Copies to a granted folder on this PC: from the menu, with Copy and Paste, by dragging, with Cancel.
+        const here = await fs.mkdtemp(path.join(await fs.realpath(buildDir), 'from-container-'));
+        const local = name => fs.readFile(path.join(here, name), 'utf8').catch(() => undefined);
+        const fileRow = (pane, name) => `Array.from(${pane}.querySelectorAll('.file-row')).find(node => node.querySelector('.file-label')?.textContent === '${name}')`;
+        const rowMenu = async (pane, name) => {
+          await js(`${fileRow(pane, name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 700, clientY: 300 }))`);
+          return js('Array.from(document.querySelectorAll("#widget-menu:popover-open button"), node => node.firstElementChild.nextElementSibling?.textContent || node.textContent)');
+        };
+        const pick = text => js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.startsWith(${JSON.stringify(text)})).click()`);
+        await js(`window.herePane = addWidget(active, explorerRecord({ directory: ${JSON.stringify(here)} }), 'horizontal'); 0`);
+        await until(() => js('Boolean(explorerPanes.get(herePane)?.open)'));
+        const offered = await rowMenu('filesPane', 'server.js');
+        assert.ok(offered.some(text => text.startsWith('Download to This PC')) && offered.includes('Copy'), offered.join(' | '));
+        assert.equal(offered.some(text => /Cut|Paste|Delete|Rename|New File/.test(text)), false, offered.join(' | '));
+        await shot('container-copy-menu');
+        await pick('Download to This PC');
+        await until(async () => (await local('server.js'))?.includes('listen(8080)'));
+        await until(() => js(`Boolean(${fileRow('herePane', 'server.js')})`));
+        // The same file again asks first; Cancel in the question skips it.
+        const askedBefore = prompts.length;
+        await fs.writeFile(path.join(here, 'server.js'), 'mine');
+        answer = 0;
+        await rowMenu('filesPane', 'server.js');
+        await pick('Download to This PC');
+        await until(() => prompts.length > askedBefore);
+        assert.equal(prompts.at(-1), 'Replace server.js?');
+        await until(() => js('!herePane.querySelector(".widget-status-action")'));
+        assert.equal(await local('server.js'), 'mine');
+        // Copy a folder here, Paste Here there; the links inside are left out and counted.
+        await rowMenu('filesPane', 'public');
+        await pick('Copy');
+        await js(`herePane.querySelector('.file-scroll').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 500 }))`);
+        await pick('Paste Here');
+        await until(async () => (await fs.readdir(path.join(here, 'public')).catch(() => [])).length > 0);
+        await until(() => js(`Boolean(${fileRow('herePane', 'public')})`));
+        // Nothing is dropped into a container.
+        const drop = (from, name, to) => js(`(() => { const data = new DataTransfer(); const send = (node, type) => node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+          const row = ${fileRow(from, name)}; send(row, 'dragstart'); const taken = !send(${to}.querySelector('.file-scroll'), 'dragover'); if (taken) send(${to}.querySelector('.file-scroll'), 'drop'); send(row, 'dragend'); return taken; })()`);
+        assert.equal(await drop('herePane', 'server.js', 'filesPane'), false);
+        assert.equal(await drop('filesPane', 'package.json', 'herePane'), true);
+        await until(async () => (await local('package.json'))?.includes('shop'));
+        // Cancel stops the CLI and leaves nothing behind.
+        await until(() => js('!herePane.querySelector(".widget-status-action")'));
+        reader.hold = true;
+        await drop('filesPane', 'README.md', 'herePane');
+        await until(() => js('herePane.querySelector(".widget-status-action")?.textContent === "Cancel"'));
+        await until(async () => await local('README.md') !== undefined);
+        await shot('container-copy-running');
+        await js('herePane.querySelector(".widget-status-action").click()');
+        await until(() => js('/The copy was cancelled/.test(herePane.textContent)'));
+        await until(async () => await local('README.md') === undefined);
+        assert.equal(reader.copies.at(-1).killed, true);
+        reader.hold = false;
+        await js('closePane(active, herePane); focusPane(active, filesPane); 0');
         // Stopped, without a shell, gone: each says so in place of the list.
         const state = () => js('filesPane.querySelector(".widget-state:not([hidden])")?.textContent || ""');
         containers.find(item => item.name === 'web').state = 'exited';

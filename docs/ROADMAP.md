@@ -44,7 +44,7 @@ JovTerm targets Windows, macOS and Linux. Pull requests run the syntax check and
 
 ## Phase 6 filesystem widgets
 
-Local Explorer and Viewer are implemented. Verification covers bounded directory and log workloads, concurrent mutations, workspace restoration, watcher teardown, and the three themes in two pane sizes. An SSH provider over SFTP is implemented (see [ARCHITECTURE.md](ARCHITECTURE.md)). Copying between this PC and a server, and between two servers through this PC, is implemented. A container provider (view only, through `docker exec`) was added on 2026-12-25. Open: Windows Hidden-attribute detection (#56), cross-volume moves (#57), navigation beyond the bounded listing and preview windows (#58), and longer mixed terminal/filesystem load tests (#59).
+Local Explorer and Viewer are implemented. Verification covers bounded directory and log workloads, concurrent mutations, workspace restoration, watcher teardown, and the three themes in two pane sizes. An SSH provider over SFTP is implemented (see [ARCHITECTURE.md](ARCHITECTURE.md)). Copying between this PC and a server, and between two servers through this PC, is implemented. A container provider (view only, through `docker exec`) was added on 2026-12-25, and copying from a container to this PC with it. Open: Windows Hidden-attribute detection (#56), cross-volume moves (#57), navigation beyond the bounded listing and preview windows (#58), and longer mixed terminal/filesystem load tests (#59).
 
 ## Widget inventory
 
