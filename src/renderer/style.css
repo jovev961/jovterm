@@ -286,7 +286,7 @@ dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min
 
 /* Plain keys: every labelled action button of a dialog or a widget, launchpad tiles and overview cards. Rows
    and tabs that happen to be buttons are left out. The foot is a shadow, so a key takes no more room than its box. */
-:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.pane-restart {
+:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-jql, .jira-board-bar, .jira-detail-bar, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, .jira-person, .jira-status-button, :where(.settings-nav, .ui-segmented) > button), button.jira-file-chip, button.pane-restart {
   --lit: var(--accent); padding: 4px 13px; border: 0; border-radius: 7px; background-color: var(--cap); color: var(--fg); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot);
   &:hover:not(:disabled) { background-color: var(--cap-hover); }
@@ -313,7 +313,7 @@ button.quiet:active:not(:disabled) { background: color-mix(in srgb, var(--fg) 15
 button.quiet:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The chosen row of a list is a key too: raised, with an accent line. A list adds its row here. Lists where
    several rows can be chosen (files, changes) keep the accent fill instead. */
-:is(.github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"]) { background: var(--cap); box-shadow: var(--key-on); }
+:is(.github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], .jira-choice[aria-selected="true"], .jira-card[aria-current="true"]) { background: var(--cap); box-shadow: var(--key-on); }
 
 /* Selects use the customizable select, so the open list follows the theme instead of the OS. */
 select, ::picker(select) { appearance: base-select; }
@@ -337,7 +337,7 @@ input[role="switch"]:disabled { opacity: .5; cursor: default; }
 @media (forced-colors: active) {
   button:is(.primary, .danger, .quiet), .ui-segmented, .pane-search { border: 1px solid ButtonText; }
   button:is(.primary, .danger):disabled { border-color: GrayText; }
-  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], .github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], :is(.ui-segmented, .pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], .github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], .jira-choice[aria-selected="true"], .jira-card[aria-current="true"], :is(.ui-segmented, .pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row, .jira-lightbox-bar) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane-search:has(input:focus-visible), :is(dialog, .pane, .git-branches-field) :is(input, select, textarea):focus-visible:not(:where(.pane-search *)) { outline: 2px solid Highlight !important; }
   input[role="switch"] { border: 1px solid ButtonText; }
   input[role="switch"]::before { forced-color-adjust: none; top: 2px; left: 2px; background: ButtonText; }
@@ -626,9 +626,9 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 /* Run, Restart and Connect: a key as high as the tabs of a header, so its foot stays inside the bar. */
 .pane-bar button.pane-restart { min-height: 22px; margin-inline-end: var(--s1); padding: 0 10px; font-size: var(--text-meta); }
 /* Icon buttons of a header, and of a bar or row inside a block, are quiet until pointed at. A new bar adds itself here. */
-:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote, .docker-logs-head, .docker-pull, .docker-build-row) button[data-icon] { min-width: var(--control-height); color: var(--muted); }
-:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote, .docker-logs-head, .docker-pull, .docker-build-row) button[data-icon]:hover:not(:disabled) { color: var(--fg); }
-:is(.pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row) button:is([aria-pressed="true"], [aria-expanded="true"]):not(:where(.ui-segmented > button)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
+:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote, .docker-logs-head, .docker-pull, .docker-build-row, .jira-detail-top, .jira-detail-tools, .jira-lightbox-bar) button[data-icon] { min-width: var(--control-height); color: var(--muted); }
+:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote, .docker-logs-head, .docker-pull, .docker-build-row, .jira-detail-top, .jira-detail-tools, .jira-lightbox-bar) button[data-icon]:hover:not(:disabled) { color: var(--fg); }
+:is(.pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row, .jira-lightbox-bar) button:is([aria-pressed="true"], [aria-expanded="true"]):not(:where(.ui-segmented > button)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
 /* Search field (`uiSearch`): the filter and the search are one question, so they share one well. */
 .pane-search { display: flex; align-items: center; flex: 1 1 160px; min-width: min-content; max-width: 320px; height: 24px; margin-inline: var(--s1); border: 1px solid var(--well-edge); border-radius: 7px; background: var(--well); box-shadow: var(--well-shade); color: var(--muted); font-size: var(--text-meta); }
 .pane-search:has(> select:not([hidden])) { flex-basis: 280px; max-width: 430px; }
@@ -646,7 +646,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .pane-search:has(input:focus-visible) { border-color: var(--accent); box-shadow: var(--ring); }
 .pane-search:has(input:focus-visible) > label > .icon { color: var(--accent); }
 .pane :is(.widget-panel, .widget-row, .monitor-widget, .file-pane) :is(input:not([type="checkbox"], [type="range"]), select) { min-height: var(--control-height); padding: 2px var(--s2); font-size: var(--text-meta); }
-.pane :is(.widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-progress, .git-branches-form) button:not([data-icon], .sidebar-row, :where(.ui-segmented > button)) { min-height: var(--control-height); padding-block: 2px; font-size: var(--text-meta); }
+.pane :is(.widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-progress, .git-branches-form, .jira-board-bar, .jira-detail-bar) button:not([data-icon], .sidebar-row, .jira-person, .jira-status-button, :where(.ui-segmented > button)) { min-height: var(--control-height); padding-block: 2px; font-size: var(--text-meta); }
 .pane :is(input:not([type="checkbox"], [type="range"]), select):focus-visible:not(:where(.pane-search *)) { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .pane button:is(.primary, .danger) { min-height: var(--control-height); font-size: var(--text-meta); }
 .widget-panel { flex: none; display: grid; gap: 2px; max-height: 60%; overflow: auto; padding: var(--s2) var(--s3) var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); font-size: var(--text-meta); box-shadow: inset 0 -1px var(--edge); }
@@ -1899,20 +1899,18 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 
 /* Header chips and bars */
-.jira-chip-button { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 44px; max-width: 26ch; overflow: hidden; min-height: 24px; padding: 0 var(--s1) 0 4px; border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); color: var(--fg); font-size: var(--text-meta); font-weight: 600; }
-.jira-chip-button:hover:not(:disabled) { background: var(--field-hover); }
+.jira-chip-button { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 44px; max-width: 26ch; overflow: hidden; min-height: 24px; padding: 0 var(--s1) 0 4px; border: 1px solid var(--well-edge); border-radius: 7px; background: var(--well); box-shadow: var(--well-shade); color: var(--fg); font-size: var(--text-meta); font-weight: 600; }
+.jira-chip-button:hover:not(:disabled) { background: var(--well-hover); }
 .jira-chip-button > .icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
 .jira-chip-button > .icon:first-child { color: var(--accent); }
 .jira-chip-button > .icon:last-child { width: 12px; height: 12px; color: var(--muted); }
 .jira-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jira-jql { flex: none; display: flex; gap: var(--s1); padding: var(--s1) var(--s2); border-bottom: 1px solid var(--edge); background: var(--panel); }
-.jira-jql input { flex: 1; min-width: 0; min-height: 24px; color: var(--fg); font: var(--text-section) var(--mono); }
-.jira-jql input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.jira-jql input { flex: 1; min-width: 0; min-height: 24px; font: var(--text-section) var(--mono); }
 .jira-jql button { flex: none; min-height: 24px; padding: 0 var(--s3); font-size: var(--text-meta); }
 .jira-board-bar { flex: none; display: flex; align-items: center; gap: var(--s3); min-width: 0; min-height: 36px; padding: 3px var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); }
-.jira-toggle { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 24px; padding: 0 var(--s2); border-color: var(--field-edge); background: var(--field); color: var(--muted); font-size: var(--text-meta); }
+.jira-toggle { flex: none; display: inline-flex; align-items: center; gap: 5px; }
 .jira-toggle .icon { width: 14px; height: 14px; }
-.jira-toggle[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--fg); }
 .jira-people { display: flex; align-items: center; gap: 3px; }
 .jira-person { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; transition: transform 80ms ease-out; }
 .jira-person:hover:not(:disabled) { background: transparent; transform: translateY(-1px); z-index: 1; }
@@ -1940,14 +1938,13 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-chooser-head span { color: var(--muted); }
 .jira-chooser .jira-choices { flex: 1; min-height: 0; width: 100%; max-width: 640px; border: 1px solid var(--edge); border-bottom: 0; border-radius: var(--block-radius) var(--block-radius) 0 0; background: var(--panel); }
 .jira-choices { display: flex; flex-direction: column; min-height: 0; }
-.jira-choices-search { flex: none; display: flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s3); border-bottom: 1px solid var(--line); color: var(--muted); }
+.jira-choices-search { flex: none; display: flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s3) 0; color: var(--muted); }
 .jira-choices-search .icon { flex: none; }
 .jira-choices-search input { flex: 1; min-width: 0; min-height: 30px; border-color: transparent; background: transparent; }
 .jira-choices-search input:focus-visible { outline: none; }
 .jira-choices-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s1) 5px 5px; }
 .jira-choices-section { margin: var(--s2) var(--s2) 3px; color: var(--muted); font-size: var(--text-section); font-weight: 600; letter-spacing: .02em; }
-.jira-choice { display: flex; align-items: center; gap: var(--s2); min-height: 38px; padding: 3px var(--s2); border-radius: var(--radius); cursor: default; }
-.jira-choice[aria-selected="true"] { background: var(--selected); }
+.jira-choice { display: flex; align-items: center; gap: var(--s2); min-height: 38px; padding: 3px var(--s2); border-radius: 7px; cursor: default; }
 .jira-choice .jira-tile { width: 26px; height: 26px; border-radius: 6px; font-size: 10px; }
 .jira-choice > .icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
 .jira-choice > .icon:last-child { color: var(--accent); }
@@ -1988,7 +1985,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-card { flex: none; display: flex; flex-direction: column; gap: 6px; padding: var(--s2) var(--s2) 6px 10px; border: 1px solid var(--edge); border-radius: 6px; background: var(--bg); box-shadow: 0 1px 2px color-mix(in srgb, var(--chrome) 35%, transparent); cursor: grab; content-visibility: auto; contain-intrinsic-size: auto 84px; transition: border-color 80ms ease-out, background 80ms ease-out; }
 .jira-card:hover { border-color: var(--line); background: color-mix(in srgb, var(--fg) 3%, var(--bg)); }
 .jira-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.jira-card[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: var(--pane-active); }
+.jira-card[aria-current="true"] { border-color: transparent; }
 .jira-card[data-dragging] { opacity: .45; }
 .jira-card[data-pending] { cursor: progress; opacity: .75; background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 10%, transparent), transparent); background-size: 200% 100%; animation: jira-pending 1.1s linear infinite; }
 @keyframes jira-pending { from { background-position: 100% 0; } to { background-position: -100% 0; } }
@@ -2006,7 +2003,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-crumb-link { flex: none; min-height: 20px; padding: 0 4px; border: 0; background: transparent; color: var(--muted); font: var(--text-section) var(--mono); }
 .jira-crumb-link:hover:not(:disabled) { color: var(--accent); background: var(--hover); }
 .jira-crumb-key { color: var(--fg); }
-.jira-detail-close { flex: none; min-width: 24px; min-height: 24px; color: var(--muted); }
+.jira-detail-close { flex: none; min-width: 24px; min-height: 24px; }
 .jira-detail-title { margin: 0; color: var(--fg); font-size: var(--text-heading); font-weight: 600; line-height: 1.3; text-wrap: pretty; }
 .jira-form .jira-detail-title { font-size: var(--text-ui); }
 .jira-form .jira-chip-button { justify-self: start; max-width: 100%; min-height: 28px; }
@@ -2014,11 +2011,10 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-status-button { min-height: 26px; max-width: 24ch; padding: 0 6px 0 var(--s2); font-size: var(--text-section); cursor: pointer; }
 .jira-status-button:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 28%, transparent); }
 .jira-status-button .icon { flex: none; width: 12px; height: 12px; }
-.jira-quiet { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.jira-quiet { display: inline-flex; align-items: center; gap: 5px; }
 .jira-quiet .icon { width: 14px; height: 14px; color: var(--muted); }
 .jira-detail-tools { display: flex; gap: 2px; margin-inline-start: auto; }
-.jira-detail-tools button[data-icon] { min-width: 26px; min-height: 26px; color: var(--muted); }
-.jira-detail-tools button[data-icon]:hover:not(:disabled) { color: var(--fg); }
+.jira-detail-tools button[data-icon] { min-width: 26px; min-height: 26px; }
 .jira-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); padding: var(--s3) var(--s4) var(--s4); }
 .jira-detail-side { order: -1; display: flex; flex-direction: column; gap: var(--s2); }
 .jira-detail-side > .jira-section-title { display: none; }
@@ -2107,7 +2103,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-expand > summary { color: var(--muted); font-weight: 600; cursor: pointer; }
 .jira-expand > div { padding: var(--s2) 0 0 var(--s3); }
 .jira-media-group { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s2); }
-.jira-file-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 var(--s2); border-color: var(--field-edge); background: var(--field); font-size: var(--text-meta); }
+.jira-file-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding-block: 0; font-size: var(--text-meta); }
 .jira-file-chip .icon { width: 14px; height: 14px; color: var(--muted); }
 
 /* Attachments and image previews */
@@ -2136,9 +2132,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-lightbox { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: color-mix(in srgb, var(--chrome) 65%, var(--bg)); }
 .jira-lightbox:focus-visible { outline: none; }
 .jira-lightbox-bar { flex: none; display: flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 var(--s2) 0 var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); }
-.jira-lightbox-bar button[data-icon] { min-width: 28px; min-height: 28px; color: var(--muted); }
-.jira-lightbox-bar button[data-icon]:hover:not(:disabled) { color: var(--fg); }
-.jira-lightbox-bar button[aria-pressed="true"] { color: var(--accent); }
+.jira-lightbox-bar button[data-icon] { min-width: 28px; min-height: 28px; }
 .jira-lightbox-title { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .jira-lightbox-count { margin-inline-end: var(--s2); color: var(--muted); font-size: var(--text-section); font-variant-numeric: tabular-nums; }
 .jira-lightbox-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--s4); overflow: auto; }
@@ -2157,7 +2151,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .jira-comment .jira-rich { font-size: var(--text-meta); line-height: 1.55; }
 .jira-composer { display: flex; gap: var(--s3); margin-top: var(--s4); }
 .jira-composer > .jira-avatar { width: 28px; height: 28px; font-size: 10.5px; }
-.jira-composer-field { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--field-edge); border-radius: var(--block-radius); background: var(--field); transition: border-color 80ms ease-out, box-shadow 80ms ease-out; }
+.jira-composer-field { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--well-edge); border-radius: 7px; background: var(--well); box-shadow: var(--well-shade); transition: border-color 80ms ease-out, box-shadow 80ms ease-out; }
 .jira-composer-field:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
 .jira-composer-box { width: 100%; min-height: 40px; padding: var(--s2) var(--s3); resize: none; border: 0; background: transparent; color: var(--fg); font: var(--text-meta)/1.5 var(--ui); }
 .jira-composer-box:focus-visible { outline: none; }
@@ -2394,7 +2388,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 /* Controls: the light under the pointer, the glow of a pressed key and the sliding tab. */
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.danger, button.pane-restart) {
+    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-jql, .jira-board-bar, .jira-detail-bar, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, .jira-person, .jira-status-button, :where(.settings-nav, .ui-segmented) > button), button.danger, button.jira-file-chip, button.pane-restart) {
       background-image: radial-gradient(var(--spread) calc(var(--spread) * .55) at var(--px, 50%) 100%, color-mix(in srgb, var(--lit) var(--cap-light), transparent), transparent);
       &:hover:not(:disabled, [aria-pressed="true"]) { --spread: 74px; box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--lit), 0 8px 20px -6px color-mix(in srgb, var(--lit) 70%, transparent); }
       &:active:not(:disabled) { --spread: 230px; translate: 0 2px; box-shadow: inset 0 1px 3px #0006, 0 2px 14px -2px color-mix(in srgb, var(--lit) 80%, transparent); }

@@ -136,7 +136,7 @@ function initializeJira({ tab, pane, record, signal }) {
   jqlInput.placeholder = 'project = ABC AND status = "In Progress" ORDER BY updated DESC';
   jqlInput.setAttribute('aria-label', 'JQL query');
   jqlInput.value = config.jql;
-  const jqlRun = Object.assign(button('Search', () => {}, 'Run the query (Enter)'), { type: 'submit', className: 'primary' });
+  const jqlRun = Object.assign(button('Search', () => {}, 'Run the query (Enter)'), { type: 'submit' });
   jqlBar.append(jqlInput, jqlRun);
   jqlBar.addEventListener('submit', event => {
     event.preventDefault();
@@ -1086,7 +1086,7 @@ function initializeJira({ tab, pane, record, signal }) {
     if (!projects) await loadProjects(false);
     if (form.hidden || !live()) return;
     if (!projects?.length) {
-      form.replaceChildren(uiElement('p', 'github-detail-error', 'No projects were found for this account.'), uiActions(button('Close', () => closeForm())));
+      form.replaceChildren(uiElement('p', 'github-detail-error', 'No projects were found for this account.'), uiActions(Object.assign(button('Close', () => closeForm()), { className: 'quiet' })));
       return;
     }
     buildForm();
@@ -1122,7 +1122,7 @@ function initializeJira({ tab, pane, record, signal }) {
     text.setAttribute('aria-label', 'Description');
     const mine = uiSwitch('Assign to me', true, () => {});
     const create = Object.assign(button('Create', () => {}), { className: 'primary', type: 'submit' });
-    const cancel = button('Cancel', () => closeForm());
+    const cancel = Object.assign(button('Cancel', () => closeForm()), { className: 'quiet' });
     const field = (label, control, tag = 'label') => {
       const node = uiElement(tag, 'github-field');
       node.append(uiElement('span', '', label), control);

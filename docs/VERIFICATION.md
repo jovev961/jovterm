@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## Jira block in the new look (2026-12-25)
+
+The tenth slice of issue #106: the board, the lists' choosers, the work item view, the composer, the image viewer and New Work Item. The list rows changed with the GitHub slice.
+
+- `npm run check` (172 files) and `npm test` (485 passed, 5 skipped for other systems) on Windows 11. New tests in `tests/controls.test.cjs`: the chosen choice and the open card share the key rule and are outlined in forced colours; no Jira rule keeps a selection fill or a field fill, and the toggle, Assign and file chip rules set no colours; the JQL row, board bar and detail bar hold keys in both copies of the key rule, with avatars and the status lozenge left out; the detail and image viewer bars hold the shared icon buttons; the choosers and the composer are wells; Cancel and Close are quiet and Search is no longer a main button; text keeps 4.5:1 on a chosen choice and in a chooser in every theme.
+- `npm run verify:jira` passed.
+- `npm run capture:look -- jira <folder> effects=off` and `… forced reduced` passed.
+- Captures, looked at: `screenshots/jira/` (rewritten by the harness), and in `screenshots/jira/look/` four `-before` pictures, three with Effects Off (`-off`) and three in forced colours (`-forced`).
+- Not checked: a real Atlassian sign-in, Effects Subtle by eye, macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## Docker block in the new look (2026-12-25)
 
 The ninth slice of issue #106: the Docker lists, details, logs and the Pull, Build and New Volume / Network bars.
