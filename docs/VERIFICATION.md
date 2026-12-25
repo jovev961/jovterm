@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## Paths in container shells (2026-12-25)
+
+The container part of issue #47. Ctrl+click on an absolute path in a container shell opens it in that container.
+
+- `npm run check` (176 files) and the unit tests (510 passed, 10 skipped for other systems) on Windows 11.
+- `npm run verify:docker` (extended; passed) with real mouse events in a container shell: a file with a line number (its path wraps to a second row), a folder, a path that does not exist and a relative path. Capture, looked at: `screenshots/docker/container-path-menu.png`.
+- `npm run verify:remote` (extended; passed): the same menu for a container on an SSH host, and the look inside it releases its connection.
+- `npm run verify:terminal` passed in 6 of 16 runs since the container files change, and in 7 of 11 on the code before it, partly run in turn. The same two failures came up on both: a command typed ahead that kept the old folder, and a click that did not land (#135). Every step passed in the green runs. The harness now prints what it saw when no menu opens.
+- Fixed in the harness: the step for container suggestions waited for a focus event, which a window behind another one never gets.
+- Not checked: a real SSH host, macOS and Linux in the running app. No benchmark was run.
+
 ## Files in containers, view only (2026-12-25)
 
 Issue #55. Browse Files in the Docker block opens File Explorer on a running container, and its files open in File Viewer.
@@ -8,7 +19,7 @@ Issue #55. Browse Files in the Docker block opens File Explorer on a running con
 - Fixed on the way: UTF-16 files, local ones too, opened as garbled Windows-1252 text, because the decoder was asked for a name it does not know. New test in `tests/files.test.cjs`.
 - `npm run verify:docker` and `npm run verify:remote` (extended; passed) with a scripted container (`scripts/container-tree.cjs`): the working folder, a link to a folder, a missing folder, a read-only Viewer, no reads while hidden, the stopped, missing and no-shell states with Retry, and on an SSH host nothing read before Connect. Captures, looked at: `screenshots/docker/container-files-dark.png`, `-light`, `-midnight` and `-stopped`, `screenshots/ssh-remote/remote-container-files.png`.
 - With the real Docker engine 29.9.2 and temporary Alpine and Debian slim containers, since removed: names with quotes, spaces and a leading dash, links, a FIFO, `/dev/zero`, a folder of 10,050 files, both ends of a 9 MB file, a user without permission, a stopped and a paused container, one without a shell and one that does not exist. A call takes about 0.2 s.
-- `npm run verify:widgets`, `verify:terminal`, `verify:sftp` and `verify:git` passed. `verify:sftp` failed in some runs at the step of #121. `verify:terminal` passed in two of four runs; the other two stopped at the Ctrl+click on a printed path, whose menu did not open. The code before this change passed both of its runs. The cause was not found; a real mouse event that misses is the likely one.
+- `npm run verify:widgets`, `verify:terminal`, `verify:sftp` and `verify:git` passed. `verify:sftp` failed in some runs at the step of #121. `verify:terminal` passed in two of four runs; it fails the same way on the code before this change (#135).
 - In a narrow block the container's name leaves little room for the path, as a server's name does.
 - Not checked: a real SSH host, macOS and Linux in the running app. No benchmark was run.
 

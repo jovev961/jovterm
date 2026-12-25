@@ -189,7 +189,7 @@ function pickHint(state, label, open) {
   const point = { clientX: box.left + span.column * box.width / term.cols, clientY: box.top + (span.row + 1) * box.height / term.rows };
   endHints();
   if (open && hint.kind === 'url') return window.jov.openLink(hint.text).catch(report);
-  if (open && hint.kind === 'path' && session && !session.container) return openTerminalPath(session.tab, session, session.id, hint.link, hint.row, point);
+  if (open && hint.kind === 'path' && session) return openTerminalPath(session.tab, session, session.id, hint.link, hint.row, point);
   window.jov.writeClipboard(hint.text)
     .then(() => report(new Error('Copied ' + (hint.text.length > 80 ? hint.text.slice(0, 79) + '…' : hint.text)), true)).catch(report);
 }

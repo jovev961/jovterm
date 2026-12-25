@@ -70,7 +70,7 @@ const windows = process.platform === 'win32';
           const x = text.indexOf(${JSON.stringify(needle)});
           if (x < 0 || /Write-Output|echo /.test(text)) continue;
           const screen = ${pane}.querySelector('.xterm-screen').getBoundingClientRect();
-          return { x: Math.round(screen.left + (x + 2.5) * screen.width / term.cols), y: Math.round(screen.top + (y - buffer.viewportY + 0.5) * screen.height / term.rows) };
+          return { folder: terminals.get(${pane}.dataset.id).marks.directoryAt(y), row: y, cols: term.cols, prompts: terminals.get(${pane}.dataset.id).marks.commands().slice(-3).map(item => item.prompt.line), x: Math.round(screen.left + (x + 2.5) * screen.width / term.cols), y: Math.round(screen.top + (y - buffer.viewportY + 0.5) * screen.height / term.rows) };
         }
       })())`));
       assert.ok(point, 'printed: ' + needle);
@@ -82,7 +82,15 @@ const windows = process.platform === 'win32';
       win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
       win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
       if (!choose) return;
-      await until('$("widget-menu").matches(":popover-open")');
+      try { await until('$("widget-menu").matches(":popover-open")'); } catch (error) {
+        console.error('No menu', JSON.stringify(point), await js(`JSON.stringify((() => {
+          const session = terminals.get(${pane}.dataset.id), term = session.term, screen = ${pane}.querySelector('.xterm-screen').getBoundingClientRect(), buffer = term.buffer.active;
+          const y = Math.floor((${point.y} - screen.top) / (screen.height / term.rows)), at = document.elementFromPoint(${point.x}, ${point.y});
+          return { directory: session.directory, folder: session.marks.directoryAt(buffer.viewportY + y), commands: session.marks.commands().slice(-4).map(item => [item.text, item.prompt.line, item.directory]), focused: document.hasFocus(), status: $('status').textContent, pointer: term.element.className, at: at?.className, inside: ${pane}.contains(at), base: buffer.baseY, view: buffer.viewportY,
+            row: buffer.getLine(buffer.viewportY + y)?.translateToString(true), size: [term.cols, term.rows], cell: screen.height / term.rows };
+        })())`));
+        throw error;
+      }
       const rows = JSON.parse(await js('JSON.stringify([...$("widget-menu").querySelectorAll("button")].map(row => row.textContent))'));
       assert.ok(rows.includes(choose) && rows.includes('Copy Path'), rows.join(' | '));
       await js(`[...$("widget-menu").querySelectorAll("button")].find(row => row.textContent === ${JSON.stringify(choose)}).click()`);
