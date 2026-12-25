@@ -1,5 +1,18 @@
 # JovTerm verification
 
+## Editing files in containers (2026-12-25)
+
+Issue #133. File Viewer saves text files in a container; File Explorer creates, renames and deletes there.
+
+- `npm run check` (182 files) and the unit tests on Windows 11: 550 passed, 23 skipped for other systems. New: `tests/container-edit.test.cjs` (what reaches the container, every refusal, the native question, and on Linux the script itself with `sh`, `dash`, `bash` and busybox). Its Linux part was also run in an Alpine container, as root and as a normal user.
+- `npm run verify:docker` (extended): saving, a file that changed in the container and is not overwritten, New File, Rename onto a name that exists, Rename, and Delete with Cancel and with Delete. 4 of the last 5 runs passed; in the other a simulated click on a path in the container shell did not land, as in #135. Captures, looked at: `screenshots/docker/container-file-saved.png` and `container-file-changed.png`.
+- `npm run verify:remote` (extended; passed): saving a file with an accent in it in a container on an SSH host.
+- `npm run verify:sftp`: 4 of 5 runs passed; the other failed as #121 describes.
+- With the real Docker engine 29.9.2, on Alpine and Debian: names with spaces, accents and a leading dash; owner, group and mode kept; links and hard links kept; `/etc/hosts`, which cannot be replaced, written in place; a text that arrived cut off and a full disk left the old file alone; a disk that filled up while writing in place kept the whole text in a temporary file and named it; a user without rights was refused; mount points and folders that hold one were not deleted or renamed; a volume, a disk in memory and the container's own layer were told apart.
+- A review found, before the merge, that Delete emptied a volume whose path had a space followed by a digit (the mount table was decoded wrongly on Debian) and that Save answered "Saved" when a write failed and the new text was as long as the old. Both were reproduced, fixed and covered by tests, with nine smaller points.
+- Known limits: a change within the same second that keeps the size is not noticed, and extended attributes of a saved file can be lost.
+- Not checked: a real SSH host, macOS and Linux in the running app. No benchmark was run.
+
 ## Copying from a container to this PC (2026-12-25)
 
 Issue #132. File Explorer copies files and folders out of a container with Copy and Paste, by dragging, and with F5 to a local Explorer in the same tab.

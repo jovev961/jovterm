@@ -123,6 +123,7 @@ function launch(args) {
   child.stdout = Object.assign(new EventEmitter(), { pause() {}, resume() {} });
   child.stderr = new EventEmitter();
   let input = '';
+  let sent = Buffer.alloc(0);
   let closed = false;
   const close = code => { if (closed) return; closed = true; host.events.delete(child); host.stats.delete(child); setImmediate(() => child.emit('close', code)); };
   const out = text => setImmediate(() => { if (!closed) child.stdout.emit('data', Buffer.from(text)); });
@@ -137,7 +138,7 @@ function launch(args) {
         out(procReply(op, rest) + 'jovterm-end ' + id + '\n');
       }
     },
-    end() {},
+    end(data) { if (data) sent = Buffer.from(data); },
   });
   setImmediate(() => {
     if (command === dockerProbe.command) {
@@ -167,7 +168,7 @@ function launch(args) {
       child.once('close', () => clearInterval(timer));
       return;
     }
-    const files = containerReply(tree, dockerArgs) || containerArchive(tree, dockerArgs);
+    const files = containerReply(tree, dockerArgs, sent) || containerArchive(tree, dockerArgs);
     if (files) { child.stdout.emit('data', files); setTimeout(() => close(0), 5); return; }
     try { out(dockerReply(dockerArgs)); setTimeout(() => close(0), 5); } catch (error) { child.stderr.emit('data', Buffer.from(error.message)); close(1); }
   });
@@ -325,6 +326,9 @@ let profile;
         await js(`[...filesPane.querySelectorAll('.file-row')].find(node => node.textContent.includes('server.js')).dispatchEvent(new MouseEvent('dblclick'))`);
         await until(`(window.viewPane = active.page.querySelector('.pane.viewer-block')) && fileEditorFor(viewPane)?.value().includes('listen(8080)')`, 'a file in a remote container');
         await shot('remote-container-files');
+        await js(`(() => { const editor = fileEditorFor(viewPane).editor; editor.executeEdits('test', [{ range: editor.getModel().getFullModelRange(), text: 'listen(8080) // über ssh\\n' }]); [...viewPane.querySelectorAll('.pane-tools button')].find(node => /^Save/.test(node.getAttribute('aria-label'))).click(); })()`);
+        await until(`/The change is lost when web is created again/.test(viewPane.textContent)`, 'a save in a remote container');
+        assert.equal(String(tree.srv.app['server.js']), 'listen(8080) // über ssh\n');
         await js('closePane(active, viewPane); closePane(active, filesPane); 0');
         // A path printed by a shell in that container: the look inside it releases its connection again.
         const connections = sshExec.stats().leases;

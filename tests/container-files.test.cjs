@@ -144,17 +144,19 @@ test('inspect names files and folders', async () => {
   await assert.rejects(scripted('what\n').invoke('container:inspect', null, 'web', '/a'), /unexpected reply/);
 });
 
-test('small files open whole and view only', async () => {
+test('small files open whole and can be edited, except the system’s', async () => {
   const text = await scripted(readReply(Buffer.from('one\r\ntwo'))).invoke('container:read', null, 'web', '/srv/a.txt');
   assert.deepEqual(text, {
     name: 'a.txt', path: '/srv/a.txt', size: 8, mtime: 1700000000000, revision: '8:1700000000:33188',
-    text: 'one\r\ntwo', truncated: false, offset: 0, encoding: 'utf8', editable: false, eol: 'crlf', readOnly: 'container',
+    text: 'one\r\ntwo', truncated: false, offset: 0, encoding: 'utf8', editable: true, eol: 'crlf',
   });
+  const system = await scripted(readReply(Buffer.from('1'))).invoke('container:read', null, 'web', '/proc/sys/vm/swappiness');
+  assert.deepEqual([system.editable, system.readOnly], [false, 'system']);
   const empty = await scripted(readReply(Buffer.alloc(0))).invoke('container:read', null, 'web', '/empty');
-  assert.deepEqual([empty.text, empty.editable, empty.truncated], ['', false, false]);
+  assert.deepEqual([empty.text, empty.editable, empty.truncated], ['', true, false]);
   // Text, not binary, although every other byte is NUL.
   const wide = await scripted(readReply(Buffer.from('\ufeffhi', 'utf16le'))).invoke('container:read', null, 'web', '/w');
-  assert.deepEqual([typeof wide.text, 'hex' in wide, wide.editable, wide.readOnly], ['string', false, false, 'container']);
+  assert.deepEqual([typeof wide.text, 'hex' in wide, wide.editable, wide.encoding], ['string', false, true, 'utf16le']);
   const binary = await scripted(readReply(Buffer.from([1, 0, 2]))).invoke('container:read', null, 'web', '/b');
   assert.deepEqual([binary.hex, binary.truncated], ['010002', false]);
   const image = await scripted(readReply(Buffer.from([137, 80]))).invoke('container:read', null, 'web', '/i.PNG');
@@ -166,7 +168,7 @@ test('large files send their start, or both ends for a tail', async () => {
   const data = Buffer.from(Array.from({ length: 300000 }, (_, index) => line(index)).join(''));
   assert.ok(data.length > imageLimit);
   const start = await scripted(readReply(data)).invoke('container:read', null, 'web', '/big.log');
-  assert.deepEqual([start.text.length, start.offset, start.truncated, start.readOnly], [previewLimit, 0, true, 'container']);
+  assert.deepEqual([start.text.length, start.offset, start.truncated, start.editable], [previewLimit, 0, true, false]);
   assert.equal(start.text, data.subarray(0, previewLimit).toString());
 
   const ends = { front: 8192, back: previewLimit + 1 };
