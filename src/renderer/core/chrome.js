@@ -725,12 +725,13 @@ function widgetStatus() {
       element.hidden = !text;
       element.dataset.tone = tone;
       const [label, current] = element.children;
-      if (action && element.childElementCount === 2 && current.className === 'widget-status-action' && current.textContent === action[0]) {
+      if (action && element.childElementCount === 2 && current.classList.contains('widget-status-action') && current.textContent === action[0]) {
         label.textContent = text;
         current.onclick = action[1];
       } else if (action) {
         const control = button(action[0], action[1]);
-        control.className = 'widget-status-action';
+        // A key like any other; Cancel is quiet.
+        control.className = action[0] === 'Cancel' ? 'widget-status-action quiet' : 'widget-status-action';
         element.replaceChildren(uiElement('span', '', text), control);
       } else if (element.textContent !== text || element.childElementCount) element.textContent = text;
       element.title = text;

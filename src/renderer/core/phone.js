@@ -192,9 +192,9 @@ function renderPhone() {
     const row = uiElement('li', 'setting-row');
     const label = uiElement('span', '', device.name);
     label.append(uiElement('small', '', 'Paired at ' + phoneTime.format(device.paired) + (device.watching ? ' · watching now' : ' · last seen ' + phoneTime.format(device.lastSeen))));
-    const revoke = button('Revoke', async () => {
+    const revoke = Object.assign(button('Revoke', async () => {
       try { phoneStatus = await window.jov.shareRevoke(device.id); renderPhone(); } catch (error) { report(error); }
-    });
+    }), { className: 'danger' });
     const controls = uiElement('span', 'setting-controls');
     controls.append(revoke);
     row.append(label, controls);

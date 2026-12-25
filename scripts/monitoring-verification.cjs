@@ -179,6 +179,14 @@ require.cache[modulePath].exports = options => {
           await js(`settings.theme = '${theme}'; applySettings()`);
           await shot('monitor-' + name);
         }
+        // The settings panel: space between the rows, and Metrics under a plain label.
+        await js(`settings.theme = 'dark'; applySettings();
+          if (!monitorPane.querySelector('.widget-panel:not([hidden])')) monitorPane.querySelector('.pane-tools [data-icon="settings"]').click();
+          monitorPane.querySelector('.widget-panel select').focus()`);
+        assert.deepEqual(await js(`(() => { const panel = monitorPane.querySelector('.widget-panel');
+          return [getComputedStyle(panel.querySelector('legend')).textTransform, getComputedStyle(panel.querySelectorAll('.widget-setting')[1]).borderTopWidth]; })()`), ['none', '0px']);
+        await shot('monitor-settings');
+        await js(`monitorPane.querySelector('.pane-tools [data-icon="settings"]').click()`);
         await until(() => collector.stats().leases === 1);
         assert.equal(helper.pid(), firstHelper);
         win.minimize();
