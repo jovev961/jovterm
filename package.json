@@ -12,6 +12,7 @@
     "verify:shell": "electron scripts/shell-verification.cjs",
     "verify:monitoring": "electron scripts/monitoring-verification.cjs",
     "capture:ui": "electron scripts/ui-captures.cjs",
+    "capture:look": "electron scripts/look-captures.cjs",
     "verify:attention": "electron scripts/attention-verification.cjs",
     "verify:terminal": "electron scripts/terminal-verification.cjs",
     "verify:shortcuts": "electron scripts/shortcuts-verification.cjs",

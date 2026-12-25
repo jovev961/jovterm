@@ -276,7 +276,7 @@ input.mono, textarea.mono { font: var(--text-meta)/1.5 var(--mono); }
    means state. The shapes show at every Effects level; the light and the motion are in the Signal part below.
    A field keeps its 1 px border as the edge of the well, so it never changes size. */
 @property --spread { syntax: "<length>"; inherits: false; initial-value: 0px; }
-:is(dialog, .widget-panel, .widget-row, .monitor-widget, .file-pane, .docker-pull, .docker-shell, .ssh-field, .github-widget, .git-branches-field, .serial-controls, .browser-find) :is(input:not([type="checkbox"], [type="range"]), select, textarea):not(:where(.palette-input > input, .explorer-location input, .jira-composer-box, .github-logs-head select)) {
+:is(dialog, .widget-panel, .widget-row, .monitor-widget, .file-pane, .docker-pull, .docker-shell, .ssh-field, .github-widget, .git-branches-field, .serial-controls, .browser-find) :is(input:not([type="checkbox"], [type="range"]), select, textarea):not(:where(.palette-input > input, .explorer-location input, .jira-composer-box)) {
   border-color: var(--well-edge); border-radius: 7px; background-color: var(--well); box-shadow: var(--well-shade);
   &:hover { background-color: var(--well-hover); }
   &:is(:user-invalid, [aria-invalid="true"]) { border-color: var(--danger); }
@@ -286,7 +286,7 @@ dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min
 
 /* Plain keys: every labelled action button of a dialog or a widget, launchpad tiles and overview cards. Rows
    and tabs that happen to be buttons are left out. The foot is a shadow, so a key takes no more room than its box. */
-:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.pane-restart {
+:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.pane-restart {
   --lit: var(--accent); padding: 4px 13px; border: 0; border-radius: 7px; background-color: var(--cap); color: var(--fg); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot);
   &:hover:not(:disabled) { background-color: var(--cap-hover); }
@@ -311,6 +311,9 @@ button.quiet { padding: 4px 13px; border: 0; border-radius: 7px; background: tra
 button.quiet:hover:not(:disabled) { background: var(--hover); }
 button.quiet:active:not(:disabled) { background: color-mix(in srgb, var(--fg) 15%, transparent); }
 button.quiet:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The chosen row of a list is a key too: raised, with an accent line. A list adds its row here. Lists where
+   several rows can be chosen (files, changes) keep the accent fill instead. */
+:is(.github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"])) { background: var(--cap); box-shadow: var(--key-on); }
 
 /* Selects use the customizable select, so the open list follows the theme instead of the OS. */
 select, ::picker(select) { appearance: base-select; }
@@ -334,7 +337,7 @@ input[role="switch"]:disabled { opacity: .5; cursor: default; }
 @media (forced-colors: active) {
   button:is(.primary, .danger, .quiet), .ui-segmented, .pane-search { border: 1px solid ButtonText; }
   button:is(.primary, .danger):disabled { border-color: GrayText; }
-  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], :is(.ui-segmented, .pane-bar, .git-diff-bar) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], .github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), :is(.ui-segmented, .pane-bar, .git-diff-bar) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane-search:has(input:focus-visible), :is(dialog, .pane, .git-branches-field) :is(input, select, textarea):focus-visible:not(:where(.pane-search *)) { outline: 2px solid Highlight !important; }
   input[role="switch"] { border: 1px solid ButtonText; }
   input[role="switch"]::before { forced-color-adjust: none; top: 2px; left: 2px; background: ButtonText; }
@@ -622,8 +625,9 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .pane-tools[data-collapsed] { margin-inline-end: 0; padding-inline-end: 0; border-inline-end: 0; }
 /* Run, Restart and Connect: a key as high as the tabs of a header, so its foot stays inside the bar. */
 .pane-bar button.pane-restart { min-height: 22px; margin-inline-end: var(--s1); padding: 0 10px; font-size: var(--text-meta); }
-.pane-bar button[data-icon] { min-width: var(--control-height); color: var(--muted); }
-.pane-bar button[data-icon]:hover:not(:disabled) { color: var(--fg); }
+/* Icon buttons of a header, and of a bar or row inside a block, are quiet until pointed at. A new bar adds itself here. */
+:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread) button[data-icon] { min-width: var(--control-height); color: var(--muted); }
+:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread) button[data-icon]:hover:not(:disabled) { color: var(--fg); }
 .pane-bar button:is([aria-pressed="true"], [aria-expanded="true"]):not(:where(.ui-segmented > button)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
 /* Search field (`uiSearch`): the filter and the search are one question, so they share one well. */
 .pane-search { display: flex; align-items: center; flex: 1 1 160px; min-width: min-content; max-width: 320px; height: 24px; margin-inline: var(--s1); border: 1px solid var(--well-edge); border-radius: 7px; background: var(--well); box-shadow: var(--well-shade); color: var(--muted); font-size: var(--text-meta); }
@@ -1679,10 +1683,10 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-viewport { flex: 1; min-height: 0; position: relative; overflow: auto; scrollbar-gutter: stable; }
 .github-viewport > .widget-state { position: absolute; inset: 0; }
 .github-window { position: absolute; top: 0; inset-inline: 0; }
-.github-row { height: 40px; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: var(--s2); padding-inline: var(--s2) var(--s3); border-bottom: 1px solid color-mix(in srgb, var(--edge) 55%, transparent); cursor: default; }
+.github-row { height: 40px; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: var(--s2); margin-inline: var(--s1); padding-inline: var(--s1) var(--s2); border-radius: 7px; cursor: default; }
 .github-row:hover { background: var(--hover); }
-.github-row[aria-selected="true"] { background: var(--selected); }
-.github-row.focused { box-shadow: inset 2px 0 var(--accent); }
+/* The row the keys move from, when it is not the chosen one. */
+.github-row.focused { outline: 1px dashed var(--accent); outline-offset: -1px; }
 .github-glyph { display: grid; place-items: center; color: var(--muted); }
 .github-glyph .icon, .github-checks .icon { width: 15px; height: 15px; }
 :is(.github-glyph, .github-checks, .github-pill, .github-dot):is([data-state="open"], [data-state="pass"]) { --state: var(--ansi-green); }
@@ -1722,11 +1726,18 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-check { display: flex; align-items: center; gap: var(--s2); min-height: 24px; min-width: 0; }
 .github-check > span:not(.github-dot) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .github-check small { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
-.github-check button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
+.github-check button[data-icon] { min-width: 22px; min-height: 22px; }
 .github-check .icon { width: 14px; height: 14px; }
 .github-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--state, var(--muted)); }
-.github-job-name { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.github-job-name:hover, .github-job-name[aria-pressed="true"] { color: var(--accent); }
+/* A job is a row that shows its log: the chosen one is the key, and the whole row answers the pointer. */
+.github-jobs .github-check { position: relative; margin-inline: calc(-1 * var(--s1)); padding-inline: var(--s1); border-radius: 7px; }
+.github-jobs .github-check:hover:not(:has(> [aria-pressed="true"])) { background: var(--hover); }
+.github-job-name { flex: 1; min-width: 0; min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.github-job-name::after { content: ""; position: absolute; inset: 0; border-radius: 7px; }
+.github-job-name:is(:hover, :active):not(:disabled) { background: transparent; }
+.github-job-name[aria-pressed="true"] { font-weight: 600; }
+.github-job-name:focus-visible { outline: none; }
+.github-job-name:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
 .github-markdown { padding: var(--s2) var(--s3); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); line-height: 1.5; }
 .github-markdown > :first-child { margin-top: 0; }
 .github-markdown > :last-child { margin-bottom: 0; }
@@ -1739,8 +1750,8 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-comment { display: flex; flex-direction: column; gap: 4px; }
 .github-comment header { color: var(--muted); font-weight: 600; }
 .github-comment .github-markdown { padding: var(--s1) var(--s2); }
-.github-comment-box, .github-form textarea, .github-form input:not([type="checkbox"]), .github-form select { width: 100%; color: var(--fg); font: inherit; }
-.github-comment-box, .github-form textarea { min-height: 64px; resize: vertical; }
+.github-comment-box, .github-form textarea, .github-form input:not([type="checkbox"]), .github-form select { width: 100%; }
+.github-comment-box, .github-form textarea { min-height: 64px; }
 .github-form textarea { min-height: 120px; font-family: var(--mono); font-size: var(--text-section); }
 .github-field { display: grid; gap: var(--s1); color: var(--muted); }
 .github-form .widget-setting { padding-inline: 0; }
@@ -1749,30 +1760,26 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-inline { margin-inline-start: var(--s1); min-height: 22px; padding: 0 var(--s2); font-size: var(--text-section); }
 .github-logs { flex: 1 0 180px; min-height: 180px; display: flex; flex-direction: column; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .github-logs-head { flex: none; display: flex; align-items: center; gap: var(--s2); min-height: 28px; padding-inline: 2px; border-bottom: 1px solid var(--edge); color: var(--muted); }
-.github-logs-head select { min-height: 22px; padding: 0 var(--s1); border: 0; background: transparent; color: var(--fg); font-weight: 600; font-size: var(--text-meta); }
+.github-logs-head select { min-height: 22px; padding-block: 0; font-size: var(--text-meta); }
 .github-logs-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-section); }
 .github-logs-head button { min-height: 22px; padding-block: 0; font-size: var(--text-section); }
-.github-logs-head button[data-icon] { min-width: 22px; padding: 0; color: var(--muted); }
+.github-logs-head button[data-icon] { min-width: 22px; }
 .github-logs-head .icon { width: 14px; height: 14px; }
 .github-log-text { flex: 1; min-height: 0; margin: 0; padding: var(--s1) var(--s2); overflow: auto; font: var(--text-section)/1.5 var(--mono); color: var(--fg); white-space: pre; tab-size: 4; overflow-wrap: normal; }
 .github-log-text:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Files changed: a bar, the file list (a select below 720 px) and one file's patch with review threads. */
 .github-review { flex: 1; min-height: 0; display: flex; flex-direction: column; container: github-review / inline-size; }
 .github-review-bar { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 2px var(--s2) 2px var(--s1); border-bottom: 1px solid var(--edge); background: var(--panel); white-space: nowrap; }
-.github-review-bar button[data-icon] { flex: none; min-width: var(--control-height); min-height: var(--control-height); padding: 0; border: 0; background: transparent; color: var(--muted); }
-.github-review-bar button[data-icon]:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
-.github-review-bar button[data-icon]:disabled { opacity: .4; }
+.github-review-bar button[data-icon] { flex: none; min-height: var(--control-height); }
 .github-review-bar .icon { width: 15px; height: 15px; }
 .github-review-title { flex: 0 1 auto; min-width: 60px; margin-inline: var(--s1) var(--s2); overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .github-review-select { display: none; flex: 1 1 160px; min-width: 0; height: 24px; min-height: 0; padding: 0 var(--s1); font: var(--text-section) var(--mono); }
 .github-review-bar .github-review-totals { flex: 1 1 auto; text-align: right; margin-inline-end: var(--s2); }
 .github-review-totals { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--text-section); font-variant-numeric: tabular-nums; }
-.github-review-submit { flex: none; min-height: 22px; padding: 0 var(--s3); font-size: var(--text-meta); }
+.github-review-bar > button:not([data-icon]) { flex: none; min-height: 22px; padding-block: 0; font-size: var(--text-meta); }
 .github-review-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(160px, 24%) minmax(0, 1fr); }
 .github-review-files { min-height: 0; overflow: auto; padding-block: 2px; border-inline-end: 1px solid var(--edge); background: var(--panel); }
-.github-review-file { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: 24px; padding: 0 var(--s2); border: 0; border-radius: 0; background: transparent; color: var(--fg); font: inherit; text-align: start; }
-.github-review-file:hover { background: var(--hover); }
-.github-review-file[aria-current="true"] { background: var(--selected); }
+.github-review-file { display: flex; align-items: center; gap: var(--s2); width: calc(100% - 2 * var(--s1)); min-height: 26px; margin-inline: var(--s1); padding: 0 var(--s1); border: 0; border-radius: 7px; background: transparent; color: var(--fg); font: inherit; text-align: start; }
 .github-review-file:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .github-review-state { flex: none; width: 1.5ch; color: var(--ansi-blue); font: 600 var(--text-section) var(--mono); text-align: center; }
 .github-review-state[data-state="added"] { color: var(--ansi-green); }
@@ -1816,7 +1823,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .github-thread-where { flex: 1; min-width: 0; color: var(--muted); font-weight: 600; }
 .github-thread .github-comment { margin-bottom: var(--s2); }
 .github-thread .github-comment header { display: flex; align-items: center; gap: var(--s1); }
-.github-thread .github-comment header button[data-icon] { min-width: 20px; min-height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.github-thread .github-comment header button[data-icon] { min-width: 20px; min-height: 20px; }
 .github-thread .github-comment header .icon { width: 13px; height: 13px; }
 .github-review-draft { display: flex; flex-direction: column; gap: var(--s1); }
 .github-review-composer { display: flex; }
@@ -1824,7 +1831,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @container github-review (max-width: 719px) {
   .github-review-layout { grid-template-columns: minmax(0, 1fr); }
   .github-review-files { display: none; }
-  .github-review-select { display: block; }
+  .github-review-select { display: inline-flex; }
   .github-review-bar .github-review-totals, .github-review-title { display: none; }
   .github-thread, .github-review-composer { margin-inline-start: var(--s2); }
 }
@@ -2395,7 +2402,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 /* Controls: the light under the pointer, the glow of a pressed key and the sliding tab. */
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.danger, button.pane-restart) {
+    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, :where(.settings-nav, .ui-segmented) > button), button.danger, button.pane-restart) {
       background-image: radial-gradient(var(--spread) calc(var(--spread) * .55) at var(--px, 50%) 100%, color-mix(in srgb, var(--lit) var(--cap-light), transparent), transparent);
       &:hover:not(:disabled, [aria-pressed="true"]) { --spread: 74px; box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--lit), 0 8px 20px -6px color-mix(in srgb, var(--lit) 70%, transparent); }
       &:active:not(:disabled) { --spread: 230px; translate: 0 2px; box-shadow: inset 0 1px 3px #0006, 0 2px 14px -2px color-mix(in srgb, var(--lit) 80%, transparent); }

@@ -267,3 +267,39 @@ test('launchpad tiles and overview cards read in every tone, at rest and under t
     }
   }
 });
+
+// A block that has moved to the shared controls keeps sizes and layout of its own, and nothing else.
+const blockRules = prefix => css.split(/\r?\n/).filter(line => line.trimStart().startsWith(prefix));
+const widgetFiles = folder => fs.readdirSync(path.join(__dirname, '..', 'src/renderer/widgets', folder)).map(name => [name, read(`src/renderer/widgets/${folder}/${name}`)]);
+
+test('GitHub: the chosen row is a key, icon buttons and fields are the shared ones, Cancel is quiet', () => {
+  const chosen = css.split(/\r?\n/).find(line => line.includes('{ background: var(--cap); box-shadow: var(--key-on); }') && line.includes('.github-row[aria-selected="true"]'));
+  assert.ok(chosen, 'chosen rows share one rule');
+  for (const row of ['.github-review-file[aria-current="true"]', '.github-job-name[aria-pressed="true"]']) assert.ok(chosen.includes(row), row);
+  assert.match(css, /\.github-row\[aria-selected="true"\][^{]*\{ outline: 2px solid Highlight/);
+  for (const rule of blockRules('.github-')) {
+    assert.doesNotMatch(rule, /var\(--selected\)|var\(--field(-edge|-hover)?\)/, rule.slice(0, 80));
+    if (/^[^{]*(button\[data-icon\]|select)[^{]*\{/.test(rule)) assert.doesNotMatch(rule.slice(rule.indexOf('{')), /(^|[ ;{])(color|background|border|border-color|box-shadow):/, rule.slice(0, 80));
+  }
+  assert.doesNotMatch(css, /\.github-logs-head select\)/);
+  for (const [name, source] of widgetFiles('github')) {
+    for (const line of source.split(/\r?\n/)) {
+      if (/(button|action)\('(Cancel|Close)'/.test(line)) assert.match(line, /'quiet'/, name + ': ' + line.trim().slice(0, 60));
+    }
+  }
+  assert.match(read('src/renderer/widgets/github/github-review.js'), /classList\.toggle\('primary', sheet\.hidden && !composer && !replying\.size\)/);
+});
+
+test('GitHub: state glyphs and the detail line read on the chosen row in every theme', () => {
+  const base = tokens(':root');
+  for (const [name, own] of [['dark', {}], ['light', tokens(':root[data-theme="light"]')], ['midnight', tokens(':root[data-theme="midnight"]')]]) {
+    const theme = { ...base, ...own };
+    const paint = token => color(`var(--${token})`, theme);
+    for (const tone of ['ansi-green', 'violet', 'danger', 'ansi-yellow', 'muted', 'accent']) {
+      const ratio = contrast(paint(tone), paint('cap'));
+      assert.ok(ratio >= 3, `${name} ${tone} glyph on the chosen row: ${ratio.toFixed(2)}`);
+    }
+    assert.ok(contrast(paint('muted'), paint('cap')) >= 4.5, name + ' meta line');
+    assert.ok(contrast(paint('fg'), paint('cap')) >= 4.5, name + ' title');
+  }
+});

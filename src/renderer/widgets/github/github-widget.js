@@ -789,7 +789,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     });
     const note = uiElement('span', 'github-logs-note', logState.key === key ? logState.note : '');
     logHead.append(mode, note);
-    if (logState.reading) logHead.append(action('Cancel', () => cancelLog(), 'Stop reading the log'));
+    if (logState.reading) logHead.append(action('Cancel', () => cancelLog(), 'Stop reading the log', 'quiet'));
     else logHead.append(iconButton('refresh', 'Read the log again', () => loadLog(true, logState.job)));
     const text = uiElement('pre', 'github-log-text', logState.key === key ? logState.text : '');
     text.tabIndex = 0;
@@ -1110,7 +1110,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       buildForm(defaults);
     } catch (error) {
       if (form.hidden || !live()) return;
-      form.replaceChildren(uiElement('p', 'github-detail-error', githubProblem(error).text), uiActions(button('Close', () => closeForm())));
+      form.replaceChildren(uiElement('p', 'github-detail-error', githubProblem(error).text), uiActions(Object.assign(button('Close', () => closeForm()), { className: 'quiet' })));
     }
   }
 
@@ -1137,7 +1137,7 @@ function initializeGithub({ tab, pane, record, signal }) {
     const draftSwitch = uiSwitch('Draft', false, () => {}, 'Not ready for review yet');
     // A submit button: the form's submit handler creates the pull request.
     const create = Object.assign(button('Create Pull Request', () => {}), { className: 'primary', type: 'submit' });
-    const cancel = button('Cancel', () => closeForm());
+    const cancel = Object.assign(button('Cancel', () => closeForm()), { className: 'quiet' });
     const field = (label, control) => {
       const node = uiElement('label', 'github-field');
       node.append(uiElement('span', '', label), control);
