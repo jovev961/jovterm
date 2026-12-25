@@ -313,7 +313,7 @@ button.quiet:active:not(:disabled) { background: color-mix(in srgb, var(--fg) 15
 button.quiet:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The chosen row of a list is a key too: raised, with an accent line. A list adds its row here. Lists where
    several rows can be chosen (files, changes) keep the accent fill instead. */
-:is(.github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"])) { background: var(--cap); box-shadow: var(--key-on); }
+:is(.github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"]) { background: var(--cap); box-shadow: var(--key-on); }
 
 /* Selects use the customizable select, so the open list follows the theme instead of the OS. */
 select, ::picker(select) { appearance: base-select; }
@@ -337,7 +337,7 @@ input[role="switch"]:disabled { opacity: .5; cursor: default; }
 @media (forced-colors: active) {
   button:is(.primary, .danger, .quiet), .ui-segmented, .pane-search { border: 1px solid ButtonText; }
   button:is(.primary, .danger):disabled { border-color: GrayText; }
-  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], .github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), :is(.ui-segmented, .pane-bar, .git-diff-bar, .git-log-filters) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], .github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], :is(.ui-segmented, .pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane-search:has(input:focus-visible), :is(dialog, .pane, .git-branches-field) :is(input, select, textarea):focus-visible:not(:where(.pane-search *)) { outline: 2px solid Highlight !important; }
   input[role="switch"] { border: 1px solid ButtonText; }
   input[role="switch"]::before { forced-color-adjust: none; top: 2px; left: 2px; background: ButtonText; }
@@ -626,9 +626,9 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 /* Run, Restart and Connect: a key as high as the tabs of a header, so its foot stays inside the bar. */
 .pane-bar button.pane-restart { min-height: 22px; margin-inline-end: var(--s1); padding: 0 10px; font-size: var(--text-meta); }
 /* Icon buttons of a header, and of a bar or row inside a block, are quiet until pointed at. A new bar adds itself here. */
-:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote) button[data-icon] { min-width: var(--control-height); color: var(--muted); }
-:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote) button[data-icon]:hover:not(:disabled) { color: var(--fg); }
-:is(.pane-bar, .git-diff-bar, .git-log-filters) button:is([aria-pressed="true"], [aria-expanded="true"]):not(:where(.ui-segmented > button)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
+:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote, .docker-logs-head, .docker-pull, .docker-build-row) button[data-icon] { min-width: var(--control-height); color: var(--muted); }
+:is(.pane-bar, .github-review-bar, .github-logs-head, .github-check, .github-thread, .git-diff-bar, .git-log-filters, .git-stash-tools, .git-console-head, .git-remote, .docker-logs-head, .docker-pull, .docker-build-row) button[data-icon]:hover:not(:disabled) { color: var(--fg); }
+:is(.pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row) button:is([aria-pressed="true"], [aria-expanded="true"]):not(:where(.ui-segmented > button)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--well)); box-shadow: inset 0 1px 3px #0004, inset 0 -2px var(--accent); }
 /* Search field (`uiSearch`): the filter and the search are one question, so they share one well. */
 .pane-search { display: flex; align-items: center; flex: 1 1 160px; min-width: min-content; max-width: 320px; height: 24px; margin-inline: var(--s1); border: 1px solid var(--well-edge); border-radius: 7px; background: var(--well); box-shadow: var(--well-shade); color: var(--muted); font-size: var(--text-meta); }
 .pane-search:has(> select:not([hidden])) { flex-basis: 280px; max-width: 430px; }
@@ -1496,10 +1496,9 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-viewport { flex: 1; min-height: 0; position: relative; overflow: auto; scrollbar-gutter: stable; }
 .docker-viewport > .widget-state { position: absolute; inset: 0; }
 .docker-window { position: absolute; top: 0; inset-inline: 0; }
-.docker-row { height: 28px; cursor: default; }
-.docker-row:hover { background: var(--hover); }
-.docker-row[aria-selected="true"] { background: var(--selected); }
-.docker-row.focused { box-shadow: inset 2px 0 var(--accent); }
+.docker-row { height: 28px; border-radius: 7px; cursor: default; }
+.docker-row:hover:not([aria-selected="true"]) { background: var(--hover); }
+.docker-row.focused { outline: 1px dashed var(--accent); outline-offset: -1px; }
 .docker-row .mono, .docker-facts .mono { font-family: var(--mono); font-size: var(--text-section); color: var(--muted); }
 .docker-name { font-weight: 600; padding-inline-start: calc(var(--docker-depth, 0) * 14px); }
 .docker-row.docker-columns[data-kind="group"] { grid-template-columns: minmax(0, 1fr); }
@@ -1526,7 +1525,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-logs-head { flex: none; display: flex; align-items: center; gap: var(--s2); height: 26px; padding-inline: var(--s2) 2px; border-bottom: 1px solid var(--edge); color: var(--muted); }
 .docker-logs-head > span:first-child { color: var(--fg); font-weight: 600; }
 .docker-logs-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-section); }
-.docker-logs-head button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
+.docker-logs-head button[data-icon] { min-width: 22px; min-height: 22px; }
 .docker-logs-head .icon { width: 14px; height: 14px; }
 .docker-log-text { flex: 1; min-height: 0; margin: 0; padding: var(--s1) var(--s2); overflow: auto; font: var(--text-section)/1.5 var(--mono); color: var(--fg); white-space: pre; tab-size: 4; }
 .docker-log-text:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1537,10 +1536,10 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-note { color: var(--muted); }
 .docker-pull { flex: none; display: flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2) var(--s1) var(--s3); border-bottom: 1px solid var(--edge); background: var(--panel); }
 .docker-pull > .icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
-.docker-pull input { flex: 0 1 280px; min-width: 120px; min-height: var(--control-height); padding: 2px var(--s2); color: var(--fg); font: var(--text-section) var(--mono); }
+.docker-pull input { flex: 0 1 280px; min-width: 120px; min-height: var(--control-height); padding: 2px var(--s2); font: var(--text-section) var(--mono); }
 .pane :is(.docker-shell, .docker-create) select { min-height: var(--control-height); padding-block: 2px; font-size: var(--text-meta); }
 .docker-pull-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--text-section) var(--mono); }
-.docker-pull > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
+.docker-pull > button[data-icon] { min-width: 22px; min-height: 22px; }
 .docker-build { flex-direction: column; align-items: stretch; gap: var(--s1); }
 .docker-build-row { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .docker-build-row > .icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
@@ -1548,8 +1547,8 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .docker-build input[name="docker-build-tag"] { flex: 0 1 180px; min-width: 100px; }
 .docker-build input[name="docker-build-file"] { flex: 0 1 120px; min-width: 80px; }
 .docker-build input:read-only { color: var(--muted); }
-.docker-build-row > button[data-icon] { min-width: 22px; min-height: 22px; color: var(--muted); }
-.docker-build-args { resize: vertical; min-height: 48px; max-height: 160px; padding: var(--s1) var(--s2); border: 1px solid; color: var(--fg); font: var(--text-section)/1.5 var(--mono); }
+.docker-build-row > button[data-icon] { min-width: 22px; min-height: 22px; }
+.docker-build-args { resize: vertical; min-height: 48px; max-height: 160px; padding: var(--s1) var(--s2); font: var(--text-section)/1.5 var(--mono); }
 .docker-build-note:empty { display: none; }
 .docker-build-log { flex: none; max-height: 200px; margin: 0; padding: var(--s1) var(--s2); overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); color: var(--fg); font: var(--text-section)/1.5 var(--mono); white-space: pre; tab-size: 4; }
 .docker-build-log:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

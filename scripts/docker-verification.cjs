@@ -336,6 +336,8 @@ require.cache[modulePath].exports = options => {
         await until(() => reader.pulls.length === 2);
         reader.pulls[1].stdout.emit('data', '3.20: Pulling from library/alpine\n9a1b2c3d4e5f: Downloading [=====>    ]  1.2MB/3.6MB\n');
         await until(() => js('dockerPane.querySelector(".docker-pull-note").textContent.includes("Downloading")'));
+        // While it pulls, the bar shows a quiet Cancel in place of Pull.
+        assert.deepEqual(await js(`[...dockerPane.querySelectorAll('.docker-pull:not(.docker-build, .docker-create) > button:not([data-icon], [hidden])')].map(node => node.textContent + ':' + node.className)`), ['Cancel:quiet']);
         await shot('docker-pull');
         images.push({ id: 'sha256:' + hex('alpine3.20'), repository: 'alpine', tag: '3.20', size: '7.8MB', created: 'Less than a second ago' });
         reader.pulls[1].emit('exit', 0);
@@ -467,6 +469,7 @@ require.cache[modulePath].exports = options => {
         await js(`dockerPane.querySelector('.pane-tools [data-icon="settings"]').click();
           dockerPane.querySelector('.widget-panel input[role="switch"]').click();`);
         await until(async () => (await rows()).length === 5);
+        assert.deepEqual(await js(`[...dockerPane.querySelectorAll('.widget-panel button')].filter(node => node.textContent.startsWith('Prune')).map(node => node.className)`), ['danger', 'danger', 'danger']);
         await shot('docker-settings');
         assert.deepEqual(await js('workspaceWidgets.get(dockerPane).serialize().config'),
           { view: 'containers', showStopped: false, groupCompose: true, stats: true, shell: 'sh', tail: 300, buildDir: realBuild, buildTag: 'shop-web:dev' });
