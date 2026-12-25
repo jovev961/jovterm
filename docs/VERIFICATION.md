@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## SSH Hosts, Serial and Browser in the new look (2026-12-25)
+
+The twelfth slice of issue #106.
+
+- `npm run check` (172 files) and `npm test` (487 passed, 5 skipped for other systems) on Windows 11. New test in `tests/controls.test.cjs`: the chosen host shares the key rule and is outlined in forced colours; no SSH Hosts, Serial or Browser rule keeps a selection fill or a field fill, and the rules for their icon buttons, selects, address and Find field set no colours; the address bar is in the shared field rule and the ssh command's copy button in the shared icon rule; the section heading is no longer capitals; Cancel is quiet, Clear Browsing Data… is a danger key, and Save and Terminal share one main button.
+- `npm run verify:ssh-hosts`, `npm run verify:serial` and `npm run verify:browser` passed, with new checks: a quiet Cancel beside Import, Save as the only main button while a profile has changes and Terminal once it is saved, the address as a 24 px well, and Clear Browsing Data… as a danger key.
+- `npm run capture:look -- <harness> <folder> effects=off` and `… forced reduced` passed for all three.
+- Captures, looked at: `screenshots/ssh-hosts/`, `screenshots/serial/` and `screenshots/browser/` (rewritten by the harnesses), and in `screenshots/hosts-look/` four `-before` pictures, three with Effects Off (`-off`) and three in forced colours (`-forced`).
+- Not checked: a real SSH host, a real serial device, Effects Subtle by eye, macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## System Monitor, Process Manager and Network in the new look (2026-12-25)
 
 The eleventh slice of issue #106. System Monitor keeps its cards and their separating lines; only the card label changed.
