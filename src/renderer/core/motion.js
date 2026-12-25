@@ -62,10 +62,12 @@ function setRunState(tab, pane, state, info = {}) {
 // A job a block runs beside its other work: a Git push, an image pull. A block can have several at once, so
 // each has its own entry in the island, and the block stays lit until the last one ends. Returns the function
 // that ends the job: 'ok', 'fail', or nothing when it was cancelled or its block closed. Only the first call counts.
+// A long job that ends out of sight also raises attention, after the in-app toast that may stand in for it.
 const paneJobs = new WeakMap();
 function startRun(tab, pane, label) {
   const job = {};
   const jobs = paneJobs.get(pane) || new Set();
+  const since = performance.now();
   paneJobs.set(pane, jobs.add(job));
   paintRun(tab, pane, 'running');
   trackRun(job, tab, pane, 'running', { label });
@@ -73,6 +75,7 @@ function startRun(tab, pane, label) {
     if (!jobs.delete(job)) return;
     paintRun(tab, pane, jobs.size ? 'running' : state);
     trackRun(job, tab, pane, state, state === 'ok' ? { outcome: 'done', ...info } : info);
+    if (state) raiseLongRun(tab, pane, label, state === 'ok' ? 'finished' : info.outcome || 'failed', performance.now() - since);
   };
 }
 

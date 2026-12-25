@@ -1,7 +1,7 @@
 'use strict';
 
-// Attention: a block that rang the bell, sent a terminal notification, finished a long command, or exited
-// while out of sight. It badges its tab and workspace until the block is seen, and shows a Windows
+// Attention: a block that rang the bell, sent a terminal notification, finished a long command or job, or
+// exited while out of sight. It badges its tab and workspace until the block is seen, and shows a Windows
 // notification when the window is in the background or the block is not on screen.
 const attentionPanes = new Map();
 const toastTargets = new Map();
@@ -26,6 +26,14 @@ function raiseAttention(tab, pane, kind, message) {
   attentionPanes.set(pane, { tab, kind, message: String(message).slice(0, 240), count: (previous?.count || 0) + 1 });
   renderAttention();
   showToast(tab, pane, kind, message);
+}
+
+// A command or a job (a push, a pull, a build) that ran at least as long as Settings says. `ending` is how it
+// ended, in words. A shorter one ends quietly.
+function raiseLongRun(tab, pane, label, ending, elapsed) {
+  if (!settings.longCommand || elapsed < settings.longCommand * 1000) return;
+  const seconds = Math.round(elapsed / 1000);
+  raiseAttention(tab, pane, 'done', label + ' ' + ending + ' after ' + (seconds < 120 ? seconds + ' s' : Math.round(seconds / 60) + ' min') + '.');
 }
 
 function showToast(tab, pane, kind, message) {

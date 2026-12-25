@@ -1,5 +1,13 @@
 # JovTerm verification
 
+## Notifications for long jobs (2026-12-25)
+
+Issue #84. A Git or Docker job, or a copy to or from a server, that ran at least as long as Settings → Terminal → Long commands and jobs says and ends out of sight raises attention like a long command: a badge, and one Windows notification unless notifications are off.
+
+- `npm run check` (172 files) and `npm test` (490 passed, 5 skipped for other systems) on Windows 11. New tests in `tests/motion.test.cjs`: a job tells once how it ended and how long it ran, a cancelled one says nothing, and the time set in Settings (or Off) decides.
+- `npm run verify:attention` (extended; passed): a job that ends while the window is in the background notifies once, also when its block is on screen; a short job and a cancelled one do not; with notifications off only the badge shows. Notifications are intercepted, and the page is told that it has no focus.
+- Not checked: a real notification on the desktop, macOS and Linux in the running app. No benchmark was run.
+
 ## The new look: block settings, status line actions and the last leftovers (2026-12-25)
 
 The last slice of issue #106.

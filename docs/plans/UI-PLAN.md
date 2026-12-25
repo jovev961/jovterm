@@ -15,7 +15,6 @@ Open work is in GitHub issues (see "Tasks" in `AGENTS.md`), not in this file. "N
 
 - #82: badge pop (slice 2)
 - #83: pause the orbit for blocks out of sight (slice 4)
-- #84: notify when a Git or Docker job ends in the background (slice 4)
 - #88: group headings in the palette (slice 6)
 - #85: ambient light drift (slice 12)
 - #86: Git graph (slice 13)
@@ -163,8 +162,9 @@ Tenth slice, 2026-12-21 (`motion.js`, `git-widget.js`, `docker-widget.js`, the l
 
 - Slice 4, now done for Git and Docker: fetch, update, push, clone and commit, and image pulls, builds and Compose Up,
   show in the run light, the tab, the island and the failure toast. A block with several jobs stays lit until the last
-  one ends. GitHub has no long local job, so it has no light. Not done: a Windows notification when such a job ends
-  while JovTerm is in the background, and pausing the orbit by code for blocks out of sight.
+  one ends. GitHub has no long local job, so it has no light. A Windows notification when a long one ends
+  while JovTerm is in the background was added on 2026-12-25 (#84). Not done: pausing the orbit by code for blocks
+  out of sight.
 - Slice 13, further: the gliding hover is shared (`glideHover`) and used by Process Manager, Network, Docker, File
   Explorer and Git's changes, Log and Stashes. Not yet: the Git graph. The interactive rebase list, popups and
   pickers keep the plain hover.
