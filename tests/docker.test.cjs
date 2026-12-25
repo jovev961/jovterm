@@ -6,7 +6,7 @@ const registerDocker = require('../src/main/docker');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseLines, container, image, validTarget, dockerError, volume, network, volumeUsers, createArgs, volumeSizes, parseBuildArgs } = registerDocker;
+const { parseLines, container, image, validTarget, dockerError, volume, network, volumeUsers, createArgs, volumeSizes, parseBuildArgs, contextArgs } = registerDocker;
 const { confirmation } = require('../src/main/confirm');
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -14,13 +14,13 @@ const lease = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const containerRow = (id, name, state = 'running') => JSON.stringify({ ID: id, Names: name, Image: 'nginx', State: state });
 
 // A service wired to fake handle/send/confirm and a fake Docker CLI.
-function service({ which = async () => 'C:\\docker.exe', confirm = async () => true, outputs = {}, sshExec, grants } = {}) {
+function service({ which = async () => 'C:\\docker.exe', confirm = async () => true, outputs = {}, sshExec, grants, chooseFile } = {}) {
   const handlers = new Map();
   const sent = [];
   const runs = [];
   const children = [];
   const docker = registerDocker({
-    sshExec, grants,
+    sshExec, grants, chooseFile,
     handle: (channel, action) => handlers.set(channel, action),
     send: (...args) => sent.push(args),
     confirm: async (...args) => { runs.push(['confirm', ...args]); return confirm(...args); },
@@ -504,6 +504,19 @@ test('builds run in a granted folder, find the Dockerfile, stream progress and r
   assert.deepEqual([failure.built, failure.failed], [false, true]);
   assert.match(failure.message, /^#6 ERROR: .*exit code: 2$/);
   assert.match(failure.log, /\n$/);
+
+  // A step that finds no engine of its own is a failed build; without any step the engine is off.
+  const noEngine = 'failed to connect to the docker API at unix:///var/run/docker.sock\n';
+  const nested = call('docker:build', null, lease(4), { dir, tag: 'app' });
+  await started(4);
+  children.at(-1).stderr.emit('data', '#6 [2/2] RUN docker ps\n#6 0.2 ' + noEngine + 'ERROR: ' + noEngine);
+  children.at(-1).emit('exit', 1);
+  assert.equal((await nested).failed, true);
+  const off = call('docker:build', null, lease(5), { dir, tag: 'app' });
+  await started(5);
+  children.at(-1).stderr.emit('data', 'ERROR: ' + noEngine);
+  children.at(-1).emit('exit', 1);
+  await assert.rejects(off, /^Error: NODAEMON: /);
   assert.equal(docker.stats().jobs, 0);
 });
 
@@ -553,4 +566,65 @@ test('Docker contexts: listed from the CLI, every call and reader prefixed, sepa
   call('docker:unsubscribe', lease(2));
   assert.equal(docker.stats().readers, 0);
   await assert.rejects(call('docker:containers', { context: 'gone' }), /^Error: NOCONTEXT: /);
+});
+
+test('Docker 29 wording for an engine that is off or refused', () => {
+  for (const text of ['failed to connect to the docker API at unix:///Users/me/.docker/run/docker.sock; check if the path is correct and if the daemon is running',
+    'failed to connect to the docker API at tcp://10.0.0.5:2376: dial tcp 10.0.0.5:2376: connect: connection refused',
+    'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock']) {
+    assert.match(dockerError({ stderr: text }).message, /^permission/.test(text) ? /^NODAEMON: This user may not use .* permission denied/ : /^NODAEMON: The Docker engine is not running/);
+    assert.match(dockerError({ stderr: text }, '', 'context lab').message, /^NODAEMON: The Docker engine on context lab /);
+  }
+});
+
+test('new context addresses: known schemes only, no password, nothing ssh could read as an option', () => {
+  const host = address => contextArgs({ name: 'lab', address }, new Set())[3];
+  for (const address of ['tcp://build-box:2376', 'tcp://10.0.0.5:2375', 'tcp://[fe80::1]:2376', 'ssh://build-box', 'ssh://me@build-box:2222',
+    'ssh://me+ci@build-box/run/user/1000/docker.sock', 'tcp://[fe80::1%25eth0]:2376', 'tcp://build-box.lan.:2376',
+    'unix:///var/run/docker.sock', 'unix:///Users/Jane Doe/a,b.sock', 'npipe:////./pipe/docker_engine']) assert.equal(host(address), 'host=' + address);
+  assert.equal(host(' TCP://build-box:2376/ '), 'host=tcp://build-box:2376');
+  for (const [address, message] of [
+    ['', /such as tcp/], [null, /such as tcp/], ['build-box:2376', /Start the address/], ['http://build-box:80', /Start the address/], ['fd://3', /Start the address/],
+    ['tcp://build-box', /Add the port/], ['tcp://build-box:0', /port from 1/], ['tcp://build-box:70000', /port from 1/], ['tcp://me@build-box:2376', /no user name/],
+    ['tcp://build-box:2376?x=1', /only the host/], ['tcp://build-box:2376,skip-tls-verify=true', /only the host/], ['tcp://a\nb:1', /such as tcp/], ['tcp://"a":1', /such as tcp/],
+    ['ssh://me:secret@build-box', /password out/], ['tcp://me:secret@build-box:2376', /password out/], ['ssh://-oProxyCommand=x', /host name/], ['ssh://-l@build-box', /valid user/],
+    ['ssh://build-box/run/$(id)', /only the host/], ['tcp://build-box:2376/run/docker.sock', /only the host/], ['tcp://b\u00fccher.example:2376', /host name/], ['unix://run/docker.sock', /full path/], ['npipe://docker', /named pipe/],
+  ]) assert.throws(() => host(address), error => /^ADDRESS: /.test(error.message) && message.test(error.message), String(address));
+});
+
+test('new context arguments: names, quoting and certificate files', () => {
+  const chosen = new Set(['/certs/ca.pem', '/certs/a,"b"=c.pem', '/certs/key.pem']);
+  const request = { name: 'lab', address: 'tcp://build-box:2376' };
+  assert.deepEqual(contextArgs({ ...request, description: ' -x Lab ' }, chosen), ['context', 'create', '--description=-x Lab', '--docker', 'host=tcp://build-box:2376', 'lab']);
+  assert.equal(contextArgs({ ...request, ca: '/certs/ca.pem' }, chosen)[3], 'host=tcp://build-box:2376,ca=/certs/ca.pem');
+  assert.equal(contextArgs({ ...request, ca: '/certs/ca.pem', cert: '/certs/a,"b"=c.pem', key: '/certs/key.pem' }, chosen)[3],
+    'host=tcp://build-box:2376,ca=/certs/ca.pem,"cert=/certs/a,""b""=c.pem",key=/certs/key.pem');
+  // With a second `=` the CLI reads the value as CSV.
+  assert.equal(contextArgs({ name: 'lab', address: 'unix:///run/a=b,c.sock' }, chosen)[3], '"host=unix:///run/a=b,c.sock"');
+  assert.throws(() => contextArgs({ ...request, cert: '/certs/ca.pem' }, chosen), /together with its key/);
+  assert.throws(() => contextArgs({ ...request, ca: '/etc/passwd' }, chosen), /with Browse/);
+  assert.throws(() => contextArgs({ ...request, description: 'a\nb' }, chosen), /one line/);
+  // Certificates belong to TCP; another address ignores them.
+  assert.equal(contextArgs({ name: 'lab', address: 'ssh://build-box', ca: '/certs/ca.pem' }, chosen)[3], 'host=ssh://build-box');
+  for (const name of ['', 'x', 'default', '-H', 'a b', 'a/b', undefined]) assert.throws(() => contextArgs({ ...request, name }, chosen), /^Error: NAME: /);
+});
+
+test('a context is created on this PC with files from the native picker, and errors name their field', async () => {
+  const titles = [];
+  let result = '';
+  const { call, runs } = service({ chooseFile: async title => { titles.push(title); return titles.length === 1 ? null : '/certs/ca.pem'; }, outputs: { context: () => result } });
+  const request = { name: 'lab', address: 'tcp://build-box:2376', ca: '/certs/ca.pem' };
+  assert.equal(await call('docker:context-file', 'ca'), null);
+  await assert.rejects(call('docker:context-create', request), /with Browse/);
+  assert.equal(await call('docker:context-file', 'ca'), '/certs/ca.pem');
+  await assert.rejects(call('docker:context-file', 'toString'), /certificate or a key/);
+  assert.equal(await call('docker:context-create', request), 'lab');
+  assert.deepEqual(runs, [['context', 'create', '--docker', 'host=tcp://build-box:2376,ca=/certs/ca.pem', 'lab']]);
+  result = Object.assign(new Error('exit 1'), { stderr: 'context "lab" already exists' });
+  await assert.rejects(call('docker:context-create', request), /^Error: NAME: context "lab" already exists/);
+  // A missing file is not an engine that is off.
+  result = Object.assign(new Error('exit 1'), { stderr: 'open C:\\certs\\ca.pem: The system cannot find the file specified.' });
+  await assert.rejects(call('docker:context-create', request), /^Error: open C:/);
+  const without = service({ which: async () => null });
+  await assert.rejects(without.call('docker:context-create', { name: 'lab', address: 'ssh://build-box' }), /^Error: NODOCKER: /);
 });
