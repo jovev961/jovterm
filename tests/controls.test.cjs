@@ -408,3 +408,47 @@ test('Docker: the chosen row is a key, bar icons are the shared ones, Cancel is 
   }
   assert.match(widget, /pullButton\.classList\.toggle\('primary', !\(buildOpen && mainBar === 'build'\)\)/);
 });
+
+test('Jira: choosers are wells, the board toggle and Assign are keys, chosen choices and cards are keys', () => {
+  const lines = css.split(/\r?\n/);
+  const chosen = lines.find(line => line.includes('{ background: var(--cap); box-shadow: var(--key-on); }') && line.includes('.github-row[aria-selected="true"]'));
+  for (const row of ['.jira-choice[aria-selected="true"]', '.jira-card[aria-current="true"]']) {
+    assert.ok(chosen.includes(row), row);
+    assert.ok(lines.some(line => line.includes(row) && line.includes('{ outline: 2px solid Highlight')), row + ' in forced colours');
+  }
+  for (const rule of blockRules('.jira-')) {
+    assert.doesNotMatch(rule, /var\(--selected\)|var\(--field(-edge|-hover)?\)/, rule.slice(0, 80));
+    // The chooser's search is a bare line of type, like the palette's.
+    if (rule.startsWith('.jira-choices-search') || rule.slice(0, rule.indexOf('{')).includes(' .icon')) continue;
+    if (/^[^{]*(button\[data-icon\]|\bselect\b|\binput\b|-toggle|-quiet|-file-chip)[^{]*\{/.test(rule)) assert.doesNotMatch(rule.slice(rule.indexOf('{')), /(^|[ ;{])(color|background|border|border-color|box-shadow):/, rule.slice(0, 80));
+  }
+  const keys = lines.filter(line => /\.jira-preview-notice, \.launchpad\) button:not\(/.test(line));
+  assert.equal(keys.length, 2);
+  for (const line of keys) {
+    for (const place of ['.jira-jql', '.jira-board-bar', '.jira-detail-bar', 'button.jira-file-chip']) assert.ok(line.includes(place), place + ' holds keys');
+    assert.match(line, /:not\([^)]*\.jira-person, \.jira-status-button/, 'avatars and the status lozenge are not keys');
+  }
+  const icons = lines.find(line => line.startsWith(':is(.pane-bar,') && line.includes('button[data-icon] { min-width'));
+  for (const bar of ['.jira-detail-top', '.jira-detail-tools', '.jira-lightbox-bar']) assert.ok(icons.includes(bar), bar + ' holds quiet icon buttons');
+  assert.match(css, /\.jira-chip-button \{[^}]*border: 1px solid var\(--well-edge\);[^}]*background: var\(--well\); box-shadow: var\(--well-shade\)/);
+  assert.match(css, /\.jira-composer-field \{[^}]*border: 1px solid var\(--well-edge\);[^}]*background: var\(--well\); box-shadow: var\(--well-shade\)/);
+  for (const [name, source] of widgetFiles('jira')) {
+    for (const line of source.split(/\r?\n/)) {
+      if (/button\('(Cancel|Close)'/.test(line)) assert.match(line, /'quiet'/, name + ': ' + line.trim().slice(0, 60));
+    }
+  }
+  assert.doesNotMatch(read('src/renderer/widgets/jira/jira-widget.js'), /button\('Search'[^\n]*'primary'/, 'Search is a plain key, so the view keeps one main button');
+});
+
+test('Jira: priorities, types and the detail line read on a chosen choice or card in every theme', () => {
+  const base = tokens(':root');
+  for (const [name, own] of [['dark', {}], ['light', tokens(':root[data-theme="light"]')], ['midnight', tokens(':root[data-theme="midnight"]')]]) {
+    const theme = { ...base, ...own };
+    const paint = token => color(`var(--${token})`, theme);
+    assert.ok(contrast(paint('fg'), paint('cap')) >= 4.5, name + ' title');
+    assert.ok(contrast(paint('muted'), paint('cap')) >= 4.5, name + ' detail line');
+    assert.ok(contrast(paint('accent'), paint('cap')) >= 4.5, name + ' current choice');
+    assert.ok(contrast(paint('fg'), paint('well')) >= 4.5, name + ' chooser text');
+    assert.ok(contrast(paint('muted'), paint('well')) >= 4.5, name + ' composer placeholder');
+  }
+});
