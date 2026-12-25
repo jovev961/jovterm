@@ -452,3 +452,20 @@ test('Jira: priorities, types and the detail line read on a chosen choice or car
     assert.ok(contrast(paint('muted'), paint('well')) >= 4.5, name + ' composer placeholder');
   }
 });
+
+test('Monitor and Network: the chosen process or connection is a key, sort headers are quiet labels, Cancel is quiet', () => {
+  const lines = css.split(/\r?\n/);
+  const chosen = lines.find(line => line.includes('{ background: var(--cap); box-shadow: var(--key-on); }') && line.includes('.github-row[aria-selected="true"]'));
+  assert.ok(chosen.includes('.process-row[aria-selected="true"]'));
+  assert.ok(lines.some(line => line.includes('.process-row[aria-selected="true"]') && line.includes('{ outline: 2px solid Highlight')), 'chosen row in forced colours');
+  for (const prefix of ['.process-', '.monitor-', '.network-']) {
+    for (const rule of blockRules(prefix)) assert.doesNotMatch(rule, /var\(--selected\)|var\(--field(-edge|-hover)?\)/, rule.slice(0, 80));
+  }
+  assert.match(css, /\.process-header button:hover:not\(:disabled\), \.process-header \[aria-sort\]:not\(\[aria-sort="none"\]\) button \{ color: var\(--fg\); background: transparent; \}/);
+  assert.doesNotMatch(lines.find(line => line.startsWith('.monitor-heading h3')), /uppercase|letter-spacing/, 'card labels are plain words');
+  for (const file of ['monitoring.js', 'network-widget.js']) {
+    for (const line of read('src/renderer/widgets/' + file).split(/\r?\n/)) {
+      if (/button\('(Cancel|Close)'/.test(line)) assert.match(line, /'quiet'/, file + ': ' + line.trim().slice(0, 60));
+    }
+  }
+});

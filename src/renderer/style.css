@@ -313,7 +313,7 @@ button.quiet:active:not(:disabled) { background: color-mix(in srgb, var(--fg) 15
 button.quiet:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The chosen row of a list is a key too: raised, with an accent line. A list adds its row here. Lists where
    several rows can be chosen (files, changes) keep the accent fill instead. */
-:is(.github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], .jira-choice[aria-selected="true"], .jira-card[aria-current="true"]) { background: var(--cap); box-shadow: var(--key-on); }
+:is(.github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], .jira-choice[aria-selected="true"], .jira-card[aria-current="true"], .process-row[aria-selected="true"]) { background: var(--cap); box-shadow: var(--key-on); }
 
 /* Selects use the customizable select, so the open list follows the theme instead of the OS. */
 select, ::picker(select) { appearance: base-select; }
@@ -337,7 +337,7 @@ input[role="switch"]:disabled { opacity: .5; cursor: default; }
 @media (forced-colors: active) {
   button:is(.primary, .danger, .quiet), .ui-segmented, .pane-search { border: 1px solid ButtonText; }
   button:is(.primary, .danger):disabled { border-color: GrayText; }
-  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], .github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], .jira-choice[aria-selected="true"], .jira-card[aria-current="true"], :is(.ui-segmented, .pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row, .jira-lightbox-bar) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .settings-nav button[aria-current="true"], jov-list [role="option"][aria-selected="true"], .command-row[aria-selected="true"], .popup [aria-current="true"], .github-row[aria-selected="true"], .github-review-file[aria-current="true"], .github-check:has(> .github-job-name[aria-pressed="true"]), .git-branch-row[aria-selected="true"], .git-log-row.selected, .git-log-file.selected, .git-push-commit.selected, .quick-open-row[aria-selected="true"], .file-tab:has([aria-selected="true"]), .docker-row[aria-selected="true"], .jira-choice[aria-selected="true"], .jira-card[aria-current="true"], .process-row[aria-selected="true"], :is(.ui-segmented, .pane-bar, .git-diff-bar, .git-log-filters, .docker-build-row, .jira-lightbox-bar) button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane-search:has(input:focus-visible), :is(dialog, .pane, .git-branches-field) :is(input, select, textarea):focus-visible:not(:where(.pane-search *)) { outline: 2px solid Highlight !important; }
   input[role="switch"] { border: 1px solid ButtonText; }
   input[role="switch"]::before { forced-color-adjust: none; top: 2px; left: 2px; background: ButtonText; }
@@ -709,7 +709,7 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .monitor-section[data-group="network"] { --tone: var(--teal); }
 .monitor-section[data-group="gpu"] { --tone: var(--folder); }
 .monitor-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); min-height: 20px; }
-.monitor-heading h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--text-section); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
+.monitor-heading h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--text-meta); font-weight: 600; }
 .pane .monitor-widget .monitor-heading select { min-height: 20px; max-width: 60%; padding-block: 0; font-size: var(--text-section); }
 .monitor-bars { flex: none; display: flex; align-items: flex-end; gap: 2px; height: 14px; }
 .monitor-bars i { width: 3px; height: 100%; border-radius: 1px; background: color-mix(in srgb, var(--tone) 75%, transparent); transform: scaleY(var(--load, .08)); transform-origin: bottom; }
@@ -750,15 +750,14 @@ dialog.sheet.broadcast { width: min(520px, calc(100vw - 32px)); max-height: min(
 .process-header { height: 28px; background: var(--panel); border-bottom: 1px solid var(--edge); scrollbar-gutter: stable; overflow: hidden; }
 .process-header button { width: 100%; min-height: 24px; padding-inline: 0; text-align: end; border: 0; background: transparent; color: var(--muted); font-size: var(--text-meta); font-weight: 600; white-space: nowrap; }
 .process-header > :first-child button { text-align: start; }
-.process-header button:hover { color: var(--fg); background: var(--hover); }
+.process-header button:hover:not(:disabled), .process-header [aria-sort]:not([aria-sort="none"]) button { color: var(--fg); background: transparent; }
 .process-viewport { flex: 1; min-height: 0; position: relative; overflow: auto; scrollbar-gutter: stable; }
 .process-window { position: absolute; top: 0; inset-inline: 0; }
-.process-row { height: 28px; cursor: default; }
+.process-row { height: 28px; border-radius: 7px; cursor: default; }
 .process-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .process-row span:first-child { padding-inline-start: min(48px, calc(var(--process-depth) * 10px)); }
 .process-row span:not(:first-child) { text-align: end; }
-.process-row:hover { background: var(--hover); }
-.process-row[aria-selected="true"] { background: var(--selected); }
+.process-row:hover:not([aria-selected="true"]) { background: var(--hover); }
 .process-details { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s1) var(--s2); padding: var(--s2); border-top: 1px solid var(--edge); background: var(--panel); }
 .process-details .monitor-detail { flex: 1 1 150px; }
 :is(.process-details, .git-stash-tools) button.danger:disabled { visibility: visible; }

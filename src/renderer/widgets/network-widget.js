@@ -99,7 +99,7 @@ function initializeNetwork(environment) {
   port.setAttribute('aria-label', 'Port to test');
   const pingButton = button('Ping', () => runProbe('ping'), 'Send four echo requests');
   const portButton = button('Test Port', () => runProbe('tcp'), 'Open one TCP connection to the port');
-  const cancelButton = button('Cancel', () => cancelProbe(), 'Stop this check');
+  const cancelButton = Object.assign(button('Cancel', () => cancelProbe(), 'Stop this check'), { className: 'quiet' });
   cancelButton.hidden = true;
   const results = uiElement('div', 'network-probe-results');
   results.setAttribute('role', 'status');
