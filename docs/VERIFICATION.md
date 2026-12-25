@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## Docker block in the new look (2026-12-25)
+
+The ninth slice of issue #106: the Docker lists, details, logs and the Pull, Build and New Volume / Network bars.
+
+- `npm run check` (172 files) and `npm test` (483 passed, 5 skipped for other systems) on Windows 11. New test in `tests/controls.test.cjs`: the chosen row shares the key rule and is outlined in forced colours; no Docker rule keeps a selection fill, a field fill or colours for an icon button, select, input or the build arguments; the logs header, Pull bar and Build row hold the shared icon buttons, and the Build row shows pressed ones; Cancel is quiet, the Prune buttons are danger keys, and Pull and Build share one main button.
+- `npm run verify:docker` passed, with new checks that a running pull shows a quiet Cancel and that the three Prune buttons are danger keys. `npm run verify:remote` passed.
+- `npm run capture:look -- docker <folder> effects=off` and `… forced reduced` passed.
+- Captures, looked at: `screenshots/docker/` and `screenshots/ssh-remote/` (rewritten by the harnesses), and in `screenshots/docker/look/` four `-before` pictures, three with Effects Off (`-off`) and three in forced colours (`-forced`).
+- Not checked: a real Docker engine, Effects Subtle by eye, macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## File Explorer, File Viewer tabs and Quick Open in the new look (2026-12-25)
 
 The eighth slice of issue #106: the Explorer's location, filter and column headers, File Viewer's file tabs, Quick Open, the SSH prompt and Transfer Files.

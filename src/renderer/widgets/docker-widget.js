@@ -173,9 +173,9 @@ function initializeDocker({ tab, pane, record, signal }) {
   panel.element.append(stoppedSwitch, composeSwitch, usageSwitch,
     uiActions(button('Connection…', () => connectionMenu(panel.button), 'This PC, an SSH profile or a Docker context')),
     uiSetting('Clean up', uiActions(
-      button('Prune Volumes…', () => prune('volumes'), 'Remove every volume no container uses'),
-      button('Prune Networks…', () => prune('networks'), 'Remove every network no container is attached to'),
-      button('Prune Images…', () => prune('images'), 'Remove untagged images no container uses'))),
+      Object.assign(button('Prune Volumes…', () => prune('volumes'), 'Remove every volume no container uses'), { className: 'danger' }),
+      Object.assign(button('Prune Networks…', () => prune('networks'), 'Remove every network no container is attached to'), { className: 'danger' }),
+      Object.assign(button('Prune Images…', () => prune('images'), 'Remove untagged images no container uses'), { className: 'danger' }))),
     uiSetting('Log lines', uiSelect('Log lines', dockerLogTails.map(lines => [lines, 'Last ' + lines]), config.tail, value => {
       config.tail = Number(value);
       layoutChanged();
@@ -249,7 +249,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   const pullButton = button('Pull', () => {}, 'Pull this image' + (remote ? ' on ' + remote.name : ''));
   pullButton.type = 'submit';
   pullButton.className = 'primary';
-  const pullCancel = button('Cancel', () => cancelPull(), 'Stop pulling');
+  const pullCancel = Object.assign(button('Cancel', () => cancelPull(), 'Stop pulling'), { className: 'quiet' });
   const pullClose = iconButton('close', 'Close', () => hidePull());
   const pullNote = uiElement('span', 'docker-pull-note');
   pullNote.setAttribute('role', 'status');
@@ -324,7 +324,7 @@ function initializeDocker({ tab, pane, record, signal }) {
   const buildButton = button('Build', () => {}, 'Build this image' + (remote ? ' on ' + remote.name : ''));
   buildButton.type = 'submit';
   buildButton.className = 'primary';
-  const buildCancel = button('Cancel', () => cancelBuild(), 'Stop the build');
+  const buildCancel = Object.assign(button('Cancel', () => cancelBuild(), 'Stop the build'), { className: 'quiet' });
   buildCancel.hidden = true;
   const argsToggle = toolButton('options', 'Build arguments', () => {
     buildArgs.hidden = !buildArgs.hidden;
@@ -1136,10 +1136,19 @@ function initializeDocker({ tab, pane, record, signal }) {
     }
   }
 
+  // One main button: with the Pull and Build bars both open, the one opened last keeps it.
+  let mainBar = '';
+  function markMain(opened) {
+    if (opened) mainBar = opened;
+    pullButton.classList.toggle('primary', !(buildOpen && mainBar === 'build'));
+    buildButton.classList.toggle('primary', !(pullOpen && mainBar === 'pull'));
+  }
+
   function showBuild() {
     setView('images');
     buildOpen = true;
     buildBar.hidden = false;
+    markMain('build');
     (remote || buildDir.value ? buildTag : browse).focus();
   }
 
@@ -1147,6 +1156,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (building) return;
     buildOpen = false;
     buildBar.hidden = true;
+    markMain();
     table.focus({ preventScroll: true });
   }
 
@@ -1238,6 +1248,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     setView('images');
     pullOpen = true;
     pullBar.hidden = false;
+    markMain('pull');
     if (ref) pullInput.value = ref;
     pullInput.focus();
     pullInput.select();
@@ -1247,6 +1258,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (pulling) return;
     pullOpen = false;
     pullBar.hidden = true;
+    markMain();
     pullNote.textContent = '';
     table.focus({ preventScroll: true });
   }

@@ -386,3 +386,25 @@ test('Files: a tab name, its folder and the dirty dot read on the chosen tab in 
     assert.ok(contrast(paint('accent'), paint('cap')) >= 3, name + ' dirty dot');
   }
 });
+
+test('Docker: the chosen row is a key, bar icons are the shared ones, Cancel is quiet and Prune is a danger key', () => {
+  const lines = css.split(/\r?\n/);
+  const chosen = lines.find(line => line.includes('{ background: var(--cap); box-shadow: var(--key-on); }') && line.includes('.github-row[aria-selected="true"]'));
+  assert.ok(chosen.includes('.docker-row[aria-selected="true"]'));
+  assert.ok(lines.some(line => line.includes('.docker-row[aria-selected="true"]') && line.includes('{ outline: 2px solid Highlight')), 'chosen row in forced colours');
+  for (const rule of blockRules('.docker-')) {
+    assert.doesNotMatch(rule, /var\(--selected\)|var\(--field(-edge|-hover)?\)/, rule.slice(0, 80));
+    if (rule.includes(':read-only')) continue;
+    if (/^[^{]*(button\[data-icon\]|\bselect\b|\binput\b|textarea|-build-args)[^{]*\{/.test(rule)) assert.doesNotMatch(rule.slice(rule.indexOf('{')), /(^|[ ;{])(color|background|border|border-color|box-shadow):/, rule.slice(0, 80));
+  }
+  const icons = lines.find(line => line.startsWith(':is(.pane-bar,') && line.includes('button[data-icon] { min-width'));
+  for (const bar of ['.docker-logs-head', '.docker-pull', '.docker-build-row']) assert.ok(icons.includes(bar), bar + ' holds quiet icon buttons');
+  const pressed = lines.find(line => line.startsWith(':is(.pane-bar,') && line.includes('button:is([aria-pressed="true"], [aria-expanded="true"])'));
+  assert.ok(pressed.includes('.docker-build-row'), 'Build arguments and Build log show as pressed');
+  const widget = read('src/renderer/widgets/docker-widget.js');
+  for (const line of widget.split(/\r?\n/)) {
+    if (/button\('(Cancel|Close)'/.test(line)) assert.match(line, /'quiet'/, line.trim().slice(0, 60));
+    if (/button\('Prune /.test(line)) assert.match(line, /'danger'/, line.trim().slice(0, 60));
+  }
+  assert.match(widget, /pullButton\.classList\.toggle\('primary', !\(buildOpen && mainBar === 'build'\)\)/);
+});
