@@ -514,6 +514,8 @@ function initializeDocker({ tab, pane, record, signal }) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Engine of context ' + context + ' unreachable', detail: problem.text.replace(/^The Docker engine on context \S+ is not running, or this user cannot reach it\. /, ''), actions: [retry] });
       } else if (problem.code === 'NODAEMON' && remote) {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine unavailable on ' + remote.name, detail: 'Start the engine there, or add this user to the docker group, then choose Retry.', actions: [retry] });
+      } else if (problem.code === 'NODAEMON' && /^This user may not/.test(problem.text)) {
+        state.show({ symbol: 'docker', tone: 'error', title: 'No access to the Docker engine', detail: problem.text, actions: [retry] });
       } else if (problem.code === 'NODAEMON') {
         state.show({ symbol: 'docker', tone: 'error', title: 'Docker engine is not running', detail: 'Start Docker Desktop, then choose Retry.', actions: [retry] });
       } else if (remote && !service.info) {
