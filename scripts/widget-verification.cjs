@@ -142,6 +142,12 @@ protocol.registerSchemesAsPrivileged([require('../src/main/backgrounds').privile
         win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b' });
         await until('fileExplorerPane.querySelector("[aria-label=\'Filter files\']").value === "b"');
         assert.deepEqual(await names(), ['..', 'sample.bin']);
+        // The filter is the shared search field; its clear button empties it and keeps the row open.
+        assert.equal(await js('Boolean(fileExplorerPane.querySelector(".explorer-filter > .pane-search input[name=\'filter-files\']"))'), true);
+        await fs.writeFile(path.join(__dirname, '..', 'screenshots', 'ui', 'explorer-filter.png'), (await win.capturePage()).toPNG());
+        await js('fileExplorerPane.querySelector(".explorer-filter [aria-label=\'Clear Search\']").click()');
+        assert.equal((await names()).length, 7);
+        assert.equal(await js('fileExplorerPane.querySelector(".explorer-filter").hidden'), false);
         await js(`fileExplorerPane.querySelector('[aria-label="Filter files"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
         assert.equal((await names()).length, 7);
         await js(`fileExplorerPane.querySelector('[aria-label="example.txt"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 200 }))`);

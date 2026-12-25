@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## File Explorer, File Viewer tabs and Quick Open in the new look (2026-12-25)
+
+The eighth slice of issue #106: the Explorer's location, filter and column headers, File Viewer's file tabs, Quick Open, the SSH prompt and Transfer Files.
+
+- `npm run check` (172 files) and `npm test` (482 passed, 5 skipped for other systems) on Windows 11. New tests in `tests/controls.test.cjs`: the chosen file tab and Quick Open row share the key rule and are outlined in forced colours; no Explorer, file tab, column, Quick Open or SSH prompt rule keeps a selection fill or a field fill; the folder path is a well through the shared rule and the filter is built with `uiSearch`; a tab's name, folder and dirty dot keep their contrast on the chosen tab in every theme.
+- `npm run verify:widgets` passed, with a new check that the filter is the shared search field and that its clear button empties it, and a new capture `screenshots/ui/explorer-filter.png`. `npm run verify:sftp` passed in four runs of seven. It fails now and then at its Viewer step, after a listing reports "The item no longer exists on the server"; five runs on the code before this slice gave four passes and the same failure once, so it is not from this slice. Filed as #121.
+- `npm run capture:look -- widget <folder> effects=off` and `… forced reduced` passed.
+- Captures, looked at: `screenshots/wave/files-*.png`, `screenshots/ui/file-tabs-*.png`, `screenshots/ui/quick-open-*.png`, `screenshots/ui/explorer-filter.png` and `screenshots/sftp/` (rewritten by the harnesses), and in `screenshots/files-look/` four `-before` pictures, three with Effects Off (`-off`) and three in forced colours (`-forced`).
+- Not checked: the SFTP harness with Effects Off or forced colours, Effects Subtle by eye, macOS and Linux in the running app, a real high contrast theme, and a screen reader. The Cancel in a block's status line (a running copy) is still a small bordered button; it is part of the last slice. No benchmark was run.
+
 ## Git block in the new look (2026-12-25)
 
 The seventh slice of issue #106: Commit, Log, Stashes, the diff and merge bars, the branch popup, rebase, remotes and Push Commits.
