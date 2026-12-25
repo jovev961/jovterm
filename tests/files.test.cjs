@@ -123,3 +123,12 @@ test('fs:find searches the granted folder only, one search per lease', async () 
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('UTF-16 files open as text and save in their encoding', async () => {
+  const { readContent, encodeText } = require('../src/main/file-content');
+  for (const [encoding, data] of [['utf16le', Buffer.from('\ufeffhéllo\n', 'utf16le')], ['utf16be', Buffer.from('\ufeffhéllo\n', 'utf16le').swap16()]]) {
+    const result = await readContent({ name: 'a.txt', path: '/a.txt', size: data.length }, async (buffer, position) => data.copy(buffer, 0, position), false, () => '.txt');
+    assert.deepEqual([result.text, result.encoding, result.editable], ['héllo\n', encoding, true]);
+    assert.deepEqual(encodeText(result.text, 'r', encoding), data);
+  }
+});

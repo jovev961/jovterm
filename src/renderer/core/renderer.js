@@ -106,8 +106,22 @@ function sshRemote(value) {
   return remote;
 }
 
-// Explorer and Viewer: local, or an SSH host named by user, host and port.
+// The container an Explorer or Viewer shows, on this PC, on one of its Docker contexts or (with remote) on an SSH
+// host. It is kept by name, so a container Compose creates again is still found.
+function fileContainer(value, remote) {
+  const id = value?.id;
+  if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(id)) return undefined;
+  return { id, name: typeof value.name === 'string' && value.name ? value.name.slice(0, 255) : id.slice(0, 64), ...(!remote && dockerContextName(value.context) ? { context: value.context } : {}) };
+}
+
+function containerContext({ remote, container }) {
+  const engine = remote?.host || container.context;
+  return executionContext('container', ((engine ? engine + '/' : '') + container.id).slice(0, 255));
+}
+
+// Explorer and Viewer: local, an SSH host named by user, host and port, or a container.
 function fileContext(config) {
+  if (config.container) return containerContext(config);
   return config.remote ? executionContext('ssh', sshFileKey(config.remote)) : executionContext('local');
 }
 
@@ -660,10 +674,8 @@ function terminalConfig(value) {
 }
 
 function terminalContext(config) {
-  if (config.container && config.remote) return executionContext('container', (config.remote.host + '/' + config.container.id).slice(0, 255));
-  if (config.remote) return executionContext('ssh', config.remote.host);
-  if (config.container?.context) return executionContext('container', (config.container.context + '/' + config.container.id).slice(0, 255));
-  return config.container ? executionContext('container', config.container.id) : executionContext('local');
+  if (config.container) return containerContext(config);
+  return config.remote ? executionContext('ssh', config.remote.host) : executionContext('local');
 }
 
 function addWidget(tab, record, orientation, mount, initialData) {
@@ -693,8 +705,8 @@ function launchWidget(type) {
 function dispatchWidgetCommand(source, tab, command, payload) {
   if (!['explorer', 'git', 'preview'].includes(source) || !tabs.includes(tab)) return;
   if (command === 'preview.open' && payload && typeof payload.name === 'string') {
-    if (payload.block) showPreview(tab, payload, payload.remote);
-    else openInViewer(tab, payload, payload.remote);
+    if (payload.block) showPreview(tab, payload, payload);
+    else openInViewer(tab, payload, payload);
   }
   // Show History, Show Diff with Branch and Annotate's commit link open in the file's Git block.
   if (command === 'git.file' && typeof payload?.path === 'string' && ['history', 'choose-ref'].includes(payload.action)) {
@@ -744,21 +756,24 @@ function registerBuiltInWidgets() {
     launch: () => splitActive(),
   });
   registerWidget('preview', {
-    label: 'File Viewer', short: 'viewer', icon: 'file', contexts: ['local', 'ssh'], settings: true,
+    label: 'File Viewer', short: 'viewer', icon: 'file', contexts: ['local', 'ssh', 'container'], settings: true,
     contextFor: fileContext,
     validate: config => {
       const remote = sshRemote(config?.remote);
       const name = typeof config?.name === 'string' ? config.name.slice(0, 255) : 'File Viewer';
-      const check = remote ? savedRemotePath : savedFilePath;
+      const container = fileContainer(config?.container, remote);
+      const away = Boolean(remote || container);
+      const check = away ? savedRemotePath : savedFilePath;
       const path = check(config?.path);
       // `path` is the selected file. `files` lists all open ones when there are several; an older layout has none.
-      const files = savedOpenFiles(config?.files, { name, path }, check, remote ? undefined : sameFilePath);
+      const files = savedOpenFiles(config?.files, { name, path }, check, away ? undefined : sameFilePath);
       return {
         name,
         wrap: config?.wrap === true,
         path,
         ...(files ? { files } : {}),
         ...(remote ? { remote } : {}),
+        ...(container ? { container } : {}),
       };
     },
     create: initializeFileViewer,
@@ -766,23 +781,26 @@ function registerBuiltInWidgets() {
     launch: () => pickPreview(),
   });
   registerWidget('explorer', {
-    label: 'File Explorer', short: 'files', icon: 'folder', contexts: ['local', 'ssh'], settings: true,
+    label: 'File Explorer', short: 'files', icon: 'folder', contexts: ['local', 'ssh', 'container'], settings: true,
     contextFor: fileContext,
     validate: config => {
       const remote = sshRemote(config?.remote);
+      const container = fileContainer(config?.container, remote);
+      const away = Boolean(remote || container);
       return {
         showHidden: config?.showHidden === true,
-        followCwd: !remote && config?.followCwd === true,
-        directory: remote ? savedRemotePath(config?.directory) : savedFilePath(config?.directory),
+        followCwd: !away && config?.followCwd === true,
+        directory: away ? savedRemotePath(config?.directory) : savedFilePath(config?.directory),
         view: config?.view === 'tree' ? 'tree' : 'list',
         sort: ['perm', 'modified', 'size', 'type'].includes(config?.sort) ? config.sort : 'name',
         descending: config?.descending === true,
         foldersFirst: config?.foldersFirst === true,
         ...(remote ? { remote } : {}),
+        ...(container ? { container } : {}),
       };
     },
     create: initializeFileExplorer,
-    heading: ({ remote }) => [remote ? remote.name : 'File Explorer', 'folder'],
+    heading: ({ remote, container }) => [container ? container.name : remote ? remote.name : 'File Explorer', 'folder'],
     launch: () => addWidget(active, explorerRecord({ showHidden: true })),
   });
 }
@@ -1231,7 +1249,7 @@ async function openTerminalPath(tab, session, id, link, row, event) {
       if (!link.path.startsWith('/')) return report(new Error('Only absolute paths open from an SSH terminal.'), true);
       const name = link.path.split('/').filter(Boolean).at(-1) || link.path;
       return showMenu($('widget-menu'), [
-        actionRow('file', 'Open in File Viewer', () => openInViewer(tab, { name, path: link.path }, session.remote, { line: link.line, column: link.column })),
+        actionRow('file', 'Open in File Viewer', () => openInViewer(tab, { name, path: link.path }, { remote: session.remote }, { line: link.line, column: link.column })),
         actionRow('copy', 'Copy Path', () => copy(link.path)),
       ], x, y);
     }
@@ -1241,7 +1259,7 @@ async function openTerminalPath(tab, session, id, link, row, event) {
     const open = () => window.jov.openTerminalPath(id, request).then(result => {
       if (!result || !tabs.includes(tab)) return;
       if (result.kind === 'folder') addWidget(tab, explorerRecord({ directory: result.path }));
-      else openInViewer(tab, result.file, undefined, { line: link.line, column: link.column });
+      else openInViewer(tab, result.file, {}, { line: link.line, column: link.column });
     }).catch(fail);
     const action = name => window.jov.terminalPathAction(id, request, name);
     const rows = [];
@@ -1280,12 +1298,12 @@ function runAtPrompt(session, line) {
 
 // Opens a file as a tab of a File Viewer in this tab, at a line when `position` has one: the viewer that has it
 // open already, else the one used last on the same computer or server. Without one it gets a new block.
-function openInViewer(tab, file, remote, position = {}) {
-  const same = remote ? (a, b) => a === b : sameFilePath;
-  const connection = value => (value ? sshFileKey(value) : '');
+// `place` names where the file is: { remote } and { container }, or neither for this computer.
+function openInViewer(tab, file, place = {}, position = {}) {
+  const same = place.remote || place.container ? (a, b) => a === b : sameFilePath;
   const viewers = [...tab.page.querySelectorAll('.pane')].filter(pane => {
     const record = workspaceWidgets.get(pane)?.record;
-    return record?.type === 'preview' && connection(record.config.remote) === connection(remote);
+    return record?.type === 'preview' && filePlaceKey(record.config) === filePlaceKey(place);
   }).sort((a, b) => (fileViewerUse.get(b) || 0) - (fileViewerUse.get(a) || 0));
   const has = ({ record: { config } }) => (config.files || [config]).some(entry => entry.path && same(entry.path, file.path));
   const target = viewers.find(pane => has(workspaceWidgets.get(pane))) || viewers[0];
@@ -1293,7 +1311,7 @@ function openInViewer(tab, file, remote, position = {}) {
     focusPane(tab, target);
     if (workspaceWidgets.get(target).openFile(file, position)) return;
   }
-  showPreview(tab, { ...file, ...position }, remote);
+  showPreview(tab, { ...file, ...position }, place);
 }
 
 function copyLastOutput() {
@@ -1888,11 +1906,11 @@ async function pickPreview(tab = active) {
   } catch (error) { report(error); }
 }
 // Opens a file in a File Viewer block of its own.
-function showPreview(tab, file, remote) {
-  const config = widgetRegistry.get('preview').validate({ name: file.name, path: file.path, wrap: false, remote });
-  if (remote && !config.remote) return;
+function showPreview(tab, file, { remote, container } = {}) {
+  const config = widgetRegistry.get('preview').validate({ name: file.name, path: file.path, wrap: false, remote, container });
+  if (Boolean(remote) !== Boolean(config.remote) || Boolean(container) !== Boolean(config.container)) return;
   addWidget(tab, widgetRecord('preview', config, fileContext(config)), undefined, undefined,
-    remote ? { connect: true, line: file.line, column: file.column } : file);
+    remote || container ? { connect: true, line: file.line, column: file.column } : file);
 }
 
 // What a shortcut does when it is not simply its palette action. Returning false leaves the key to the page or

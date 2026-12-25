@@ -116,10 +116,10 @@ function dockerCommand(action) {
   requestAnimationFrame(() => pane.dispatchEvent(new CustomEvent('docker-command', { detail: action })));
 }
 
-// Docker reports errors as text; main prefixes the two it can name.
+// Docker reports errors as text; main prefixes the ones it can name.
 function dockerProblem(error) {
   const text = errorText(error);
-  const code = /^(NODOCKER|NODAEMON|NOCOMPOSE|NOCONTEXT): /.exec(text)?.[1];
+  const code = /^(NODOCKER|NODAEMON|NOCOMPOSE|NOCONTEXT|STOPPED|NOCONTAINER|NOSHELL): /.exec(text)?.[1];
   return { code, text: code ? text.slice(code.length + 2) : text };
 }
 
@@ -219,7 +219,8 @@ function initializeDocker({ tab, pane, record, signal }) {
     if (item?.kind !== 'container') return;
     openCommands({ name: item.row.name, container: { id: item.row.name || item.row.id, shell: config.shell, ...(context ? { context } : {}) }, ...(remote ? { remote } : {}) });
   }, 'Save a command that runs in this container');
-  shellRow.append(shellSelect, openShell, newCommand);
+  const browseFiles = button('Browse Files', () => openContainerFiles(), 'Show the files in this container beside the block');
+  shellRow.append(shellSelect, openShell, browseFiles, newCommand);
   const logs = uiElement('div', 'docker-logs');
   const logHead = uiElement('div', 'docker-logs-head');
   const logTitle = uiElement('span', '', 'Logs');
@@ -622,7 +623,7 @@ function initializeDocker({ tab, pane, record, signal }) {
     for (const node of list) node.disabled = pending;
     actions.replaceChildren(...list);
     shellRow.hidden = !running;
-    openShell.disabled = newCommand.disabled = pending;
+    openShell.disabled = browseFiles.disabled = newCommand.disabled = pending;
     logs.hidden = false;
     updateUsage();
     if (shownKey !== key) {
@@ -817,6 +818,15 @@ function initializeDocker({ tab, pane, record, signal }) {
     layoutChanged();
     addTerminal(tab, 'horizontal', { profile: 'powershell', ...(remote ? { remote } : {}),
       container: { id: item.row.id, name: item.row.name || item.row.id.slice(0, 12), shell: config.shell, ...(context ? { context } : {}) } });
+  }
+
+  // By name, so the Explorer finds the container again after Compose creates it anew.
+  function openContainerFiles() {
+    const item = selectedItem();
+    if (item?.kind !== 'container' || item.row.state !== 'running') return;
+    layoutChanged();
+    addWidget(tab, explorerRecord({ showHidden: true, ...(remote ? { remote } : {}),
+      container: { id: item.row.name || item.row.id, name: item.row.name || item.row.id.slice(0, 12), ...(context ? { context } : {}) } }), 'horizontal', undefined, { connect: true });
   }
 
   // Moves this block back to This PC's default engine.

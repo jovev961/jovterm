@@ -200,6 +200,10 @@ contextBridge.exposeInMainWorld('jov', {
   dockerPrune: (target, kind) => ipcRenderer.invoke('docker:prune', target ?? null, kind),
   dockerAction: (target, action, id) => ipcRenderer.invoke('docker:action', target ?? null, action, id),
   dockerLogs: (target, id, tail) => ipcRenderer.invoke('docker:logs', target ?? null, id, tail),
+  // Files inside a running container; `target` as above.
+  containerList: (target, container, directory) => ipcRenderer.invoke('container:list', target ?? null, container, directory ?? null),
+  containerRead: (target, container, filename, tail) => ipcRenderer.invoke('container:read', target ?? null, container, filename, tail === true),
+  containerInspect: (target, container, filename) => ipcRenderer.invoke('container:inspect', target ?? null, container, filename),
   dockerSubscribe: (lease, target) => ipcRenderer.invoke('docker:subscribe', lease, target ?? null),
   dockerUnsubscribe: lease => ipcRenderer.invoke('docker:unsubscribe', lease),
   dockerSshConnect: (lease, profile) => ipcRenderer.invoke('docker:ssh-connect', lease, profile),

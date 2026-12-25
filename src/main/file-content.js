@@ -39,7 +39,7 @@ async function readContent(base, read, tail = false, extname = path.extname) {
   if (binary) return { ...base, hex: data.toString('hex'), truncated: size > bytesRead };
   let text;
   let editable = offset === 0 && bytesRead === size;
-  const codec = utf16 ? encoding : 'utf-8';
+  const codec = encoding === 'utf16le' ? 'utf-16le' : encoding === 'utf16be' ? 'utf-16be' : 'utf-8';
   try {
     text = new TextDecoder(codec, { fatal: editable }).decode(data);
   } catch {

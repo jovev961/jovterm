@@ -119,6 +119,7 @@ function fileReadOnlyReason(file, follow = false) {
   if (file.editable) return '';
   if (file.offset || file.truncated) return 'This shows part of a large file, so it is read only.';
   if (file.encoding === 'windows-1252') return 'This file is not valid UTF-8, so it is read only.';
+  if (file.readOnly === 'container') return 'Files in a container open read only.';
   return 'This file is read only.';
 }
 

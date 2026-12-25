@@ -41,6 +41,8 @@ const logs = Array.from({ length: 40 }, (_, i) =>
   '2026-12-09T09:' + String(10 + Math.floor(i / 4)).padStart(2, '0') + ':' + String((i * 13) % 60).padStart(2, '0') + '.' + String(100 + i * 7).padStart(9, '0') +
   'Z 172.18.0.1 - - "GET /' + ['', 'api/cart', 'static/app.js', 'health'][i % 4] + ' HTTP/1.1" ' + [200, 200, 304, 200][i % 4] + ' ' + (612 + i * 31)).join('\n');
 
+const { containerReply, sampleTree } = require('./container-tree.cjs');
+const tree = sampleTree();
 let mode = 'ok';
 // Contexts the New Docker Context sheet made in this run.
 const madeContexts = [];
@@ -112,6 +114,15 @@ const fake = {
     }
     if (verb === 'system') return { stdout: JSON.stringify({ Volumes: volumes.map((item, i) => ({ Name: item.name, Size: [182, 41, 7, 12][i % 4] + '.5MB' })) }), stderr: '' };
     if (verb === 'images') return { stdout: images.map(item => JSON.stringify({ ID: item.id, Repository: item.repository, Tag: item.tag, Size: item.size, CreatedSince: item.created })).join('\n'), stderr: '' };
+    if (verb === 'exec') {
+      const owner = containers.find(item => item.name === args[1]);
+      const fail = stderr => { throw Object.assign(new Error('exit 1'), { stderr }); };
+      if (!owner) fail('Error response from daemon: No such container: ' + args[1]);
+      if (owner.state !== 'running') fail('Error response from daemon: container ' + owner.id + ' is not running');
+      if (owner.name === 'redis') fail('OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH');
+      const reply = containerReply(tree, args);
+      if (reply) return { stdout: args[6] === 'read' ? reply : reply.toString(), stderr: '' };
+    }
     if (verb === 'logs') return { stdout: row?.name === 'worker' ? '' : logs, stderr: '' };
     const states = { start: ['running', 'Up 1 second'], restart: ['running', 'Up 1 second'], unpause: ['running', 'Up 5 minutes'],
       stop: ['exited', 'Exited (0) 1 second ago'], pause: ['paused', 'Up 3 hours (Paused)'] };
@@ -243,7 +254,7 @@ require.cache[modulePath].exports = options => {
         await click('web');
         await until(() => js('dockerPane.querySelector(".docker-log-text").textContent.includes("GET /api/cart")'));
         assert.match(await js('dockerPane.querySelector(".docker-facts").textContent'), /nginx:1\.27.*0\.0\.0\.0:8080->80\/tcp/s);
-        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions button")).map(node => node.textContent)'), ['Stop', 'Restart', 'Pause', 'Remove…', 'Open Shell', 'New Command…']);
+        assert.deepEqual(await js('Array.from(dockerPane.querySelectorAll(".docker-actions button")).map(node => node.textContent)'), ['Stop', 'Restart', 'Pause', 'Remove…', 'Open Shell', 'Browse Files', 'New Command…']);
         assert.ok(ran.includes('logs --tail 300 --timestamps ' + hex('web')));
         await shot('docker-dark-wide');
         await action('Pause');
@@ -508,6 +519,75 @@ require.cache[modulePath].exports = options => {
         await js('$("saved-command-dialog").close()');
         await shot('docker-shell');
         await js('closePane(active, shellPane)');
+
+        // Browse Files: the container's working folder beside the block, view only.
+        const reads = () => ran.filter(line => line.startsWith('exec ')).length;
+        await js('focusPane(active, dockerPane)');
+        await click('web');
+        await js(`Array.from(dockerPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'Browse Files').click()`);
+        await until(() => js('(window.filesPane = active.page.querySelector(".pane.explorer-block"))?.querySelectorAll(".file-row").length > 5'));
+        const names = () => js('Array.from(filesPane.querySelectorAll(".file-label"), node => node.textContent)');
+        const pathOf = () => js('filesPane.querySelector(".explorer-path").textContent');
+        const row = name => `Array.from(filesPane.querySelectorAll('.file-row')).find(node => node.querySelector('.file-label').textContent === ${JSON.stringify(name)})`;
+        const openRow = name => js(row(name) + '.dispatchEvent(new MouseEvent("dblclick"))');
+        assert.equal(await pathOf(), '/srv/app');
+        assert.ok((await names()).includes('server.js'));
+        assert.deepEqual(await js('JSON.parse(JSON.stringify(workspaceWidgets.get(filesPane).record.context))'), { kind: 'container', reference: 'web' });
+        assert.deepEqual(await js('JSON.parse(JSON.stringify(workspaceWidgets.get(filesPane).serialize().config.container))'), { id: 'web', name: 'web' });
+        assert.equal(await js('filesPane.querySelector(".explorer-connection").textContent'), 'web');
+        assert.equal(await js(`${row('server.js')}.draggable`), false);
+        await js(`${row('server.js')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 700, clientY: 300 }))`);
+        assert.deepEqual(await js('Array.from(document.querySelectorAll("#widget-menu button"), node => node.textContent)'), ['Open in File Viewer', 'Open in New Block', 'Copy Path']);
+        await js('$("widget-menu").hidePopover()');
+        // A link opens as what it points to; a folder that is not there leaves the list.
+        await openRow('current');
+        await until(async () => await pathOf() === '/srv/app/current');
+        await js(`filesPane.querySelector('[data-icon="back"]').click()`);
+        await until(async () => await pathOf() === '/srv/app');
+        await js(`filesPane.querySelector('.explorer-path').click(); filesPane.querySelector('[name="folder-path"]').value = '/nope'; filesPane.querySelector('[name="folder-path"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))`);
+        await until(() => js('/No folder named \\/nope/.test(filesPane.textContent)'));
+        assert.equal(await pathOf(), '/srv/app');
+        // A file opens in a Viewer of the same container, read only and saying why.
+        await openRow('server.js');
+        await until(() => js('(window.viewPane = active.page.querySelector(".pane.viewer-block")) && fileEditorFor(viewPane)?.value().includes("listen(8080)")'));
+        assert.equal(await js('viewPane.querySelector(".pane-title").title'), 'web:/srv/app/server.js');
+        assert.equal(await js('fileReadOnlyReason({ text: "", readOnly: "container" })'), 'Files in a container open read only.');
+        assert.deepEqual(await js(`Array.from(viewPane.querySelectorAll('.pane-tools button:not([hidden])'), node => node.getAttribute('aria-label')).filter(label => /Save|Open file|Annotate|Quick/.test(label))`), []);
+        assert.match(await js('viewPane.textContent'), /Read only/);
+        await openRow('package.json');
+        await until(() => js('fileEditorFor(viewPane).value().includes("shop")'));
+        assert.equal(await js('active.page.querySelectorAll(".pane.viewer-block").length'), 1);
+        for (const name of ['light', 'midnight', 'dark']) { await theme(name); await shot('container-files-' + name); }
+        // Nothing is read while the tab is hidden, and showing it again reads afresh.
+        const readsShown = reads();
+        await js('window.filesTab = active; addTab(); 0');
+        await wait(400);
+        assert.equal(reads(), readsShown);
+        await js('activate(filesTab)');
+        await until(() => reads() > readsShown);
+        await until(() => js('filesPane.querySelectorAll(".file-row").length > 5'));
+        await js('closeTab(tabs.find(tab => tab !== filesTab)); 0');
+        // Stopped, without a shell, gone: each says so in place of the list.
+        const state = () => js('filesPane.querySelector(".widget-state:not([hidden])")?.textContent || ""');
+        containers.find(item => item.name === 'web').state = 'exited';
+        await js(`filesPane.querySelector('[data-icon="refresh"]').click()`);
+        await until(() => js('/is not running/.test(filesPane.textContent)'));
+        await js(`filesPane.querySelector('.explorer-path').click(); filesPane.querySelector('[name="folder-path"]').value = '/etc'; filesPane.querySelector('[name="folder-path"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))`);
+        await until(async () => /Container is not running.*Retry/.test(await state()));
+        await shot('container-files-stopped');
+        containers.find(item => item.name === 'web').state = 'running';
+        await js(`Array.from(filesPane.querySelectorAll('.widget-state button')).find(node => node.textContent === 'Retry').click()`);
+        await until(async () => await pathOf() === '/srv/app');
+        const redis = containers.find(item => item.name === 'redis');
+        const redisState = redis.state;
+        redis.state = 'running';
+        for (const [name, title] of [['redis', /No shell in this container/], ['nobody', /Container not found/]]) {
+          await js(`replaceWidget(active, filesPane, explorerRecord({ container: { id: '${name}' } })); window.filesPane = active.page.querySelector('.pane.explorer-block'); 0`);
+          await until(async () => title.test(await state()));
+        }
+        redis.state = redisState;
+        await js('closePane(active, viewPane); closePane(active, filesPane); 0');
+        await until(() => js('active.page.querySelectorAll(".pane").length === 2'));
 
         // Docker contexts: the connection menu lists them; a context block reads through `--context` and its own readers.
         await js(`dockerPane.querySelector('.pane-tools [data-icon="laptop"]').click()`);
