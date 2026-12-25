@@ -153,7 +153,8 @@ function initializeSshHosts({ tab, pane, record, signal }) {
       state.show({
         symbol: 'remote', title: 'No SSH hosts yet',
         detail: 'Add a host, or import the aliases from your OpenSSH config. Keys and passwords stay with OpenSSH.',
-        actions: [Object.assign(button('New Profile', () => startNew()), { className: 'primary' }), button('Import from SSH Config…', () => showImport())],
+        // One main button: while a new profile is being filled in, Save has it.
+        actions: [Object.assign(button('New Profile', () => startNew()), { className: draft ? '' : 'primary' }), button('Import from SSH Config…', () => showImport())],
       });
     } else if (!shown.length) {
       state.show({ symbol: 'search', title: 'No matching hosts', actions: [button('Clear Filter', () => { search.value = ''; renderList(); list.focus(); })] });
@@ -264,6 +265,9 @@ function initializeSshHosts({ tab, pane, record, signal }) {
       const changed = dirty();
       save.disabled = !changed;
       revert.disabled = !changed;
+      // One main button: Save while the form has changes or the profile is new, Terminal otherwise.
+      save.classList.toggle('primary', changed || !entry);
+      openRow.querySelector('button').classList.toggle('primary', Boolean(entry) && !changed);
       for (const control of openRow.querySelectorAll('button')) {
         control.disabled = !entry || changed;
         control.dataset.tooltip = !entry ? 'Save the profile first' : changed ? 'Save or revert your changes first' : control.dataset.base;
@@ -423,7 +427,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
     const head = uiElement('div', 'ssh-detail-head');
     head.append(icon('fetch'), uiElement('strong', '', 'Import from SSH Config'));
     const note = uiElement('p', 'ssh-import-note');
-    const cancel = button('Cancel', () => { closeImport(); renderList(); renderDetails(); list.focus(); });
+    const cancel = Object.assign(button('Cancel', () => { closeImport(); renderList(); renderDetails(); list.focus(); }), { className: 'quiet' });
     const go = Object.assign(button('Import', () => importChosen(result.hosts)), { className: 'primary' });
     const actions = uiElement('div', 'ssh-form-actions');
     actions.append(uiElement('span', 'ssh-spacer'), cancel, go);

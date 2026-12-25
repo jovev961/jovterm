@@ -100,6 +100,7 @@ const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
         await js('sshHostsCommand("import")');
         await until(() => js('sshPane.querySelectorAll(".ssh-import-row").length === 4'));
         assert.equal(await js('sshPane.querySelectorAll(".ssh-import-row input:disabled").length'), 3);
+        assert.deepEqual(await js(`Array.from(sshPane.querySelectorAll('.ssh-form-actions button')).map(node => node.textContent + ':' + node.className)`), ['Cancel:quiet', 'Import:primary']);
         await press('Cancel');
 
         // New profile: an option-like host is refused inline and nothing is saved.
@@ -108,6 +109,9 @@ const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
         await press('Save');
         assert.match(await js('sshPane.querySelector(".ssh-field-error:not([hidden])").textContent'), /host name/);
         assert.equal((await saved()).length, 3);
+        // One main button: Save while the form has changes, Terminal once it is saved.
+        const mainButtons = () => js(`Array.from(sshPane.querySelectorAll('button.primary')).filter(node => node.offsetParent).map(node => node.textContent)`);
+        assert.deepEqual(await mainButtons(), ['Save']);
         await shot('ssh-hosts-invalid');
         await fill({ host: 'box.invalid' });
         await js(`sshPane.querySelector('[name="ssh-host-port"]').dispatchEvent(new KeyboardEvent('keydown', { key: 's', ${primary}: true, bubbles: true }))`);
@@ -153,6 +157,7 @@ const primary = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
         await js(`Array.from(sshPane.querySelectorAll('.ssh-blocks .sidebar-row')).find(node => node.querySelector('small').textContent.startsWith('Terminal')).click()`);
         assert.equal(await js('workspaceWidgets.get(active.current).record.type'), 'terminal');
         await js('focusPane(active, sshPane)');
+        assert.deepEqual(await mainButtons(), ['Terminal']);
         await shot('ssh-hosts-open');
 
         // Keyboard: arrows move the selection, the row menu opens with Shift+F10.

@@ -163,6 +163,8 @@ require.cache[modulePath].exports = Object.assign(options => {
         assert.equal(await pageJs(`new Promise(resolve => navigator.geolocation.getCurrentPosition(() => resolve('granted'), error => resolve(error.code)))`), 1);
         await js(`browserPane.querySelector('[data-icon="back"]').click()`);
         await until(async () => (await titleOf('browserPane')) === 'Jov Test');
+        // The address is a well, as tall as a header search.
+        assert.deepEqual(await js(`(() => { const style = getComputedStyle(browserPane.querySelector('.browser-address')); return [Math.round(parseFloat(style.height)), style.borderRadius]; })()`), [24, '7px']);
         await shot('browser-page');
 
         // Find in page: Ctrl+F in the page opens the block's find row, which counts and steps through matches.
@@ -314,6 +316,7 @@ require.cache[modulePath].exports = Object.assign(options => {
         win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
         win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
         await until(() => page().shown);
+        assert.equal(await js(`Array.from(browserPane.querySelectorAll('.widget-panel button')).find(node => node.textContent.startsWith('Clear Browsing')).className`), 'danger');
         await shot('browser-settings');
         await js(`if (browserPane.querySelector('.widget-panel:not([hidden])')) browserPane.querySelector('.pane-tools [data-icon="settings"]').click()`);
         await until(async () => JSON.stringify(page().getBounds()) === JSON.stringify(full));

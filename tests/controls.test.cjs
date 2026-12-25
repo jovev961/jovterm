@@ -469,3 +469,29 @@ test('Monitor and Network: the chosen process or connection is a key, sort heade
     }
   }
 });
+
+test('SSH Hosts, Serial and Browser: the chosen host is a key, the address is a well, one main button', () => {
+  const lines = css.split(/\r?\n/);
+  const chosen = lines.find(line => line.includes('{ background: var(--cap); box-shadow: var(--key-on); }') && line.includes('.github-row[aria-selected="true"]'));
+  assert.ok(chosen.includes('.ssh-row[aria-selected="true"]'));
+  assert.ok(lines.some(line => line.includes('.ssh-row[aria-selected="true"]') && line.includes('{ outline: 2px solid Highlight')), 'chosen host in forced colours');
+  for (const prefix of ['.ssh-', '.serial-', '.browser-']) {
+    for (const rule of blockRules(prefix)) {
+      assert.doesNotMatch(rule, /var\(--selected\)|var\(--field(-edge|-hover)?\)/, rule.slice(0, 80));
+      if (/^[^{]*(button\[data-icon\]|\bselect\b|\.browser-address|-find-input|-field > input)[^{]*\{/.test(rule)) assert.doesNotMatch(rule.slice(rule.indexOf('{')), /(^|[ ;{])(color|background|border|border-color|box-shadow):/, rule.slice(0, 80));
+    }
+  }
+  const fields = lines.find(line => line.startsWith(':is(dialog, .widget-panel, .widget-row, .monitor-widget'));
+  for (const place of ['.ssh-field', '.serial-controls', '.browser-controls', '.browser-find']) assert.ok(fields.includes(place), place + ' holds wells');
+  const icons = lines.find(line => line.startsWith(':is(.pane-bar,') && line.includes('button[data-icon] { min-width'));
+  assert.ok(icons.includes('.ssh-command'));
+  assert.doesNotMatch(lines.find(line => line.startsWith('.ssh-section')), /uppercase|letter-spacing/, 'the Open heading is plain words');
+  const ssh = read('src/renderer/widgets/ssh-widget.js');
+  for (const line of ssh.split(/\r?\n/)) {
+    if (/button\('(Cancel|Close)'/.test(line)) assert.match(line, /'quiet'/, line.trim().slice(0, 60));
+  }
+  assert.match(ssh, /save\.classList\.toggle\('primary', changed \|\| !entry\);/);
+  assert.match(ssh, /classList\.toggle\('primary', Boolean\(entry\) && !changed\);/);
+  assert.match(ssh, /button\('New Profile', \(\) => startNew\(\)\), \{ className: draft \? '' : 'primary' \}/);
+  assert.match(read('src/renderer/widgets/browser-widget.js'), /button\('Clear Browsing Data…'[\s\S]{0,260}\{ className: 'danger' \}/);
+});

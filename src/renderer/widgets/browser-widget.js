@@ -166,11 +166,11 @@ function initializeBrowser({ pane, record, tab }) {
     if (viewId) window.jov.browserZoom(viewId, config.zoom).catch(report);
     layoutChanged();
   });
-  const clearButton = button('Clear Browsing Data…', async () => {
+  const clearButton = Object.assign(button('Clear Browsing Data…', async () => {
     try {
       if (await window.jov.browserClearData()) status.set('Cookies, site data and cache for Browser blocks were cleared.', 'info');
     } catch (error) { report(error); }
-  });
+  }), { className: 'danger' });
   panel.element.append(
     uiSetting('Zoom', zoomSelect),
     uiActions(clearButton),
