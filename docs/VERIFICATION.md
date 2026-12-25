@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## GitHub block in the new look (2026-12-25)
+
+The sixth slice of issue #106. The chosen row of a list becomes a raised key, in one shared rule that later blocks add their rows to. The Jira lists use the same rows, so they change with it.
+
+- `npm run check` (172 files) and `npm test` (478 passed, 5 skipped for other systems) on Windows 11. New tests in `tests/controls.test.cjs`: the chosen pull request, changed file and job share the key rule and are outlined in forced colours; no GitHub rule keeps a selection fill, a field fill or colours for an icon button or select; every Cancel and Close of the block is quiet; state glyphs keep 3:1 and text 4.5:1 on the chosen row in every theme.
+- `npm run verify:github` passed. It now also checks that Review… stops being the main button while a comment box or the review sheet shows its own, that Cancel is quiet, and that the chosen job is pressed. `npm run verify:jira` passed.
+- `npm run capture:look` is new (`scripts/look-captures.cjs`): it runs a harness unchanged in another look and writes its pictures to another folder, for example `npm run capture:look -- github screenshots/github/look effects=off`. Options: `effects=off|subtle|full`, `forced` (forced colours) and `reduced` (reduced motion), the last two emulated through the DevTools protocol. The GitHub harness passed with Effects Off, and with forced colours and reduced motion.
+- Found and fixed on the way: in a block under 720 px the changed-file select of Files changed drew its text at the top and its arrow at the bottom.
+- Captures, looked at: `screenshots/github/` (rewritten by the harness, with the new `github-job-log.png`), and in `screenshots/github/look/` four `-before` pictures, three with Effects Off (`-off`) and three in forced colours (`-forced`).
+- Not checked: Effects Subtle by eye, a real GitHub sign-in (#77), macOS and Linux in the running app, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## Terminal: command cards, Find and header controls (2026-12-24)
 
 The fifth slice of issue #106.

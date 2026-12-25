@@ -149,8 +149,14 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
 
   // ---- Drawing ----
 
+  // One main button: Review… steps back while a comment box or the review sheet shows its own.
+  function markMain() {
+    reviewButton.classList.toggle('primary', sheet.hidden && !composer && !replying.size);
+  }
+
   function render() {
     renderNav();
+    markMain();
     const scrollTop = scroll.scrollTop;
     const focused = element.contains(document.activeElement) ? document.activeElement.dataset.draft : undefined;
     const added = files.reduce((sum, item) => sum + item.additions, 0);
@@ -331,7 +337,7 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
       }
     });
     const row = uiElement('div', 'github-actions');
-    row.append(submit, button('Cancel', () => cancel()));
+    row.append(submit, Object.assign(button('Cancel', () => cancel()), { className: 'quiet' }));
     wrap.append(box, row);
     return wrap;
   }
@@ -422,18 +428,20 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
     box.setAttribute('aria-label', 'Review summary');
     box.value = drafts.get('summary') || '';
     const submit = Object.assign(button('Submit Review', () => {}), { className: 'primary', type: 'submit' });
-    const cancel = button('Cancel', () => closeSheet());
+    const cancel = Object.assign(button('Cancel', () => closeSheet()), { className: 'quiet' });
     const update = () => { submit.disabled = busy || (sheetEvent !== 'approve' && !box.value.trim()); };
     box.addEventListener('input', () => { if (box.value) drafts.set('summary', box.value); else drafts.delete('summary'); update(); });
     update();
     sheet.replaceChildren(uiElement('h3', 'github-detail-title', 'Review #' + pull.number), choice, box, uiActions(submit, cancel));
     sheet.hidden = false;
+    markMain();
     box.focus();
   }
 
   function closeSheet() {
     sheet.hidden = true;
     sheet.replaceChildren();
+    markMain();
   }
 
   sheet.addEventListener('submit', async event => {

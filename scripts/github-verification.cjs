@@ -425,6 +425,9 @@ function git(cwd, ...args) {
         // Comment on removed line 2 (the old side), with Ctrl+Enter.
         await review(`Array.from(view.querySelectorAll('.github-review-line[data-kind=del] .github-review-add'))[0].click()`);
         await until(() => review('Boolean(view.querySelector(".github-review-composer textarea"))'));
+        // One main button: Review… steps back while the comment box shows its own, and its Cancel is quiet.
+        assert.equal(await review('view.querySelector(".github-review-submit").classList.contains("primary")'), false);
+        assert.deepEqual(await review('Array.from(view.querySelectorAll(".github-review-composer button"), node => node.className)'), ['primary', 'quiet']);
         await review(`(() => { const box = view.querySelector('.github-review-composer textarea'); box.value = 'Keep a named export?'; box.dispatchEvent(new Event('input'));
           box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ${primary}: true, bubbles: true })); })()`);
         await until(async () => (await statusText()).includes('Commented on line 2'));
@@ -432,6 +435,7 @@ function git(cwd, ...args) {
         assert.deepEqual(posted.args, ['api', '--hostname=github.com', '--method=POST', 'repos/octo/shop/pulls/40/comments', '--input=-']);
         assert.deepEqual(JSON.parse(posted.input), { body: 'Keep a named export?', commit_id: oid(40), path: 'src/login.js', line: 2, side: 'LEFT' });
         await until(() => review('view.querySelectorAll(".github-thread[open]").length === 2 && !view.querySelector(".github-review-composer")'));
+        assert.equal(await review('view.querySelector(".github-review-submit").classList.contains("primary")'), true);
         // Reply and Resolve on the first thread.
         const threadButton = label => `Array.from(view.querySelectorAll('.github-thread[open] button')).find(node => node.textContent === ${JSON.stringify(label)} && !node.disabled)`;
         await until(() => review('Boolean(' + threadButton('Reply') + ')'));
@@ -455,6 +459,7 @@ function git(cwd, ...args) {
         // Approve confirms; Cancel submits nothing.
         answer = 0;
         await review(`view.querySelector('.github-review-submit').click()`);
+        assert.equal(await review('view.querySelector(".github-review-submit").classList.contains("primary")'), false);
         await review(`view.querySelector('.github-review-sheet [data-value="approve"]').click()`);
         await review(`view.querySelector('.github-review-sheet').requestSubmit()`);
         await until(() => /Approve #40 Fix login redirect loop/.test(prompts.at(-1) || ''));
@@ -560,6 +565,10 @@ function git(cwd, ...args) {
         await until(() => logs.children.length > readsBefore && github.stats().operations === 1);
         assert.deepEqual(logs.children.at(-1).args.slice(-2), ['--log', '--job=90050']);
         assert.equal(github.stats().operations, 1);
+        // The chosen job is the raised row, and Cancel beside the log select is a quiet button.
+        assert.equal(await js('githubPane.querySelector(".github-job-name").getAttribute("aria-pressed")'), 'true');
+        assert.equal(await js('Array.from(githubPane.querySelectorAll(".github-logs-head button")).find(node => node.textContent === "Cancel").className'), 'quiet');
+        await shot('github-job-log');
         await js(`Array.from(githubPane.querySelectorAll('.github-logs-head button')).find(node => node.textContent === 'Cancel').click()`);
         await until(() => logs.children.at(-1).killed && github.stats().operations === 0);
         logs.hold = false;
