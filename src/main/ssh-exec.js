@@ -287,6 +287,7 @@ function createSshExec({ askpass, prompts, launch }) {
     if (!host) throw new Error('Not connected to this SSH host. Choose Connect to open it again.');
     let child;
     let stopped = false;
+    let paused = false;
     let holding = true;
     let release = () => {};
     let stderr = '';
@@ -319,6 +320,7 @@ function createSshExec({ askpass, prompts, launch }) {
       const quiet = setTimeout(letGo, 5000);
       child.once('close', () => clearTimeout(quiet));
       child.stdout.on('data', chunk => { letGo(); if (!stopped) onData?.(chunk); });
+      if (paused) child.stdout.pause();
       child.stderr.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-errorLimit); });
       child.stdin.on('error', () => {});
       if (input !== undefined) child.stdin.write(input);
@@ -327,10 +329,14 @@ function createSshExec({ askpass, prompts, launch }) {
     })();
     return {
       write(text) { if (child && !stopped) child.stdin.write(text); },
+      // For a consumer slower than the network: a paused stream holds the remote command back.
+      pause() { paused = true; child?.stdout.pause(); },
+      resume() { paused = false; child?.stdout.resume(); },
       stop() {
         if (stopped) return;
         stopped = true;
-        if (child) { try { child.kill(); } catch {} }
+        // A paused stream would keep the ended process from closing.
+        if (child) { try { child.kill(); } catch {} if (paused) child.stdout.resume(); }
       },
     };
   }

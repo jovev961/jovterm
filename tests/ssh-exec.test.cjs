@@ -224,7 +224,8 @@ test('a stream holds a host slot until it answers, and stops once', async () => 
   const launch = args => {
     const child = new EventEmitter();
     child.args = args;
-    child.stdout = new EventEmitter();
+    child.flow = [];
+    child.stdout = Object.assign(new EventEmitter(), { pause: () => child.flow.push('pause'), resume: () => child.flow.push('resume') });
     child.stderr = new EventEmitter();
     child.stdin = Object.assign(new EventEmitter(), { written: [], write(text) { child.stdin.written.push(text); }, end() {} });
     child.kill = () => { child.killed = true; setImmediate(() => child.emit('close', null)); };
@@ -249,8 +250,13 @@ test('a stream holds a host slot until it answers, and stops once', async () => 
   child.stdout.emit('data', Buffer.from('container\n'));
   reader.write('more\n');
   assert.deepEqual([data, child.stdin.written.at(-1)], [['container\n'], 'more\n']);
+  // A slow consumer holds the command back; a paused one is drained when it stops, so it can close.
+  reader.pause();
+  reader.resume();
+  reader.pause();
   reader.stop();
   reader.stop();
+  assert.deepEqual(child.flow, ['pause', 'resume', 'pause', 'resume']);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(exits, [null]);
   assert.equal(sshExec.stats().running, 0);

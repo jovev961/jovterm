@@ -2,6 +2,7 @@
 const childProcess = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { Readable } = require('node:stream');
 const util = require('./util');
 const { dockerProbe, dockerCommand } = require('./ssh-exec');
 
@@ -376,6 +377,36 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
       // A caller that reads the output itself (container files) also gets what a failed command printed.
       throw Object.assign(dockerError(error, options.fallback || 'Docker could not complete the operation.', hostName(item)), { stdout: error.stdout, killed: error.killed });
     }
+  }
+
+  // The standard output of one long CLI command as a Readable that holds the command back while nobody reads. It
+  // ends only when the command succeeded; a failure or destroy() ends it with an error, and destroy() stops the command.
+  const outputs = new Set();
+  async function open(item, args, fallback) {
+    const file = onThisPC(item) ? await executable() : undefined;
+    let reader;
+    const output = new Readable({
+      read() { reader?.resume(); },
+      destroy(error, done) { outputs.delete(output); reader?.stop(); done(error); },
+    });
+    const receive = chunk => { if (!output.destroyed && !output.push(chunk)) reader?.pause(); };
+    const finish = (code, stderr) => {
+      if (output.destroyed) return;
+      if (code === 0) output.push(null);
+      else output.destroy(dockerError({ stderr }, fallback, hostName(item)));
+    };
+    if (file) {
+      const child = spawn(file, [...cliPrefix(item), ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stderr = '';
+      reader = { pause: () => child.stdout.pause(), resume: () => child.stdout.resume(), stop: () => { child.kill(); child.stdout.resume(); } };
+      child.stdout.on('data', receive);
+      child.stderr.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4096); });
+      child.on('error', error => finish(-1, error.message));
+      // Not exit: output can still be on its way then.
+      child.on('close', code => finish(code, stderr));
+    } else reader = sshExec.stream(item.key, dockerCommand(args), { onData: receive, onExit: finish });
+    outputs.add(output);
+    return output;
   }
 
   // The CLI's contexts on this PC: other engines (remote TCP or TLS, SSH, Colima…) a block can target.
@@ -846,7 +877,9 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   return {
     // For container files: the CLI on the engine `target` names (see resolve).
     exec: async (target, args, options) => docker(resolve(target), args, options),
+    open: async (target, args, fallback) => open(resolve(target), args, fallback),
     stopAll() {
+      for (const output of [...outputs]) output.destroy(new Error('The window closed.'));
       for (const item of engines.values()) { stopEvents(item); stopUsage(item); }
       for (const job of jobs.values()) job.stop();
       jobs.clear();

@@ -50,4 +50,33 @@ const sampleTree = () => ({
   usr: { bin: { env: 'x', node: 'x' } }, var: {},
 });
 
-module.exports = { containerReply, sampleTree };
+// The tar stream of `docker cp <container>:<path> -`; undefined for another command or a path that is not there.
+function containerArchive(tree, args) {
+  if (args[0] !== 'cp' || args[2] !== '-') return undefined;
+  const target = args[1].slice(args[1].indexOf(':') + 1);
+  const parts = [];
+  const add = (name, type, data = Buffer.alloc(0), link = '') => {
+    const block = Buffer.alloc(512);
+    block.write(name, 0, 100);
+    block.write('0000644\0', 100);
+    block.write(data.length.toString(8).padStart(11, '0') + '\0', 124);
+    block.write('        ' + type + link, 148);
+    block.write('ustar\x0000', 257, 'latin1');
+    block.write(block.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0') + '\0 ', 148);
+    parts.push(block, data, Buffer.alloc((512 - data.length % 512) % 512));
+  };
+  const walk = (name, node) => {
+    if (linkOf(node)) add(name, '2', undefined, linkOf(node));
+    else if (isFile(node)) add(name, '0', Buffer.from(node));
+    else {
+      add(name + '/', '5');
+      for (const [child, value] of Object.entries(node)) walk(name + '/' + child, value);
+    }
+  };
+  const node = lookup(tree, target);
+  if (node === undefined) return undefined;
+  walk(target.split('/').at(-1), node);
+  return Buffer.concat([...parts, Buffer.alloc(1024)]);
+}
+
+module.exports = { containerArchive, containerReply, sampleTree };
