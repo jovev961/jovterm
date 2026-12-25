@@ -17,7 +17,7 @@ function gitStashView(host) {
   const applyButton = button('Apply', () => unstash(current(), false), 'Apply the stash and keep it in the list (Enter)');
   applyButton.className = 'primary';
   const popButton = button('Pop', () => unstash(current(), true), 'Apply the stash and drop it');
-  const dropButton = button('Drop…', () => drop(current()), 'Drop the stash (Delete)');
+  const dropButton = Object.assign(button('Drop…', () => drop(current()), 'Drop the stash (Delete)'), { className: 'danger' });
   const restoreIndex = uiSwitch('Restore index', config.stashIndex, value => { config.stashIndex = value; host.layoutChanged(); });
   restoreIndex.classList.add('git-stash-index');
   restoreIndex.title = 'Apply and Pop stage again what was staged when the changes were stashed.';
@@ -147,6 +147,8 @@ function gitStashView(host) {
     const busy = host.busy();
     const entry = current();
     applyButton.disabled = popButton.disabled = dropButton.disabled = busy || !entry;
+    // One main button: Apply steps back while a form above the list shows its own.
+    applyButton.classList.toggle('primary', !host.formOpen());
     more.disabled = !entry;
     stashButton.disabled = busy || !host.snapshot();
   }

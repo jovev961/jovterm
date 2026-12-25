@@ -22,7 +22,7 @@ function gitMergeView({ onApply, onCancel, onAccept, onDirty = () => {} }) {
   summary.setAttribute('role', 'status');
   const acceptYours = button('Accept Yours…', () => onAccept('yours'), 'Resolve the whole file with your version');
   const acceptTheirs = button('Accept Theirs…', () => onAccept('theirs'), 'Resolve the whole file with their version');
-  const cancel = button('Cancel', () => onCancel(), 'Close without changing the file (Escape)');
+  const cancel = Object.assign(button('Cancel', () => onCancel(), 'Close without changing the file (Escape)'), { className: 'quiet' });
   const applyButton = button('Apply', () => apply(), 'Write the result and mark the file resolved (Ctrl+Enter)');
   applyButton.className = 'primary';
   const separator = () => uiElement('span', 'git-diff-separator');

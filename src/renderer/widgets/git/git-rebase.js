@@ -55,7 +55,7 @@ function gitRebaseEditor(host) {
   stashSwitch.classList.add('git-stash-index');
   stashSwitch.title = 'Set local changes aside while rebasing and put them back afterwards (Git\'s --autostash).';
   const reloadButton = button('Reload', () => load(request), 'Read the commits again');
-  const cancelButton = button('Cancel', () => cancel(), 'Close without rebasing (Escape)');
+  const cancelButton = Object.assign(button('Cancel', () => cancel(), 'Close without rebasing (Escape)'), { className: 'quiet' });
   const startButton = button('Start Rebasing', () => start(), 'Run the plan (Ctrl+Enter)');
   startButton.className = 'primary';
   tools.append(title, uiElement('span', 'git-stash-gap'), stashSwitch, reloadButton, cancelButton, startButton);

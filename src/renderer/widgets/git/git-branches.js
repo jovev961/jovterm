@@ -120,7 +120,7 @@ function gitForm({ id, title, detail, label, value = '', placeholder, hint, subm
   const message = uiElement('p', 'form-status');
   message.setAttribute('aria-live', 'polite');
   const go = Object.assign(button(submit, () => {}), { type: 'submit', className: 'primary' });
-  const cancel = button('Cancel', () => onCancel());
+  const cancel = Object.assign(button('Cancel', () => onCancel()), { className: 'quiet' });
   const current = () => (input ? input.value.trim() : '');
   const validate = () => {
     const problem = check ? check(current()) : '';

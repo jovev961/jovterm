@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## Git block in the new look (2026-12-25)
+
+The seventh slice of issue #106: Commit, Log, Stashes, the diff and merge bars, the branch popup, rebase, remotes and Push Commits.
+
+- `npm run check` (172 files) and `npm test` (480 passed, 5 skipped for other systems) on Windows 11. New tests in `tests/controls.test.cjs`: the chosen commit, branch, file and pushed commit share the key rule and are outlined in forced colours, while the changes tree keeps its accent fill; no Git rule keeps a selection fill, a field fill or colours for an icon button, select or input; the filter row, diff bar, commit area, rebase rows and forms hold wells; every Cancel and Close is quiet, Drop… and Abort… are danger keys, Amend is a switch; file state colours keep 4.5:1 and graph lines 3:1 on a chosen row in every theme.
+- `npm run verify:git` passed, with new checks that Commit stops being the main button while the Update panel shows Update, that Cancel is quiet there and that Amend is a switch. `npm run verify:git-ssh` passed.
+- `npm run capture:look -- git <folder> effects=off` and `… forced reduced` passed: the Git harness with Effects Off, and with forced colours and reduced motion emulated.
+- Found and fixed on the way: on a chosen row an unversioned file name (terminal red) and the faded commit hash fell under 4.5:1 in Graphite and Midnight; they now use `--danger` and `--muted` there.
+- Captures, looked at: `screenshots/git/` (rewritten by the harness), and in `screenshots/git/look/` four `-before` pictures, three with Effects Off (`-off`) and three in forced colours (`-forced`).
+- Not checked: Effects Subtle by eye, macOS and Linux in the running app, a real high contrast theme, and a screen reader. A conflicted file's Merge… stays a main button beside Commit. No benchmark was run.
+
 ## GitHub block in the new look (2026-12-25)
 
 The sixth slice of issue #106. The chosen row of a list becomes a raised key, in one shared rule that later blocks add their rows to. The Jira lists use the same rows, so they change with it.
