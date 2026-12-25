@@ -495,3 +495,32 @@ test('SSH Hosts, Serial and Browser: the chosen host is a key, the address is a 
   assert.match(ssh, /button\('New Profile', \(\) => startNew\(\)\), \{ className: draft \? '' : 'primary' \}/);
   assert.match(read('src/renderer/widgets/browser-widget.js'), /button\('Clear Browsing Data…'[\s\S]{0,260}\{ className: 'danger' \}/);
 });
+
+test('no block paints its own labelled button', () => {
+  // Who may give a button a fill, a border or a shadow: the shared controls, the window's own parts,
+  // and four things that are not push buttons (column names, a file tab's label, Jira's chooser well and status lozenge).
+  const allowed = [
+    /^button[:.]/, /^:is\(\.space-tab, \.tab-label\) button/, /^\.terminal \.command-mark/, /^\.settings-nav button/, /^\.widget-bar /,
+    /^:is\(\.pane-bar,[^)]*\) button:is\(\[aria-pressed="true"\]/, /^\.ui-segmented > button/,
+    /^\.process-header /, /^\.file-columns button/, /^\.file-tab button/, /^\.jira-chip-button/, /^\.jira-status-button/,
+  ];
+  const painted = [];
+  for (const line of css.split(/\r?\n/)) {
+    const rule = line.trim(), at = rule.indexOf('{');
+    if (at < 0) continue;
+    const selector = rule.slice(0, at), body = rule.slice(at);
+    if (/::(before|after)/.test(selector)) continue;
+    if (!/\bbutton\b|-button\b/.test(selector.replace(/button\[data-icon\]/g, ''))) continue;
+    if (!/(^|[ ;{])(background|background-color|border|border-color|box-shadow):/.test(body)) continue;
+    if (!allowed.some(pattern => pattern.test(selector))) painted.push(rule.slice(0, 90));
+  }
+  assert.deepEqual(painted, []);
+  // The status line's action is a shared key, and Cancel there is quiet.
+  const keys = css.split(/\r?\n/).filter(line => /\.jira-preview-notice, \.launchpad\) button:not\(/.test(line));
+  for (const line of keys) assert.ok(line.includes('.widget-status,'), 'the status line holds keys');
+  assert.match(read('src/renderer/core/chrome.js'), /control\.className = action\[0\] === 'Cancel' \? 'widget-status-action quiet' : 'widget-status-action';/);
+  // Block settings: space between rows instead of lines, and a plain heading.
+  assert.doesNotMatch(css, /\.widget-setting \+ \.widget-setting[^{]*\{[^}]*border-top/);
+  assert.doesNotMatch(css.split(/\r?\n/).find(line => line.startsWith('.widget-setting-group legend')), /uppercase|letter-spacing/);
+  assert.match(read('src/renderer/core/phone.js'), /button\('Revoke'[\s\S]{0,200}\{ className: 'danger' \}/);
+});

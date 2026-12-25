@@ -1,5 +1,17 @@
 # JovTerm verification
 
+## The new look: block settings, status line actions and the last leftovers (2026-12-25)
+
+The last slice of issue #106.
+
+- What changed: space instead of lines between the rows of a block's settings panel, and a plain label over grouped options in place of small capitals; an action in the status line (Open, Show in Folder, Retry) is a small shared key and Cancel there is quiet; Revoke in Settings → Phone uses the danger colour.
+- `npm run check` (172 files) and `npm test` (488 passed, 5 skipped for other systems) on Windows 11. New test in `tests/controls.test.cjs`, "no block paints its own labelled button": every rule in `style.css` whose selector names a labelled button and sets a fill, a border or a shadow must be a shared control, a part of the window, or one of four things that are not push buttons (column names, a file tab's label, Jira's chooser and its status lozenge). It also checks the status line's keys, the settings rows and Revoke.
+- Every harness of the issue's blocks passed on this branch, one at a time: `verify:widgets`, `verify:shortcuts`, `verify:github`, `verify:git`, `verify:git-ssh`, `verify:sftp`, `verify:docker`, `verify:remote`, `verify:jira`, `verify:monitoring` (with a new check and picture of the settings panel), `verify:network`, `verify:ssh-hosts`, `verify:serial` and `verify:browser`.
+- Effects Subtle: `npm run capture:look -- <harness> <folder> effects=subtle` passed for `widget`, `github`, `docker`, `jira`, `network` and `ssh-hosts`, and their pictures were looked at. Effects Off and forced colours with reduced motion were run per block in the entries below.
+- Captures, looked at: the harnesses rewrote their folders under `screenshots/`; `screenshots/ui-signal/monitor-settings.png` is new; `screenshots/look-finish/` holds four `-before` pictures and three in Effects Subtle (`-subtle`).
+- Issue #106's "Done when" list: every screen uses the shared controls and the new test guards it; checked in Graphite, Porcelain and Midnight, with Effects Full, Subtle and Off, emulated reduced motion and forced colours, and narrow blocks; text and fill pairs added by these slices are at least 4.5:1 in the unit tests; `docs/DESIGN.md` describes the look, and before and after pictures are in `screenshots/`.
+- Not checked: macOS and Linux in the running app (the pull request checks run the unit tests on Windows and Ubuntu; the macOS runner is switched off in the repository's settings), a real high contrast theme of the system, a screen reader, a walk through every block by keyboard alone (the harnesses drive keys for lists, tabs and dialogs), System Monitor and Process Manager in forced colours, and Effects Subtle for the blocks not named above. No benchmark was run.
+
 ## SSH Hosts, Serial and Browser in the new look (2026-12-25)
 
 The twelfth slice of issue #106.
