@@ -367,13 +367,14 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   }
 
   async function docker(item, args, options = {}) {
-    const limits = { timeout: options.timeout ?? 20000, maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024 };
+    const limits = { timeout: options.timeout ?? 20000, maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024, encoding: options.encoding };
     try {
       if (!onThisPC(item)) return await sshExec.docker(item.key, args, limits);
       return await run(await executable(), [...cliPrefix(item), ...args], limits);
     } catch (error) {
       if (/^NODOCKER: /.test(error.message)) throw error;
-      throw dockerError(error, options.fallback || 'Docker could not complete the operation.', hostName(item));
+      // A caller that reads the output itself (container files) also gets what a failed command printed.
+      throw Object.assign(dockerError(error, options.fallback || 'Docker could not complete the operation.', hostName(item)), { stdout: error.stdout, killed: error.killed });
     }
   }
 
@@ -843,6 +844,8 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   }
 
   return {
+    // For container files: the CLI on the engine `target` names (see resolve).
+    exec: async (target, args, options) => docker(resolve(target), args, options),
     stopAll() {
       for (const item of engines.values()) { stopEvents(item); stopUsage(item); }
       for (const job of jobs.values()) job.stop();

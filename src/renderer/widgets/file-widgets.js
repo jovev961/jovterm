@@ -1,15 +1,54 @@
 'use strict';
 
-// Explorer and Viewer talk to one of two providers with the same method names: the local filesystem
-// (window.jov) or an SSH host over SFTP. A remote provider holds one lease on the shared connection for its
-// host and releases it when the block closes.
+// Explorer and Viewer talk to one of three providers with the same method names: the local filesystem
+// (window.jov), an SSH host over SFTP, or a running container through docker exec, which only lists and reads. A
+// remote provider holds one lease on the shared connection for its host and releases it when the block closes.
 function fileServiceFor(record, signal) {
+  if (record.context?.kind === 'container' && record.config.container) return containerFileService(record.config, signal);
   if (record.context?.kind === 'local') return window.jov;
   if (record.context?.kind === 'ssh' && record.config.remote) return remoteFileService(record.config.remote, signal);
   throw new Error('This filesystem context is unavailable.');
 }
 
 const sshFileKey = remote => (remote.user || '') + '@' + remote.host + ':' + (remote.port || 22);
+// Names the filesystem a block shows: blocks with the same key share a Viewer, moves and refreshes.
+function filePlaceKey({ remote, container } = {}) {
+  if (container) return 'container:' + (remote ? sshFileKey(remote) : container.context ? 'context:' + container.context : 'local') + '/' + container.id;
+  return remote ? 'ssh:' + sshFileKey(remote) : 'local';
+}
+
+// Files in a container on this PC, on a Docker context or, through a Docker lease, on an SSH host. Errors carry
+// main's code (STOPPED, NOSHELL…) as `code`, and their text without it.
+function containerFileService({ remote, container }, signal) {
+  const lease = crypto.randomUUID();
+  const target = remote ? lease : container.context ? { context: container.context } : null;
+  const plain = promise => promise.catch(error => {
+    const { code, text } = dockerProblem(error);
+    throw Object.assign(new Error(text), { code });
+  });
+  const service = {
+    remote, container, connected: !remote, home: '', listeners: new Set(), pending: undefined,
+    connect() {
+      service.pending ||= plain(window.jov.dockerSshConnect(lease, remote)).then(() => { service.connected = true; }).finally(() => { service.pending = undefined; });
+      return service.pending;
+    },
+    // Without a folder this lists the container's working folder.
+    fsList: directory => plain(window.jov.containerList(target, container.id, directory)),
+    fsRead: (filename, tail) => plain(window.jov.containerRead(target, container.id, filename, tail)),
+    fsInspect: filename => plain(window.jov.containerInspect(target, container.id, filename)),
+    fsConfirmDiscard: () => window.jov.fsConfirmDiscard(),
+    writeClipboard: text => window.jov.writeClipboard(text),
+  };
+  if (remote) signal.addEventListener('abort', () => { window.jov.dockerSshRelease(lease).catch(() => {}); }, { once: true });
+  return service;
+}
+
+// What an empty Explorer or Viewer says when its container cannot be read, by main's code.
+const containerProblems = {
+  STOPPED: 'Container is not running', NOCONTAINER: 'Container not found', NOSHELL: 'No shell in this container',
+  NODAEMON: 'Docker engine unavailable', NODOCKER: 'Docker CLI not found', NOCONTEXT: 'Docker context not found',
+};
+
 const remoteFileServices = new Set();
 let remoteStateListener;
 
@@ -59,9 +98,10 @@ function remoteFileService(remote, signal) {
   return service;
 }
 
-// Local paths compare and join as this system does; server paths are POSIX and case-sensitive.
-function filePathsFor(remote) {
-  if (!remote) return { fileJoin, fileParent, fileName, sameFilePath, fileSeparator: pathSeparator };
+// Local paths compare and join as this system does; paths on a server or in a container are POSIX and
+// case-sensitive.
+function filePathsFor(away) {
+  if (!away) return { fileJoin, fileParent, fileName, sameFilePath, fileSeparator: pathSeparator };
   return {
     fileJoin: (directory, name) => (directory === '/' ? '' : directory.replace(/\/+$/, '')) + '/' + name,
     fileParent: filename => filename === '/' ? '/' : filename.replace(/\/[^/]*$/, '') || '/',
@@ -104,7 +144,7 @@ function remoteFileGate(service, onReady, onClosed) {
   });
   return {
     element: state.element,
-    open: () => show('Files open over SFTP with your OpenSSH configuration, keys and known hosts.'),
+    open: () => show(service.container ? 'Shows the files of ' + service.container.name + ' through Docker on this host.' : 'Files open over SFTP with your OpenSSH configuration, keys and known hosts.'),
     connect,
     get ready() { return service.connected; },
   };
@@ -376,10 +416,12 @@ function refreshExplorers(context, except) {
 function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   const fileApi = fileServiceFor(record, signal);
   const config = record.config;
-  const remote = config.remote;
-  const { fileJoin, fileParent, fileName, sameFilePath, fileSeparator } = filePathsFor(remote);
-  const contextKey = remote ? 'ssh:' + sshFileKey(remote) : 'local';
-  const favoritePrefix = remote ? 'ssh://' + sshFileKey(remote) : '';
+  const { remote, container } = config;
+  const away = Boolean(remote || container);
+  const { fileJoin, fileParent, fileName, sameFilePath, fileSeparator } = filePathsFor(away);
+  const contextKey = filePlaceKey(config);
+  // Favorites elsewhere are saved as ssh://user@host:port/path or docker://engine/container/path.
+  const favoritePrefix = container ? contextKey.replace(/^container:/, 'docker://') : remote ? 'ssh://' + sshFileKey(remote) : '';
   const rowHeight = 24;
   pane.classList.add('explorer-block');
 
@@ -393,9 +435,11 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   const pathInput = fileInput('Folder path');
   pathInput.placeholder = 'Folder path…';
   pathInput.hidden = true;
-  const connection = iconButton(remote ? 'remote' : 'laptop', 'Connection: ' + (remote ? remote.name : 'This PC'), () => connectionMenu());
+  const engineName = remote ? remote.name : container?.context ? 'context ' + container.context : 'This PC';
+  const connection = iconButton(container ? 'docker' : remote ? 'remote' : 'laptop',
+    container ? 'Container ' + container.name + ' on ' + engineName : 'Connection: ' + engineName, () => connectionMenu());
   connection.classList.add('explorer-connection');
-  if (remote) connection.append(Object.assign(fileElement('span'), { textContent: remote.name }));
+  if (away) connection.append(Object.assign(fileElement('span'), { textContent: container ? container.name : remote.name }));
   location.append(connection, pathButton, pathInput);
   bar.prepend(back);
   bar.querySelector('.pane-title').after(location);
@@ -424,9 +468,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   panel.element.append(
     uiSetting('View', mode), uiSetting('Show', kind),
     setting('Folders first', 'foldersFirst', () => projection()),
-    ...(remote ? [] : [setting('Follow terminal', 'followCwd', () => { cwdTarget = undefined; followCwd(); }, 'Opens the folder of the local terminal in this tab.')]),
+    ...(away ? [] : [setting('Follow terminal', 'followCwd', () => { cwdTarget = undefined; followCwd(); }, 'Opens the folder of the local terminal in this tab.')]),
     uiSetting('Favorites', bookmarks),
-    uiActions(...(remote ? [button('Open Transfer View', () => { panel.close(); openTransfer(remote); })] : [button('Browse…', () => { panel.close(); navigate(null, { choose: true }); })]), favoriteButton),
+    uiActions(...(container ? [] : remote ? [button('Open Transfer View', () => { panel.close(); openTransfer(remote); })] : [button('Browse…', () => { panel.close(); navigate(null, { choose: true }); })]), favoriteButton),
   );
 
   const columns = fileElement('div', 'file-columns file-entry');
@@ -471,8 +515,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   const expanded = new Map();
   const queued = new Set();
   const history = [];
-  // SFTP has no change events: a remote listing refreshes on activation, after its own operations and on Refresh.
-  const watcher = remote ? { set() {} } : followFileDirectories(fileApi, refresh);
+  // SFTP and containers have no change events: such a listing refreshes on activation, after its own operations
+  // and on Refresh.
+  const watcher = away ? { set() {} } : followFileDirectories(fileApi, refresh);
   const observer = new ResizeObserver(draw);
   let listing;
   let rows = [];
@@ -487,6 +532,8 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   let navigating = false;
   let cwdTarget;
   let suggested;
+  // Why a container's folder is not shown.
+  let problem;
 
   // Counts stay available to assistive technology. Only notices and errors take space.
   function setStatus(text, notice = true) {
@@ -519,10 +566,10 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     pathButton.hidden = false;
   }
 
-  // Favorites share one list; a remote folder is saved as ssh://user@host:port/path and listed only on that host.
+  // Favorites share one list; a folder on a server or in a container is listed only there.
   function favoriteFolders() {
     return readList('fileFavorites').filter(path => typeof path === 'string').flatMap(path => {
-      if (!remote) return path.startsWith('ssh://') ? [] : [path];
+      if (!away) return /^(?:ssh|docker):\/\//.test(path) ? [] : [path];
       return path.startsWith(favoritePrefix + '/') ? [path.slice(favoritePrefix.length)] : [];
     }).slice(0, 32);
   }
@@ -541,7 +588,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     if (!listing) return;
     const directory = favoritePrefix + listing.directory;
     const entries = readList('fileFavorites').filter(path => typeof path === 'string');
-    const same = remote ? (a, b) => a === b : sameFilePath;
+    const same = away ? (a, b) => a === b : sameFilePath;
     const exists = entries.some(path => same(path, directory));
     localStorage.setItem('fileFavorites', JSON.stringify((exists
       ? entries.filter(path => !same(path, directory)) : [directory, ...entries]).slice(0, 64)));
@@ -609,6 +656,11 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       else if (!copying) setStatus(fileNumber.format(count) + ' items' + (limited ? ' · Listing limit reached' : ''), limited);
     } else if (gate && !gate.ready) {
       setStatus('', false);
+    } else if (container) {
+      const retry = Object.assign(button('Retry', () => navigate(config.directory || '', { remember: false })), { className: 'primary' });
+      const top = button('Go to /', () => navigate('/', { remember: false }));
+      if (!navigating) empty.show({ symbol: 'docker', tone: problem ? 'error' : undefined, title: containerProblems[problem?.code] || 'No folder open',
+        detail: problem?.message || 'Type a path in the container.', actions: problem?.code ? [retry] : [retry, top] });
     } else if (remote) {
       if (!navigating) empty.show({
         symbol: 'folderSolid', title: 'No folder open', detail: 'Type a path on ' + remote.name + ' or go to the home folder.',
@@ -674,7 +726,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   // Where a drag would land: a folder row takes it in, anywhere else is the open folder. Files from the system's
   // file manager can only go to a server. Undefined when the drop would do nothing.
   function dropTarget(event) {
-    if (!listing) return undefined;
+    if (!listing || container) return undefined;
     const types = event.dataTransfer.types;
     const inside = types.includes(fileDragType);
     if (inside ? !draggedFiles : !remote || !types.includes('Files')) return undefined;
@@ -745,7 +797,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       }
       name.append(fileIcon(entry), cell(entry.name, '', 'file-label'));
       row.append(name,
-        cell(filePermissions(entry), remote ? '' : platform === 'win32' ? 'Windows reports only the read-only attribute' : 'Owner, group and others', 'file-perm'),
+        cell(filePermissions(entry), away ? '' : platform === 'win32' ? 'Windows reports only the read-only attribute' : 'Owner, group and others', 'file-perm'),
         cell(entry.mtime == null ? '—' : compactFileDate(entry.mtime), entry.mtime == null ? '' : fileDate.format(entry.mtime), 'file-modified'),
         cell(entry.size == null ? '-' : compactFileSize(entry.size), entry.size == null ? '' : fileNumber.format(entry.size) + ' bytes', 'file-size'),
         cell(fileType(entry), fileType(entry), 'file-type'));
@@ -758,7 +810,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         if (picked.has(entry.path)) { selected = index; paintSelection(); } else chooseRow(index);
         actions(event.clientX, event.clientY, entry);
       };
-      row.draggable = !entry.link && !entry.parent;
+      row.draggable = !entry.link && !entry.parent && !container;
       row.ondragstart = event => {
         if (!picked.has(entry.path)) chooseRow(index);
         draggedFiles = selection();
@@ -779,7 +831,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   }
 
   async function navigate(path, { choose = false, from, remember = true, quiet = false } = {}) {
-    if (!visible || (!path && !choose)) return;
+    if (!visible || (!path && !choose && !container)) return;
     const request = ++generation;
     navigating = true;
     outcome = '';
@@ -793,8 +845,9 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         if (history.length > 50) history.shift();
       }
       listing = next;
+      problem = undefined;
       config.directory = next.directory;
-      if (!remote && otherExplorer(tab, pane)) localStorage.setItem('transferFolder', next.directory);
+      if (!away && otherExplorer(tab, pane)) localStorage.setItem('transferFolder', next.directory);
       search.value = '';
       filterBar.hidden = true;
       expanded.clear();
@@ -804,7 +857,16 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       projection(true);
       layoutChanged();
     } catch (error) {
-      if (visible && request === generation && !quiet) setStatus(errorText(error));
+      if (visible && request === generation && !quiet) {
+        // A container that cannot be read at all takes the list's place; a folder that cannot leaves the list.
+        if (container && (error.code || !listing)) {
+          listing = undefined;
+          problem = error;
+          expanded.clear();
+          navigating = false;
+          projection();
+        } else setStatus(errorText(error));
+      }
     } finally {
       if (request === generation) {
         navigating = false;
@@ -870,7 +932,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     if (set && !set.size) explorerRefreshers.delete(contextKey);
   }, { once: true });
 
-  explorerPanes.set(pane, {
+  if (!container) explorerPanes.set(pane, {
     context: contextKey, remote, receive: (source, move) => receive(source, listing.directory, move),
     get open() { return Boolean(visible && listing); },
   });
@@ -951,6 +1013,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
 
   // Sends the selection to the folder open on the other side of this tab.
   function sendAcross() {
+    if (container) { setStatus('Copying from a container is not available.'); return; }
     const other = otherExplorer(tab, pane);
     const source = selection();
     if (!source.items.length) setStatus('Select files or folders to copy first.');
@@ -961,23 +1024,37 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
 
   // A file opens as a tab of the File Viewer used last in this tab; `block` asks for a block of its own.
   function openViewer(entry, block = false) {
-    dispatchWidgetCommand('explorer', tab, 'preview.open', { path: entry.path, name: entry.name, block, ...(remote ? { remote } : {}) });
+    dispatchWidgetCommand('explorer', tab, 'preview.open', { path: entry.path, name: entry.name, block, ...(remote ? { remote } : {}), ...(container ? { container } : {}) });
   }
 
   // Switches this block between This PC and the SSH profiles by putting a new Explorer in its place.
   function connectionMenu() {
-    showConnectionMenu(connection, remote, switchConnection);
+    if (!container) { showConnectionMenu(connection, remote, switchConnection); return; }
+    const here = actionRow('docker', container.name, () => {}, engineName);
+    here.setAttribute('aria-current', 'true');
+    showConnectionMenu(connection, remote, switchConnection, { away: true, extra: [here] });
   }
 
   function switchConnection(choice) {
-    if ((choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
-    const { remote: _, directory, followCwd: follow, ...settings } = config;
+    if (!container && (choice ? sshFileKey(choice) : '') === (remote ? sshFileKey(remote) : '')) return;
+    const { remote: _, container: __, directory, followCwd: follow, ...settings } = config;
     replaceWidget(tab, pane, explorerRecord({ ...settings, ...(choice ? { remote: choice } : {}) }), choice ? { connect: true } : undefined);
   }
 
   async function open(entry) {
     if (!entry) return;
     if (entry.parent) { goUp(); return; }
+    // Container images link whole folders (/bin, /lib), so a link opens as what it points to.
+    if (container && entry.link) {
+      const request = generation;
+      try {
+        const { kind } = await fileApi.fsInspect(entry.path);
+        if (!visible || request !== generation) return;
+        if (kind === 'folder') navigate(entry.path);
+        else openViewer(entry);
+      } catch (error) { if (visible && request === generation) setStatus(errorText(error)); }
+      return;
+    }
     if (!entry.directory) { openViewer(entry); return; }
     if (mode.value === 'list') { navigate(entry.path); return; }
     if (expanded.has(entry.path)) {
@@ -1005,7 +1082,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     const menu = [];
     const add = (symbol, label, action, detail) => menu.push(actionRow(symbol, label, action, detail));
     const source = selection();
-    const several = entry && picked.size > 1;
+    const several = entry && picked.size > 1 && !container;
     const other = otherExplorer(tab, pane);
     if (entry && other && source.items.length) {
       add(other.remote ? 'up' : 'down', other.remote ? (remote ? 'Copy to ' : 'Upload to ') + other.remote.name : 'Download to This PC', sendAcross, shortcutText('explorer.transfer'));
@@ -1033,8 +1110,14 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     }
     if (entry?.directory) add('folder', 'Go to Folder', () => navigate(entry.path));
     if (entry && !entry.directory) {
-      add('file', 'Open in File Viewer', () => openViewer(entry));
-      add('split', 'Open in New Block', () => openViewer(entry, true));
+      add('file', container && entry.link ? 'Open' : 'Open in File Viewer', () => open(entry));
+      if (!container || !entry.link) add('split', 'Open in New Block', () => openViewer(entry, true));
+    }
+    // A container's files are only shown.
+    if (container) {
+      add('copy', 'Copy Path', () => fileApi.writeClipboard(entry ? entry.path : directory).then(() => setStatus('Copied the path.'), error => setStatus(errorText(error))));
+      showMenu($('widget-menu'), menu, x, y);
+      return;
     }
     if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history', ...(remote ? { remote } : {}) }));
     if (!remote) {
@@ -1062,7 +1145,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   }
 
   function followCwd() {
-    if (!visible || !config.followCwd || remote) return;
+    if (!visible || !config.followCwd || away) return;
     const directory = localTerminalDirectory(tab);
     if (!directory || sameFilePath(directory, cwdTarget)) return;
     cwdTarget = directory;
@@ -1158,6 +1241,12 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
         }
         return;
       }
+      if (container) {
+        navigating = true;
+        projection();
+        navigate(config.directory || '', { remember: false });
+        return;
+      }
       cwdTarget = undefined;
       suggested = localTerminalDirectory(tab);
       navigating = Boolean(config.directory || suggested);
@@ -1167,7 +1256,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       else if (config.directory) navigate(config.directory, { remember: false });
       else if (suggested) navigate(suggested, { remember: false, quiet: true });
     },
-    activate() { if (remote && listing && !navigating) refresh(listing.directory); },
+    activate() { if (away && listing && !navigating) refresh(listing.directory); },
     suspend, dispose: suspend,
     focus: () => listing ? viewport.focus() : gate && !gate.ready ? gate.element.querySelector('button')?.focus() : empty.focus(),
     settings: () => { updateBookmarks(); panel.show(); },
@@ -1307,8 +1396,9 @@ function highlightFileSource(element, source) {
 function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   const fileApi = fileServiceFor(record, signal);
   const config = record.config;
-  const remote = config.remote;
-  const { fileParent, fileName, sameFilePath } = filePathsFor(remote);
+  const { remote, container } = config;
+  const away = Boolean(remote || container);
+  const { fileParent, fileName, sameFilePath } = filePathsFor(away);
   const content = fileElement('div', 'widget-content file-pane file-viewer');
   const panel = widgetPanel(pane, 'Viewer settings');
   const region = fileElement('div', 'file-document');
@@ -1331,7 +1421,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     showStatus();
   });
   const strip = createFileTabs({
-    separators: remote ? '/' : /[\\/]/,
+    separators: away ? '/' : /[\\/]/,
     onSelect: (id, focus) => { selectFile(docs.find(entry => entry.id === id)); if (focus) focusDocument(); },
     onClose: id => closeFile(docs.find(entry => entry.id === id)),
   });
@@ -1339,7 +1429,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   pane.append(content);
   pane.classList.add('viewer-block');
 
-  const watcher = remote ? { set() {} } : followFileDirectories(fileApi, () => refresh(), true);
+  const watcher = away ? { set() {} } : followFileDirectories(fileApi, () => refresh(), true);
   const observer = new ResizeObserver(() => { host?.layout(); drawAnnotation(); });
   // The editor host, once Monaco has loaded; it keeps one model per open text file.
   let host = null;
@@ -1434,8 +1524,11 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     status.set('');
     if (gate && !gate.ready) { empty.hide(); return; }
     const open = Object.assign(button('Open File…', pick), { className: 'primary' });
-    if (remote) open.hidden = true;
-    if (doc.message) empty.show({ symbol: 'warning', tone: 'error', title: 'Could not open ' + (doc.name || 'the file'), detail: doc.message, actions: [open] });
+    if (away) open.hidden = true;
+    if (doc.message && container) {
+      empty.show({ symbol: 'warning', tone: 'error', title: containerProblems[doc.code] || 'Could not open ' + (doc.name || 'the file'), detail: doc.message,
+        actions: [Object.assign(button('Retry', () => refresh(true)), { className: 'primary' })] });
+    } else if (doc.message) empty.show({ symbol: 'warning', tone: 'error', title: 'Could not open ' + (doc.name || 'the file'), detail: doc.message, actions: [open] });
     else if (config.path) empty.show({ symbol: 'file', tone: 'loading', title: 'Opening ' + config.name + '…' });
     else empty.show({ symbol: 'file', title: 'No file open', detail: 'Read, edit, search or follow a text, image or binary file.', actions: [open] });
   }
@@ -1481,7 +1574,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
 
   function syncAnnotation() {
     const on = annotate && annotatable();
-    annotateButton.hidden = Boolean(remote) || !isText() || Boolean(doc.file.offset) || doc.file.truncated;
+    annotateButton.hidden = away || !isText() || Boolean(doc.file.offset) || doc.file.truncated;
     annotateButton.setAttribute('aria-pressed', String(annotate));
     const hidden = !on || !blame;
     if (annotation.hidden !== hidden) {
@@ -1610,7 +1703,8 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     reloadButton.hidden = openWithButton.hidden = revealButton.hidden = !config.path;
     // Local-only tools: the native picker, Git, Windows shell actions and change following.
     // Git history works over SSH through the Git block; annotate does not yet.
-    if (remote) openButton.hidden = quickButton.hidden = annotateButton.hidden = openWithButton.hidden = revealButton.hidden = followSwitch.hidden = true;
+    if (away) openButton.hidden = quickButton.hidden = annotateButton.hidden = openWithButton.hidden = revealButton.hidden = followSwitch.hidden = true;
+    historyButton.hidden = Boolean(container);
     panel.button.hidden = !doc.file;
     if (!doc.file) panel.close();
     region.hidden = !doc.file;
@@ -1678,7 +1772,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     else delete config.files;
     const title = pane.querySelector('.pane-title');
     title.querySelector('span').textContent = config.name;
-    title.title = doc.path || '';
+    title.title = (container && doc.path ? container.name + ':' : '') + (doc.path || '');
     strip.update(docs, doc);
   }
 
@@ -1753,6 +1847,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       if (current()) {
         target.stale = Boolean(target.file);
         target.message = errorText(error);
+        target.code = error.code;
         if (target === doc) showStatus();
       }
     } finally {
@@ -1817,7 +1912,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
   }
 
   function openQuick() {
-    if (!remote) { quick.open(); return; }
+    if (!away) { quick.open(); return; }
     doc.message = 'Quick Open works with files on this computer.';
     showStatus();
   }
@@ -1968,7 +2063,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     },
     activate() {
       fileViewerUse.set(pane, ++fileViewerUses);
-      if (remote && visible && fileApi.connected && doc.file) refresh();
+      if (away && visible && fileApi.connected && doc.file) refresh();
     },
     suspend,
     dispose() {

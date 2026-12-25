@@ -16,6 +16,7 @@ const registerMacPermissions = require('./mac-permissions');
 const registerNotifications = require('./notify');
 const registerGit = require('./git');
 const registerDocker = require('./docker');
+const registerContainerFiles = require('./container-files');
 const registerSftp = require('./sftp');
 const { createAskpass } = require('./askpass');
 const { createSshPrompts } = require('./ssh-prompt');
@@ -176,6 +177,8 @@ const docker = registerDocker({
     return result.canceled ? null : result.filePaths[0];
   },
 });
+// Files inside running containers, view only, through the Docker block's engines.
+registerContainerFiles({ handle, exec: docker.exec });
 // GitHub block: the GitHub CLI for repositories in granted local folders; gh keeps the sign-in.
 const github = registerGithub({ handle, confirm, git: git.forGithub, sshExec });
 // Phone access: off until turned on in Settings; terminals are shared one by one from their header.

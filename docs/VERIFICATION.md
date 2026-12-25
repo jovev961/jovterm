@@ -1,5 +1,17 @@
 # JovTerm verification
 
+## Files in containers, view only (2026-12-25)
+
+Issue #55. Browse Files in the Docker block opens File Explorer on a running container, and its files open in File Viewer.
+
+- `npm run check` (176 files) and the unit tests (510 passed, 10 skipped for other systems) on Windows 11. `tests/container-files.test.cjs`: the helper's replies, odd and forged names, truncation, path and container checks, argument arrays, reading small, large, binary, image and UTF-16 files, error codes, the saved config and its context. Five of its tests run the real helper with the system's `sh`, `dash`, `bash` and busybox; they skip on Windows (no POSIX shell) and macOS (another `stat`), so Linux in the pull request checks runs them.
+- Fixed on the way: UTF-16 files, local ones too, opened as garbled Windows-1252 text, because the decoder was asked for a name it does not know. New test in `tests/files.test.cjs`.
+- `npm run verify:docker` and `npm run verify:remote` (extended; passed) with a scripted container (`scripts/container-tree.cjs`): the working folder, a link to a folder, a missing folder, a read-only Viewer, no reads while hidden, the stopped, missing and no-shell states with Retry, and on an SSH host nothing read before Connect. Captures, looked at: `screenshots/docker/container-files-dark.png`, `-light`, `-midnight` and `-stopped`, `screenshots/ssh-remote/remote-container-files.png`.
+- With the real Docker engine 29.9.2 and temporary Alpine and Debian slim containers, since removed: names with quotes, spaces and a leading dash, links, a FIFO, `/dev/zero`, a folder of 10,050 files, both ends of a 9 MB file, a user without permission, a stopped and a paused container, one without a shell and one that does not exist. A call takes about 0.2 s.
+- `npm run verify:widgets`, `verify:terminal`, `verify:sftp` and `verify:git` passed. `verify:sftp` failed in some runs at the step of #121. `verify:terminal` passed in two of four runs; the other two stopped at the Ctrl+click on a printed path, whose menu did not open. The code before this change passed both of its runs. The cause was not found; a real mouse event that misses is the likely one.
+- In a narrow block the container's name leaves little room for the path, as a server's name does.
+- Not checked: a real SSH host, macOS and Linux in the running app. No benchmark was run.
+
 ## New Docker context (2026-12-25)
 
 Issue #93. New Docker Context… in the Docker block's connection menu adds a context to the Docker CLI on this computer and moves the block to it.

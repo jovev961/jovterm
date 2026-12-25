@@ -19,6 +19,8 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const sshModule = require('../src/main/ssh-exec');
 const { metricsProbe, readerCommand } = require('../src/main/remote-metrics');
 const { probeMarker, dockerProbe } = sshModule;
+const { containerReply, sampleTree } = require('./container-tree.cjs');
+const tree = sampleTree();
 
 // The scripted host.
 const host = {
@@ -165,6 +167,8 @@ function launch(args) {
       child.once('close', () => clearInterval(timer));
       return;
     }
+    const files = containerReply(tree, dockerArgs);
+    if (files) { child.stdout.emit('data', files); setTimeout(() => close(0), 5); return; }
     try { out(dockerReply(dockerArgs)); setTimeout(() => close(0), 5); } catch (error) { child.stderr.emit('data', Buffer.from(error.message)); close(1); }
   });
   return child;
@@ -309,6 +313,19 @@ let profile;
           await shot('remote-blocks-' + name);
         }
         await theme('dark');
+
+        // Files in a container on the host: the Docker lease's connection, each word quoted for the host's shell.
+        await js(`addWidget(active, explorerRecord({ showHidden: true, remote: ${JSON.stringify(remote)}, container: { id: 'web' } })); window.filesPane = active.page.querySelector('.pane.explorer-block'); 0`);
+        // Without Connect nothing is read.
+        await until(`filesPane.querySelector('.widget-state:not([hidden])')?.textContent.includes('Shows the files of web')`, 'waits for Connect');
+        assert.equal(ran.some(line => line.startsWith('exec ')), false);
+        await js(`[...filesPane.querySelectorAll('.widget-state button')].find(node => node.textContent === 'Connect').click()`);
+        await until(`filesPane.querySelectorAll('.file-row').length > 5`, 'files in a remote container');
+        assert.equal(await js('workspaceWidgets.get(filesPane).record.context.reference'), 'build.example/web');
+        await js(`[...filesPane.querySelectorAll('.file-row')].find(node => node.textContent.includes('server.js')).dispatchEvent(new MouseEvent('dblclick'))`);
+        await until(`(window.viewPane = active.page.querySelector('.pane.viewer-block')) && fileEditorFor(viewPane)?.value().includes('listen(8080)')`, 'a file in a remote container');
+        await shot('remote-container-files');
+        await js('closePane(active, viewPane); closePane(active, filesPane); 0');
 
         // Layout keeps the host on each block, never the lease.
         const layout = await js('JSON.stringify(captureLayout(active.page.firstElementChild))');

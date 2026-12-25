@@ -1145,7 +1145,7 @@ function commandResults() {
   const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
   // Quick Open and the Git actions for the file in the focused File Viewer.
   const viewer = workspaceWidgets.get(active.current)?.record;
-  const quickOpen = viewer?.type === 'preview' && !viewer.config.remote;
+  const quickOpen = viewer?.type === 'preview' && !viewer.config.remote && !viewer.config.container;
   const viewed = viewer?.type === 'preview' && viewer.config.path;
   const pane = active.current;
   const viewedRemote = viewer?.config.remote ? { remote: viewer.config.remote } : {};
@@ -1155,7 +1155,7 @@ function commandResults() {
     ['File Viewer: Next File', 'right', '', () => pane.dispatchEvent(new CustomEvent('file-step', { detail: 1 })), undefined, 'viewer.next-file'],
     ['File Viewer: Previous File', 'back', '', () => pane.dispatchEvent(new CustomEvent('file-step', { detail: -1 })), undefined, 'viewer.previous-file'],
   );
-  if (viewed) fileRows.push(
+  if (viewed && !viewer.config.container) fileRows.push(
     ['Git: Show History for File', 'history', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'history', ...viewedRemote }), viewer.config.name],
     ...(viewer.config.remote ? [] : [['Git: Annotate', 'annotate', '', () => pane.dispatchEvent(new CustomEvent('file-annotate')), viewer.config.name]]),
     ['Git: Show Diff with Branch…', 'compare', '', () => dispatchWidgetCommand('preview', active, 'git.file', { path: viewed, action: 'choose-ref', ...viewedRemote }), viewer.config.name],
