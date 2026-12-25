@@ -504,6 +504,55 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js(`terminalConfig({ container: { id: 'abc', shell: 'cmd' } }).container`), undefined);
         await js('window.shellPane = active.current; 0');
 
+        // Ctrl+click on a printed path opens it in the same container, after a look inside it.
+        // Clicks the start of the last place that shows `needle`; a longer path goes on in the next row.
+        const printed = async (text, needle = text.slice(0, 8)) => {
+          await until(() => js(`!document.getAnimations().some(animation => animation.id === 'morph')`));
+          const point = await js(`(async () => {
+            const term = terminals.get(shellPane.dataset.id).term;
+            await new Promise(done => term.write('\\r\\n' + ${JSON.stringify(text)} + '\\r\\n', done));
+            term.scrollToBottom();
+            await new Promise(done => setTimeout(done, 200));
+            const buffer = term.buffer.active;
+            for (let y = buffer.length - 1; y >= 0; y--) {
+              const x = buffer.getLine(y).translateToString(true).indexOf(${JSON.stringify(needle)});
+              if (x < 0) continue;
+              const screen = shellPane.querySelector('.xterm-screen').getBoundingClientRect();
+              return { x: Math.round(screen.left + (x + 2.5) * screen.width / term.cols), y: Math.round(screen.top + (y - buffer.viewportY + 0.5) * screen.height / term.rows) };
+            }
+          })()`);
+          assert.ok(point, 'printed: ' + needle);
+          const modifiers = [process.platform === 'darwin' ? 'meta' : 'control'];
+          win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x - 3, y: point.y });
+          await wait(100);
+          win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y, modifiers });
+          await wait(300);
+          win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
+          win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
+        };
+        const pathMenu = () => js('Array.from(document.querySelectorAll("#widget-menu:popover-open button"), node => node.textContent)');
+        const choose = text => js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent === ${JSON.stringify(text)}).click()`);
+        await printed('/srv/app/server.js:3:1');
+        await until(async () => (await pathMenu()).length > 0);
+        assert.deepEqual(await pathMenu(), ['Open in File Viewer', 'Copy Path']);
+        await shot('container-path-menu');
+        await choose('Open in File Viewer');
+        await until(() => js('(window.pathViewer = active.page.querySelector(".pane.viewer-block")) && fileEditorFor(pathViewer)?.value().includes("listen(8080)")'));
+        assert.deepEqual(await js('JSON.parse(JSON.stringify(workspaceWidgets.get(pathViewer).record.context))'), { kind: 'container', reference: 'web' });
+        await js('closePane(active, pathViewer); focusPane(active, shellPane); 0');
+        await printed('/srv/app/logs/');
+        await until(async () => (await pathMenu()).includes('Open in JovTerm'));
+        await choose('Open in JovTerm');
+        await until(() => js('(window.pathFiles = active.page.querySelector(".pane.explorer-block")) && pathFiles.querySelectorAll(".file-row").length > 1'));
+        assert.equal(await js('workspaceWidgets.get(pathFiles).record.config.container.id'), 'web');
+        await js('closePane(active, pathFiles); focusPane(active, shellPane); 0');
+        // A path that is not there, and a relative one, say why nothing opens.
+        await printed('/srv/app/gone.js:1');
+        await until(() => js('$("status").textContent.includes("/srv/app/gone.js")'));
+        await printed('src/app.js:12:3');
+        await until(() => js('$("status").textContent.includes("Only absolute paths open from a container shell")'));
+        assert.deepEqual(await pathMenu(), []);
+
         // New Command… opens the saved-command dialog with this container; saving keeps it, and the block runs docker exec.
         await js('focusPane(active, dockerPane)');
         await click('web');
@@ -640,7 +689,8 @@ require.cache[modulePath].exports = options => {
         await until(() => js('$("saved-command-dialog").open && $("saved-command-host").querySelectorAll("optgroup option").length === 2'));
         assert.deepEqual(await js('[$("saved-command-host").value, $("saved-command-container").value, $("saved-command-shell-row").hidden, ...Array.from($("saved-command-host").querySelectorAll("optgroup option"), node => node.textContent)]'),
           ['context:lab-tls', 'web', true, 'lab-tls', 'lab-new']);
-        await js('$("saved-command-container").focus(); void 0');
+        // A window behind another one gets no focus events.
+        await js('$("saved-command-container").focus(); if (!document.hasFocus()) $("saved-command-container").dispatchEvent(new Event("focus")); void 0');
         await until(() => js('$("saved-command-containers").children.length > 0'));
         await js(`$("saved-command-text").value = 'npm run seed'; $("saved-command-container").value = ''; $("saved-command-form").requestSubmit()`);
         assert.match(await js('$("saved-command-container").validationMessage'), /Enter the container/);

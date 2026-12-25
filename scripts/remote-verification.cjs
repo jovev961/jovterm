@@ -326,6 +326,14 @@ let profile;
         await until(`(window.viewPane = active.page.querySelector('.pane.viewer-block')) && fileEditorFor(viewPane)?.value().includes('listen(8080)')`, 'a file in a remote container');
         await shot('remote-container-files');
         await js('closePane(active, viewPane); closePane(active, filesPane); 0');
+        // A path printed by a shell in that container: the look inside it releases its connection again.
+        const connections = sshExec.stats().leases;
+        await js(`openTerminalPath(active, { remote: ${JSON.stringify(remote)}, container: { id: 'web', name: 'web', shell: 'sh' }, signal: new AbortController().signal }, '', { path: '/srv/app/server.js', line: 3 }, 0); 0`);
+        await until(`Array.from(document.querySelectorAll('#widget-menu:popover-open button'), node => node.textContent).join() === 'Open in File Viewer,Copy Path'`, 'path menu for a remote container');
+        await until(() => sshExec.stats().leases === connections, 'the look released its connection');
+        await js(`document.querySelector('#widget-menu button').click()`);
+        await until(`(window.viewPane = active.page.querySelector('.pane.viewer-block')) && fileEditorFor(viewPane)?.value().includes('listen(8080)')`, 'a path in a remote container');
+        await js('closePane(active, viewPane); 0');
 
         // Layout keeps the host on each block, never the lease.
         const layout = await js('JSON.stringify(captureLayout(active.page.firstElementChild))');

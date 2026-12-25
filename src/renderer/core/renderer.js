@@ -856,14 +856,11 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     copy: command => copyCommand(session, command),
     put: command => putAtPrompt(session, command),
   });
-  // Ctrl+click on a file path in the output shows what to do with it (open, show, run). Container shells have
-  // no file provider yet.
-  if (!container) {
-    term.registerLinkProvider(pathLinkProvider(term, {
-      primary: primaryKey,
-      open: (link, row, event) => openTerminalPath(tab, session, id, link, row, event),
-    }));
-  }
+  // Ctrl+click on a file path in the output shows what to do with it (open, show, run).
+  term.registerLinkProvider(pathLinkProvider(term, {
+    primary: primaryKey,
+    open: (link, row, event) => openTerminalPath(tab, session, id, link, row, event),
+  }));
   if (program) Object.assign(session, { name: options.name, icon: options.icon });
   if (claude) session.claudeSession = claude.sessionId;
   terminals.set(id, session);
@@ -1238,13 +1235,14 @@ function jumpCommand(direction) {
 
 // A file path Ctrl+clicked in a terminal shows what to do with it at the pointer. Local paths go through the
 // main process, which finds the real file and asks before opening anything outside the granted folders; over
-// SSH an absolute path opens on the same host.
+// SSH an absolute path opens on the same host, and in a container shell in the same container.
 async function openTerminalPath(tab, session, id, link, row, event) {
   const x = event?.clientX ?? 0;
   const y = event?.clientY ?? 0;
   const copy = text => window.jov.writeClipboard(text).catch(report);
   const fail = error => report(new Error(errorText(error)));
   try {
+    if (session.container) return await openContainerPath(tab, session, link, x, y);
     if (session.remote) {
       if (!link.path.startsWith('/')) return report(new Error('Only absolute paths open from an SSH terminal.'), true);
       const name = link.path.split('/').filter(Boolean).at(-1) || link.path;
@@ -1281,6 +1279,29 @@ async function openTerminalPath(tab, session, id, link, row, event) {
     rows.push(actionRow('copy', 'Copy Path', () => copy(found.path)));
     showMenu($('widget-menu'), rows, x, y);
   } catch (error) { fail(error); }
+}
+
+// An absolute path in a container shell opens in that container, once a look inside it says what it is. Over SSH
+// the look needs a Docker connection of its own, which ends with it.
+async function openContainerPath(tab, session, link, x, y) {
+  const { remote, container } = session;
+  if (!link.path.startsWith('/')) return report(new Error('Only absolute paths open from a container shell, which does not report its folder.'), true);
+  // By name, as Browse Files does, so both share a File Viewer.
+  const { context } = container;
+  const place = { remote, container: fileContainer({ id: container.name, name: container.name, context }, remote) || { id: container.id, name: container.name, context } };
+  const look = new AbortController();
+  let kind;
+  try {
+    const service = containerFileService(place, look.signal);
+    if (!service.connected) await service.connect();
+    kind = (await service.fsInspect(link.path)).kind;
+  } finally { look.abort(); }
+  if (!tabs.includes(tab) || session.signal.aborted) return;
+  const name = link.path.split('/').filter(Boolean).at(-1) || link.path;
+  const open = kind === 'folder'
+    ? actionRow('folder', 'Open in JovTerm', () => addWidget(tab, explorerRecord({ directory: link.path, ...place }), undefined, undefined, { connect: true }))
+    : actionRow('file', 'Open in File Viewer', () => openInViewer(tab, { name, path: link.path }, place, { line: link.line, column: link.column }));
+  showMenu($('widget-menu'), [open, actionRow('copy', 'Copy Path', () => window.jov.writeClipboard(link.path).catch(report))], x, y);
 }
 
 // Run in This Terminal types a program's quoted path and Enter, only into a shell waiting at its prompt
