@@ -27,21 +27,26 @@ function commandConfig(value) {
   // A command on an SSH profile runs in the host's login shell; profile and folder then do not apply.
   const remote = sshRemote(value?.remote);
   if (remote) config.remote = remote;
-  // A command in a Docker container on this PC or on the SSH host: `docker exec` with the container's shell.
-  const container = commandContainer(value?.container);
+  // A command in a Docker container on this PC, on one of its Docker contexts or on the SSH host: `docker exec`
+  // with the container's shell.
+  const container = commandContainer(value?.container, remote);
   if (container) config.container = container;
   return config;
 }
 
-// The container a saved command runs in: a container name or id and one of the listed shells.
-function commandContainer(value) {
+// The container a saved command runs in: a container name or id, one of the listed shells and, never together
+// with an SSH host, the Docker context whose engine has it.
+function commandContainer(value, remote) {
   const id = typeof value?.id === 'string' ? value.id.trim() : '';
   if (!/^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(id) || !containerShells.includes(value?.shell)) return undefined;
-  return { id, name: id, shell: value.shell };
+  return { id, name: id, shell: value.shell, ...(!remote && dockerContextName(value.context) ? { context: value.context } : {}) };
 }
 
 function commandContext(config) {
-  if (config.container) return executionContext('container', ((config.remote ? config.remote.host + '/' : '') + config.container.id).slice(0, 255));
+  if (config.container) {
+    const engine = config.remote?.host || config.container.context;
+    return executionContext('container', ((engine ? engine + '/' : '') + config.container.id).slice(0, 255));
+  }
   return config.remote ? executionContext('ssh', config.remote.host) : executionContext('local');
 }
 
@@ -85,12 +90,12 @@ function registerCommandWidget() {
   registerWidget('command', {
     label: 'Command Block', short: 'command', icon: 'run', terminal: true, contexts: ['local', 'ssh', 'container'],
     contextFor: commandContext,
-    // Restoring picks up later edits to the saved command. Deleted commands keep the stored copy. The host
-    // stays the one the block was opened on, which its saved context names; new blocks take the library's.
-    // The container follows the library entry while it exists.
+    // Restoring picks up later edits to the saved command. Deleted commands keep the stored copy. The host and
+    // the container stay the ones the block was opened on, which its saved context names; new blocks take the
+    // library's.
     validate: value => {
       const saved = savedCommands.find(entry => entry.id === value?.id);
-      return commandConfig({ ...value, ...saved, remote: value?.remote, container: saved ? saved.container : value?.container });
+      return commandConfig({ ...value, ...saved, remote: value?.remote, container: value?.container });
     },
     create(environment) {
       const { id, command } = environment.record.config;
@@ -180,8 +185,40 @@ let openCommands;
 let openSnippets;
 // The entry's own host copy, kept when its SSH profile has since been deleted.
 let commandHostKept;
+// Docker contexts other than the CLI's current one, which is This PC. Run on lists them as `context:<name>`.
+let commandContexts = [];
+const contextChoice = 'context:';
+const chosenContext = () => {
+  const { value } = $('saved-command-host');
+  return value.startsWith(contextChoice) ? value.slice(contextChoice.length) : undefined;
+};
 
-function fillCommandHosts(remote) {
+// Read once each time the dialog opens: the CLI lists its own settings, without reaching any engine.
+async function readCommandContexts() {
+  commandContexts = [];
+  try {
+    const rows = await window.jov.dockerContexts();
+    commandContexts = rows.filter(row => row.name !== 'default' && !row.current).map(row => row.name);
+  } catch {}
+  addCommandContexts(chosenContext());
+}
+
+// Adds the contexts to Run on and leaves the choice as it is. `kept` is one to list even when the CLI does not.
+function addCommandContexts(kept) {
+  const select = $('saved-command-host');
+  const { value } = select;
+  const names = [...new Set([...commandContexts, ...(kept ? [kept] : [])])];
+  select.querySelector('optgroup')?.remove();
+  if (names.length) {
+    const group = document.createElement('optgroup');
+    group.label = 'Docker contexts';
+    group.append(...names.map(name => new Option(name, contextChoice + name)));
+    select.append(group);
+  }
+  select.value = value;
+}
+
+function fillCommandHosts(remote, context) {
   const select = $('saved-command-host');
   select.replaceChildren(new Option('This PC', ''));
   for (const profile of sshProfiles) {
@@ -190,7 +227,8 @@ function fillCommandHosts(remote) {
   }
   commandHostKept = remote;
   if (remote && ![...select.options].some(option => option.value === remote.id)) select.add(new Option(remote.name + ' (saved copy)', remote.id));
-  select.value = remote?.id || '';
+  addCommandContexts(context);
+  select.value = context ? contextChoice + context : remote?.id || '';
   showCommandHost();
 }
 
@@ -201,35 +239,41 @@ function showCommandHost() {
   $('saved-command-shell-row').hidden = away;
   $('saved-command-folder-row').hidden = away;
   $('saved-command-container-shell').disabled = !$('saved-command-container').value.trim();
+  // A context reaches only an engine, so there is no host to run on without a container.
+  $('saved-command-container').placeholder = chosenContext() ? 'Container on this context' : 'None: run on the host itself';
 }
 
-// Running containers on this PC as suggestions, read when the field is first used. On an SSH host the name
-// is typed, so the dialog never opens a connection.
+// Running containers on this PC or the chosen Docker context as suggestions, read when the field is first
+// used. On an SSH host the name is typed, so the dialog never opens a connection.
 let commandContainersRead = false;
 async function suggestCommandContainers() {
   const list = $('saved-command-containers');
-  if ($('saved-command-host').value) return list.replaceChildren();
+  const host = $('saved-command-host').value;
+  const engine = chosenContext();
+  if (host && !engine) return list.replaceChildren();
   if (commandContainersRead) return;
   commandContainersRead = true;
+  list.replaceChildren();
   try {
-    const rows = await window.jov.dockerContainers(null);
-    if ($('saved-command-host').value) return;
+    const rows = await window.jov.dockerContainers(engine ? { context: engine } : null);
+    if ($('saved-command-host').value !== host) return;
     list.replaceChildren(...rows.filter(row => row.state === 'running' && row.name).slice(0, 200).map(row => new Option(row.image, row.name)));
   } catch {
-    commandContainersRead = false;
+    if ($('saved-command-host').value === host) commandContainersRead = false;
   }
 }
+
 function initCommands() {
   for (const [value, label] of Object.entries(commandIcons)) $('saved-command-icon').add(new Option(label, value));
   for (const [value, label] of Object.entries(profileNames)) $('saved-command-profile').add(new Option(label, value));
-  openCommands = bindLibrary({
+  const openLibrary = bindLibrary({
     prefix: 'saved-command', key: 'commandBlocks', values: savedCommands, placeholder: 'New command', detail: entry => entry.command,
     show(entry) {
       $('saved-command-text').value = entry?.command || '';
       $('saved-command-container').value = entry?.container?.id || '';
       $('saved-command-container-shell').value = entry?.container?.shell || 'sh';
       commandContainersRead = false;
-      fillCommandHosts(entry?.remote);
+      fillCommandHosts(entry?.remote, entry?.container?.context);
       $('saved-command-profile').value = entry?.profile || settings.profile;
       $('saved-command-folder').value = entry?.directory || '';
       $('saved-command-icon').value = entry?.icon || 'run';
@@ -248,7 +292,12 @@ function initCommands() {
       const remote = sshRemote(sshProfiles.find(profile => profile.id === host.value)) ||
         (host.value && commandHostKept?.id === host.value ? commandHostKept : undefined);
       const field = $('saved-command-container');
-      const container = field.value.trim() ? commandContainer({ id: field.value, shell: $('saved-command-container-shell').value }) : undefined;
+      const engine = chosenContext();
+      if (engine && !field.value.trim()) {
+        invalidField(field, 'Enter the container to run in. A Docker context runs commands only in containers.');
+        return null;
+      }
+      const container = field.value.trim() ? commandContainer({ id: field.value, shell: $('saved-command-container-shell').value, context: engine }, remote) : undefined;
       if (field.value.trim() && !container) {
         invalidField(field, 'Enter a container name of letters, digits, dots, dashes or underscores.');
         return null;
@@ -268,6 +317,10 @@ function initCommands() {
       hideWidgetType(key, !deleted && !$('saved-command-bar').checked);
     },
   });
+  openCommands = entry => {
+    readCommandContexts();
+    openLibrary(entry);
+  };
   $('saved-command-host').onchange = () => {
     commandContainersRead = false;
     showCommandHost();

@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Saved commands on a Docker context (2026-12-25)
+
+Issue #94. Run on in the saved command sheet lists the Docker CLI's contexts after the SSH profiles; the command runs with `docker --context <name> exec` in the container named there. New Command… in the Docker block also works on a context.
+
+- Fixed on the way: a restored command block took its container from the library entry while its saved context named the old one, so it refused to open after the entry had moved. It now stays in the container it was opened on, as it already did for the host.
+- `npm run check` (172 files) and the unit tests (492 passed, 5 skipped for other systems) on Windows 11. New tests in `tests/commands.test.cjs`: the context in an entry, its reference and its arguments, a refused name, never together with an SSH host, a restored block that waits unless its library entry allows running, and the fixed case above.
+- `npm run verify:docker` (extended; passed) against its scripted Docker CLI: New Command… on a context, the contexts in Run on, container suggestions from that engine, the message for a missing container name, and the saved entry. Captures, looked at: `screenshots/docker/docker-context-command.png` and `docker-context-command-error.png`.
+- Not checked: a real remote engine, macOS and Linux in the running app. No benchmark was run.
+
 ## Notifications for long jobs (2026-12-25)
 
 Issue #84. A Git or Docker job, or a copy to or from a server, that ran at least as long as Settings → Terminal → Long commands and jobs says and ends out of sight raises attention like a long command: a badge, and one Windows notification unless notifications are off.

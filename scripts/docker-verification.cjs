@@ -517,7 +517,21 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js('contextPane.querySelector(".pane-title > span").textContent'), 'Docker · lab-tls');
         assert.deepEqual(await js('workspaceWidgets.get(contextPane).serialize().config.context'), 'lab-tls');
         await js(`Array.from(contextPane.querySelectorAll('.docker-row:not([hidden])')).find(row => row.textContent.includes('web')).click()`);
-        assert.equal(await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'New Command…').hidden`), true);
+        // New Command… on a context: Run on lists the CLI's contexts, and the saved command names its own.
+        await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'New Command…').click()`);
+        await until(() => js('$("saved-command-dialog").open && $("saved-command-host").querySelectorAll("optgroup option").length === 1'));
+        assert.deepEqual(await js('[$("saved-command-host").value, $("saved-command-container").value, $("saved-command-shell-row").hidden, ...Array.from($("saved-command-host").querySelectorAll("optgroup option"), node => node.textContent)]'),
+          ['context:lab-tls', 'web', true, 'lab-tls']);
+        await js('$("saved-command-container").focus(); void 0');
+        await until(() => js('$("saved-command-containers").children.length > 0'));
+        await js(`$("saved-command-text").value = 'npm run seed'; $("saved-command-container").value = ''; $("saved-command-form").requestSubmit()`);
+        assert.match(await js('$("saved-command-container").validationMessage'), /Enter the container/);
+        await shot('docker-context-command-error');
+        await js(`$("saved-command-container").value = 'web'; $("saved-command-container").dispatchEvent(new Event('input')); $("saved-command-form").requestSubmit()`);
+        await until(() => js('savedCommands.some(entry => entry.container?.context === "lab-tls")'));
+        assert.equal(await js('commandContext(commandConfig(savedCommands.find(entry => entry.container?.context))).reference'), 'lab-tls/web');
+        await shot('docker-context-command');
+        await js('$("saved-command-dialog").close()');
         await js(`Array.from(contextPane.querySelectorAll('.docker-shell button')).find(node => node.textContent === 'Open Shell').click()`);
         await until(() => js('workspaceWidgets.get(active.current)?.record.context?.kind === "container"'));
         assert.equal(await js('workspaceWidgets.get(active.current).serialize().config.container.context'), 'lab-tls');

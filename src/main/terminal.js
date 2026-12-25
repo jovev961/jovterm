@@ -77,9 +77,16 @@ function oneLine(command) {
   return command;
 }
 
-function containerCommandLaunch(docker, id, shell, command) {
+function containerCommandLaunch(docker, id, shell, command, context) {
   if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
-  return [docker, ['exec', '-it', id, shell, '-c', oneLine(command)]];
+  return [docker, [...contextWords(context), 'exec', '-it', id, shell, '-c', oneLine(command)]];
+}
+
+// A container on another engine of this PC's CLI: its Docker context goes first.
+function contextWords(context) {
+  if (context === undefined) return [];
+  if (!validContext(context)) throw new Error('Choose a valid Docker context.');
+  return ['--context', context];
 }
 
 function remoteContainerCommandLaunch(profile, id, shell, command) {
@@ -192,13 +199,14 @@ module.exports = function registerTerminals({ handle, send }) {
       const resume = await claudeTranscriptExists(spec.sessionId);
       return claudeLaunch(await which('claude') || await which('claude', true), { ...spec, resume });
     }
+    if (options.container?.context !== undefined && options.ssh) throw new Error('Choose a valid Docker context.');
     if (options.command !== undefined) {
       if (options.container) {
-        const { id, shell } = options.container;
+        const { id, shell, context } = options.container;
         if (options.ssh) return remoteContainerCommandLaunch(options.ssh, id, shell, options.command);
         const docker = await which('docker');
         if (!docker) throw new Error('Docker CLI was not found on PATH.');
-        return containerCommandLaunch(docker, id, shell, options.command);
+        return containerCommandLaunch(docker, id, shell, options.command, context);
       }
       if (options.ssh) return remoteCommandLaunch(options.ssh, options.command);
       const [exe] = process.platform === 'win32' || !Object.hasOwn(shells.catalogs.posix, options.profile) ? [] : shells.resolve(options.profile);
@@ -207,12 +215,11 @@ module.exports = function registerTerminals({ handle, send }) {
     if (options.container) {
       const { id, shell, context } = options.container;
       if (!validContainer(id) || !containerShells.includes(shell)) throw new Error('Choose a valid container and shell.');
-      // A container on another engine of this PC's CLI: its Docker context goes first.
-      if (context !== undefined && (options.ssh || !validContext(context))) throw new Error('Choose a valid Docker context.');
+      const words = contextWords(context);
       if (options.ssh) return remoteContainerLaunch(options.ssh, id, shell);
       const docker = await which('docker');
       if (!docker) throw new Error('Docker CLI was not found on PATH.');
-      return [docker, [...(context ? ['--context', context] : []), 'exec', '-it', id, shell]];
+      return [docker, [...words, 'exec', '-it', id, shell]];
     }
     if (options.ssh) return [sshProgram, sshArgs(options.ssh)];
     return shells.resolve(options.profile);

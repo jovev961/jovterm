@@ -193,6 +193,8 @@ function isLocalPathText(value) {
 }
 // Shells a container terminal may start; src/main/terminal.js accepts the same list.
 const containerShells = ['sh', 'bash', 'ash', 'zsh'];
+// The name of a Docker context as the CLI allows it; src/main/terminal.js and docker.js check it again.
+const dockerContextName = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
 const tabBackgrounds = { '': 'None', slate: 'Slate', tide: 'Tide', moss: 'Moss', ember: 'Ember', plum: 'Plum' };
 // Terminal color schemes chosen apart from the app theme, from their published palettes. `ansi` lists black,
 // red, green, yellow, blue, magenta, cyan and white, then their bright forms.

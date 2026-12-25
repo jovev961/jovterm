@@ -654,7 +654,7 @@ function terminalConfig(value) {
     const { id, name, shell, context } = value.container;
     config.container = { id, name: typeof name === 'string' && name ? name.slice(0, 255) : id.slice(0, 12), shell };
     // A container on a Docker context of this PC's CLI (never with an SSH host).
-    if (!config.remote && typeof context === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(context)) config.container.context = context;
+    if (!config.remote && dockerContextName(context)) config.container.context = context;
   }
   return config;
 }
