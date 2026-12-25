@@ -375,10 +375,14 @@ let gitService;
         await js(`gitPane.querySelector('.git-tree').dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', ${primary}: true, bubbles: true, cancelable: true }))`);
         await until('!gitPane.querySelector(".git-update-panel").hidden', 'update panel from Ctrl+T');
         assert.match(await js('gitPane.querySelector(".git-update-target").textContent'), /origin\/develop into develop/);
+        // One main button: Commit steps back while the panel shows Update, and Cancel is quiet.
+        assert.deepEqual(await js(`[...gitPane.querySelectorAll('.git-update-panel .widget-setting-actions button, .git-commit-actions button')].map(item => item.className)`), ['primary', 'quiet', '', '']);
+        assert.equal(await js('gitPane.querySelector(".git-amend input").getAttribute("role")'), 'switch');
         await shot('git-update-panel');
         await js(`[...gitPane.querySelectorAll('.git-update-panel button')].find(item => item.textContent === 'Update').click()`);
         await until('gitPane.querySelector(".widget-status").textContent.startsWith("Merged")', 'update result');
         assert.equal(await status(), 'Merged from origin/develop · 1 new commit.');
+        assert.equal(await js('gitPane.querySelector(".git-commit-actions button").className'), 'primary');
         assert.equal(await fs.readFile(path.join(repo, 'CHANGELOG.md'), 'utf8'), '# Changes\n');
         assert.equal(await fs.readFile(path.join(repo, 'application-dev.properties'), 'utf8'), 'server.port=9091\n');
         assert.equal(await js('gitPane.querySelector(".git-progress").hidden'), true);

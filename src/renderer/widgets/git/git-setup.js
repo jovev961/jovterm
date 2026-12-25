@@ -56,7 +56,7 @@ function gitRemotesPanel(host) {
       remotes = await api.gitRemotes(host.root());
     } catch (error) {
       if (request !== ticket) return;
-      element.replaceChildren(uiElement('p', 'git-branches-note error', errorText(error)), uiActions(button('Close', () => host.close(true))));
+      element.replaceChildren(uiElement('p', 'git-branches-note error', errorText(error)), uiActions(Object.assign(button('Close', () => host.close(true)), { className: 'quiet' })));
       return;
     }
     if (request === ticket) showList(focusName);
@@ -84,7 +84,7 @@ function gitRemotesPanel(host) {
     const nodes = [heading];
     if (remotes.length) nodes.push(list);
     else nodes.push(uiElement('p', 'git-branches-note', 'No remotes yet. Add one to fetch from and push to.'));
-    element.replaceChildren(...nodes, uiActions(add, button('Close', () => host.close(true))));
+    element.replaceChildren(...nodes, uiActions(add, Object.assign(button('Close', () => host.close(true)), { className: 'quiet' })));
     (focusName && element.querySelector('[data-remote="' + CSS.escape(focusName) + '"]') || add).focus();
   }
 

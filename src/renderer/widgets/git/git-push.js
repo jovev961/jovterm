@@ -36,8 +36,7 @@ function gitPushDialog({ api, targets, repository }) {
 
   const status = uiElement('output', 'form-status');
   status.setAttribute('role', 'status');
-  const cancel = button('Cancel', () => dialog.close());
-  cancel.className = 'quiet';
+  const cancel = Object.assign(button('Cancel', () => dialog.close()), { className: 'quiet' });
   const submit = uiElement('button', 'primary', 'Push');
   submit.type = 'submit';
   submit.disabled = true;

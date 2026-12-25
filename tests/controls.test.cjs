@@ -303,3 +303,52 @@ test('GitHub: state glyphs and the detail line read on the chosen row in every t
     assert.ok(contrast(paint('fg'), paint('cap')) >= 4.5, name + ' title');
   }
 });
+
+test('Git: chosen commits, branches and files are keys, bars and fields are the shared ones, Cancel is quiet', () => {
+  const chosen = css.split(/\r?\n/).find(line => line.includes('{ background: var(--cap); box-shadow: var(--key-on); }') && line.includes('.github-row[aria-selected="true"]'));
+  for (const row of ['.git-branch-row[aria-selected="true"]', '.git-log-row.selected', '.git-log-file.selected', '.git-push-commit.selected']) {
+    assert.ok(chosen.includes(row), row);
+    assert.ok(css.split(/\r?\n/).some(line => line.includes(row) && line.includes('{ outline: 2px solid Highlight')), row + ' in forced colours');
+  }
+  // The changes tree can hold several chosen rows, so it keeps the accent fill; the commit lists do not take it.
+  assert.match(css, /\.file-row\.selected:not\(\.git-log-row\) \{ background: color-mix/);
+  for (const rule of blockRules('.git-')) {
+    assert.doesNotMatch(rule, /var\(--selected\)|var\(--field(-edge|-hover)?\)/, rule.slice(0, 80));
+    // The branch popup's search is a bare line of type, like the palette's.
+    if (rule.startsWith('.git-branches-search')) continue;
+    if (/^[^{]*(button\[data-icon\]|\bselect\b|\binput\b|textarea)[^{]*\{/.test(rule)) assert.doesNotMatch(rule.slice(rule.indexOf('{')), /(^|[ ;{])(color|background|border|border-color|box-shadow):/, rule.slice(0, 80));
+  }
+  const fields = css.split(/\r?\n/).find(line => line.includes('.browser-find') && line.includes(':is(input:not([type="checkbox"]'));
+  for (const place of ['.git-log-filters', '.git-diff-bar', '.git-commit', '.git-rebase-row', '.git-branches-form']) assert.ok(fields.includes(place), place + ' holds wells');
+  const icons = css.split(/\r?\n/).find(line => line.startsWith(':is(.pane-bar,') && line.includes('button[data-icon] { min-width'));
+  for (const bar of ['.git-diff-bar', '.git-log-filters', '.git-stash-tools', '.git-console-head', '.git-remote']) assert.ok(icons.includes(bar), bar + ' holds quiet icon buttons');
+  for (const [name, source] of widgetFiles('git')) {
+    for (const line of source.split(/\r?\n/)) {
+      if (/button\('(Cancel|Close)'/.test(line)) assert.match(line, /'quiet'/, name + ': ' + line.trim().slice(0, 60));
+      if (/button\('(Drop…|Abort…)'/.test(line)) assert.match(line, /'danger'/, name + ': ' + line.trim().slice(0, 60));
+    }
+  }
+  const widget = read('src/renderer/widgets/git/git-widget.js');
+  assert.match(widget, /amend\.setAttribute\('role', 'switch'\)/);
+  assert.match(widget, /commitButton\.classList\.toggle\('primary', !formOpen\(\)\)/);
+  assert.match(read('src/renderer/widgets/git/git-stash.js'), /applyButton\.classList\.toggle\('primary', !host\.formOpen\(\)\)/);
+});
+
+test('Git: file states, refs and the graph read on a chosen commit or file in every theme', () => {
+  const base = tokens(':root');
+  for (const [name, own] of [['dark', {}], ['light', tokens(':root[data-theme="light"]')], ['midnight', tokens(':root[data-theme="midnight"]')]]) {
+    const theme = { ...base, ...own };
+    const paint = token => color(`var(--${token})`, theme);
+    // File names in the state colours. An unversioned name and the hash change colour on a chosen row.
+    for (const tone of ['ansi-blue', 'ansi-green', 'muted', 'teal', 'danger', 'accent', 'fg']) {
+      const ratio = contrast(paint(tone), paint('cap'));
+      assert.ok(ratio >= 4.5, `${name} ${tone} text on a chosen row: ${ratio.toFixed(2)}`);
+    }
+    for (const tone of ['violet', 'ansi-yellow', 'ansi-magenta', 'ansi-cyan', 'ansi-red']) {
+      const ratio = contrast(paint(tone), paint('cap'));
+      assert.ok(ratio >= 3, `${name} ${tone} graph line or ref on a chosen row: ${ratio.toFixed(2)}`);
+    }
+  }
+  assert.match(css, /\.git-log-file\.selected\[data-state="unversioned"\] \.git-name \{ color: var\(--danger\); \}/);
+  assert.match(css, /\.git-log-row\.selected \.git-log-hash \{ color: var\(--muted\); \}/);
+});

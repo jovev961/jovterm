@@ -316,7 +316,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   const updateMode = uiSelect('Update type', [['merge', 'Merge incoming changes'], ['rebase', 'Rebase onto incoming changes']], config.updateMode, value => { config.updateMode = value; layoutChanged(); });
   const updateStash = uiSwitch('Stash local changes during the update', config.updateStash, value => { config.updateStash = value; layoutChanged(); }, 'Git sets uncommitted changes aside and puts them back afterwards.');
   const updateGo = Object.assign(button('Update', () => updateProject()), { className: 'primary' });
-  updatePanel.append(updateTitle, uiSetting('Update type', updateMode, 'Merge keeps a merge commit; rebase replays your commits on top.'), updateStash, uiActions(updateGo, button('Cancel', () => closeUpdate(true))));
+  updatePanel.append(updateTitle, uiSetting('Update type', updateMode, 'Merge keeps a merge commit; rebase replays your commits on top.'), updateStash, uiActions(updateGo, Object.assign(button('Cancel', () => closeUpdate(true)), { className: 'quiet' })));
   const outsideUpdate = event => { if (!updatePanel.contains(event.target) && !updateButton.contains(event.target)) closeUpdate(false); };
   updatePanel.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
@@ -370,7 +370,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   progress.setAttribute('role', 'status');
   progress.hidden = true;
   const progressText = uiElement('span', 'git-progress-text');
-  const cancelButton = button('Cancel', () => { if (operation) { operation.cancelled = true; gitApi.gitCancel(operation.op).catch(() => {}); } });
+  const cancelButton = Object.assign(button('Cancel', () => { if (operation) { operation.cancelled = true; gitApi.gitCancel(operation.op).catch(() => {}); } }), { className: 'quiet' });
   progress.append(uiElement('span', 'git-progress-dot'), progressText, cancelButton);
 
   // The Git Console: mutating commands and their output, newest last, capped by the service.
@@ -390,7 +390,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   banner.hidden = true;
   const bannerText = uiElement('span', 'git-banner-text');
   const continueButton = button('Continue', () => finishOperation('continue'));
-  const abortButton = button('Abort…', () => finishOperation('abort'));
+  const abortButton = Object.assign(button('Abort…', () => finishOperation('abort')), { className: 'danger' });
   const resolveButton = button('Resolve…', () => resolveNext(), 'Open the next conflict in the merge view');
   banner.append(icon('warning'), bannerText, resolveButton, continueButton, abortButton);
 
@@ -411,6 +411,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   const amend = uiElement('input');
   amend.type = 'checkbox';
   amend.name = 'amend';
+  amend.setAttribute('role', 'switch');
   const amendLabel = uiElement('label', 'git-amend');
   amendLabel.append(amend, uiElement('span', '', 'Amend'));
   const message = uiElement('textarea', 'git-message mono');
@@ -505,6 +506,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     root: () => root,
     snapshot: () => snapshot,
     busy: () => busy,
+    formOpen: () => formOpen(),
     saveEdits: () => saveEdits(),
     stashChanges: () => openStash(),
     status: (text, tone) => {
@@ -868,12 +870,16 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     return chosen.length > 1 ? null : chosen[0] || current;
   }
 
+  function formOpen() { return !updatePanel.hidden || !stashPanel.hidden; }
+
   function syncCommit() {
     const count = checkedChanges().length;
     const text = message.value;
     const spread = amend.checked && !amendRepository();
     const ready = !busy && Boolean(snapshot) && Boolean(text.trim()) && (count > 0 || amend.checked) && !spread;
     commitButton.disabled = pushButton.disabled = !ready;
+    // One main button: Commit steps back while the update panel or a form shows its own.
+    commitButton.classList.toggle('primary', !formOpen());
     commitButton.textContent = amend.checked ? 'Amend Commit' : 'Commit';
     pushButton.textContent = amend.checked ? 'Amend and Push' : 'Commit and Push';
     message.disabled = amend.disabled = busy || !snapshot;
@@ -1476,6 +1482,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     if (updatePanel.hidden) {
       panel.close();
       updatePanel.hidden = false;
+      syncCommit();
       updateButton.setAttribute('aria-expanded', 'true');
       document.addEventListener('pointerdown', outsideUpdate, true);
     }
@@ -1485,6 +1492,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
   function closeUpdate(focus) {
     if (updatePanel.hidden) return;
     updatePanel.hidden = true;
+    syncCommit();
     updateButton.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outsideUpdate, true);
     if (focus) updateButton.focus();
@@ -1558,6 +1566,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     stashPanel.replaceChildren(element);
     if (stashPanel.hidden) {
       stashPanel.hidden = false;
+      syncCommit();
       document.addEventListener('pointerdown', outsideStash, true);
     }
   }
@@ -1800,6 +1809,7 @@ function initializeGitWidget({ pane, tab, record, signal }) {
     remotesPanel.cancel();
     stashPanel.hidden = true;
     stashPanel.replaceChildren();
+    syncCommit();
     document.removeEventListener('pointerdown', outsideStash, true);
     if (focus) (config.view === 'stash' ? stashView : config.view === 'log' ? logView : { focus: () => viewport.focus() }).focus();
   }
