@@ -52,7 +52,6 @@ function registerDockerWidget() {
   });
 }
 
-const dockerContextName = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
 const dockerBuildText = (value, limit) => typeof value === 'string' && value.length <= limit && !/[\0-\x1f]/.test(value) ? value.trim() : '';
 
 function dockerRecord(config) {
@@ -218,10 +217,8 @@ function initializeDocker({ tab, pane, record, signal }) {
   const newCommand = button('New Command…', () => {
     const item = selectedItem();
     if (item?.kind !== 'container') return;
-    openCommands({ name: item.row.name, container: { id: item.row.name || item.row.id, shell: config.shell }, ...(remote ? { remote } : {}) });
+    openCommands({ name: item.row.name, container: { id: item.row.name || item.row.id, shell: config.shell, ...(context ? { context } : {}) }, ...(remote ? { remote } : {}) });
   }, 'Save a command that runs in this container');
-  // Saved commands run on this PC or an SSH host, not on a Docker context.
-  newCommand.hidden = Boolean(context);
   shellRow.append(shellSelect, openShell, newCommand);
   const logs = uiElement('div', 'docker-logs');
   const logHead = uiElement('div', 'docker-logs-head');

@@ -20,6 +20,7 @@ const context = vm.createContext({
 });
 // The same profile copy check the renderer uses (renderer.js).
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/renderer.js'), 'utf8').match(/^function sshRemote[\s\S]*?^}$/m)[0], context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/chrome.js'), 'utf8').match(/^const dockerContextName = .*$/m)[0], context);
 context.registerWidget = (type, definition) => { context.registered[type] = definition; };
 context.initializeTerminal = environment => ({ waiting: environment.waiting });
 for (const file of ['commands.js', 'projects.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'core', file), 'utf8'), context);
@@ -142,8 +143,42 @@ test('saved commands can run in a container, on this PC or an SSH host', () => {
   assert.deepEqual(plain(context.registered.command.heading({ name: 'Migrate', icon: 'run', container: { name: 'web' } })), ['Migrate · web', 'run']);
 });
 
+test('a restored block stays in the container it was opened on when the library entry moves', () => {
+  const { validate, contextFor } = context.registered.command;
+  const stored = { id: 'm', name: 'Migrate', command: 'old', container: { id: 'web', shell: 'sh' } };
+  // What mountWidget compares: the saved context and the one of the validated settings.
+  const saved = plain(contextFor(validate(stored)));
+  assert.deepEqual(saved, { kind: 'container', reference: 'web' });
+  for (const container of [{ id: 'db', shell: 'bash' }, undefined]) {
+    context.savedCommands.push(context.commandEntry({ id: 'm', name: 'Migrate', command: 'new', container }));
+    assert.deepEqual(plain(contextFor(validate(stored))), saved);
+    assert.equal(validate(stored).command, 'new');
+    context.savedCommands.length = 0;
+  }
+});
+
+test('a saved command can name a container on a Docker context, never with an SSH host', () => {
+  const container = { id: 'web', shell: 'sh', context: 'lab-tls' };
+  const entry = plain(context.commandEntry({ id: 'a', name: 'Migrate', command: 'x', container }));
+  assert.deepEqual(entry.container, { id: 'web', name: 'web', shell: 'sh', context: 'lab-tls' });
+  assert.deepEqual(plain(context.commandContext(entry)), { kind: 'container', reference: 'lab-tls/web' });
+  assert.equal(plain(context.commandConfig({ command: 'x', container: { ...container, context: '-H' } })).container.context, undefined);
+  const config = plain(context.commandConfig({ command: 'x', container, remote: { host: 'box' } }));
+  assert.equal(config.container.context, undefined);
+  assert.deepEqual(plain(context.commandContext(config)), { kind: 'container', reference: 'box/web' });
+  // A layout cannot start it: only the library entry may.
+  const { validate, create } = context.registered.command;
+  const waiting = () => create({ record: { config: validate({ ...entry, autorun: true }) } }).waiting;
+  assert.equal(waiting(), true);
+  context.savedCommands.push(context.commandEntry({ ...entry, autorun: true }));
+  assert.equal(waiting(), false);
+  context.savedCommands.length = 0;
+});
+
 test('container commands go to docker exec as one shell argument', () => {
   const { containerCommandLaunch, remoteContainerCommandLaunch } = registerTerminals;
+  assert.deepEqual(containerCommandLaunch('docker', 'web', 'sh', 'ls', 'lab-tls')[1], ['--context', 'lab-tls', 'exec', '-it', 'web', 'sh', '-c', 'ls']);
+  for (const name of ['-H', '', 'a b', null]) assert.throws(() => containerCommandLaunch('docker', 'web', 'sh', 'ls', name), /valid Docker context/);
   assert.deepEqual(containerCommandLaunch('C:\\docker.exe', 'web', 'sh', 'echo "$HOME" && ls'), ['C:\\docker.exe', ['exec', '-it', 'web', 'sh', '-c', 'echo "$HOME" && ls']]);
   const [exe, args] = remoteContainerCommandLaunch({ host: 'box', user: 'me' }, 'web', 'bash', "echo 'hi'; id");
   assert.match(exe, /ssh(\.exe)?$/);
