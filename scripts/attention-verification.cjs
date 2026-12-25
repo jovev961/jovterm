@@ -1,5 +1,5 @@
 // Checks attention badges and Windows notifications: bell, OSC 9/777/99, ConEmu progress ignored, blocks in
-// view raise nothing, a toast click reveals its block, and long commands at the prompt. Toasts are
+// view raise nothing, a toast click reveals its block, and long commands at the prompt and long jobs. Toasts are
 // intercepted, so nothing appears on the desktop. Writes captures to screenshots/ui/.
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -77,6 +77,28 @@ Notification.prototype.show = function show() { toasts.push(this); };
         console.log(JSON.stringify(toasts.slice(-2).map(toast => toast.title + ' | ' + toast.body)));
         assert.ok(toasts.some(toast => new RegExp(sleep + ' finished after 1[12] s').test(toast.body)));
         await shot('attention-tabs-dark');
+        // 8. A long job (a Docker pull, a Git push) that ends while the window is in the background notifies
+        // once, also when its block is on screen; a short or cancelled one and the setting turned off do not.
+        const jobs = () => toasts.filter(toast => /redis:8/.test(toast.body)).map(toast => toast.body);
+        const job = async (label, state, time) => {
+          await js(`window.endJob = startRun(active, active.current, '${label}'); void 0`);
+          await wait(time);
+          await js(`endJob(${state}); endJob('ok'); void 0`);
+          await wait(200);
+        };
+        // win.blur() does not always take the focus from the page, so the page is told.
+        await js('settings.longCommand = 1; document.hasFocus = () => false; void 0');
+        await job('Pulling redis:8', "'ok'", 1200);
+        assert.deepEqual(jobs(), ['Pulling redis:8 finished after 1 s.']);
+        await job('Pulling redis:8', "'ok'", 100);
+        await job('Pulling redis:8', 'undefined', 1200);
+        assert.equal(jobs().length, 1);
+        // With notifications off the tab still gets its badge.
+        await js('settings.notifyDesktop = false; attentionPanes.clear(); renderAttention(); void 0');
+        await job('Building redis:8', "'fail'", 1200);
+        assert.equal(jobs().length, 1);
+        assert.equal(await js('active.label.querySelector(".badge")?.textContent'), '1');
+        await js('settings.notifyDesktop = true; delete document.hasFocus; void 0');
         console.log('PASS attention');
       } catch (error) { console.error(error); process.exitCode = 1; }
       finally {

@@ -70,10 +70,12 @@ function runPage(t) {
     addEventListener() {}, get childElementCount() { return this.children.length; },
   });
   const nodes = { island: element(), toasts: element() };
+  const longRuns = [];
   const globals = {
     document: { createElement: element, hasFocus: () => true, visibilityState: 'visible' },
     $: id => nodes[id], icon: element, spaces: [], workspaceOf: () => undefined, active: {},
-    settings: { notifyDesktop: true, effects: 'full' }, formatDuration: value => value / 1000 + ' s',
+    settings: { notifyDesktop: true, effects: 'full', longCommand: 10 }, formatDuration: value => value / 1000 + ' s',
+    raiseLongRun: (...args) => longRuns.push(args),
   };
   const previous = Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   Object.assign(globalThis, globals);
@@ -89,7 +91,7 @@ function runPage(t) {
   const item = { dataset: {} };
   const tab = { title: 'Docker', label: { parentElement: item }, page: { querySelector: () => (pane.dataset.run === 'running' ? pane : null) } };
   return {
-    pane, tab, item, toasts: nodes.toasts,
+    pane, tab, item, toasts: nodes.toasts, longRuns,
     pass(time) { now += time; t.mock.timers.tick(time); },
     island: () => (nodes.island.hidden ? undefined : [nodes.island.dataset.state, ...nodes.island.children.slice(1).map(node => node.textContent)]),
   };
@@ -151,6 +153,34 @@ test('a failed job in another tab marks the tab and says how it ended', t => {
   page.pass(2000);
   setRunState(page.tab, page.pane, 'ok', { exit: 0 });
   assert.deepEqual(page.island(), ['ok', 'npm test', 'passed · 2 s']);
+});
+
+test('a job tells once how it ended and how long it ran; a cancelled one says nothing', t => {
+  const page = runPage(t);
+  const run = (label, ...ending) => {
+    const end = startRun(page.tab, page.pane, label);
+    page.pass(12000);
+    end(...ending);
+    end('ok');
+    return page.longRuns.splice(0).map(([tab, pane, ...rest]) => (assert.deepEqual([tab, pane], [page.tab, page.pane]), rest));
+  };
+  assert.deepEqual(run('Pulling redis:8', 'ok'), [['Pulling redis:8', 'finished', 12000]]);
+  assert.deepEqual(run('Building shop:dev', 'fail'), [['Building shop:dev', 'failed', 12000]]);
+  assert.deepEqual(run('Updating', 'fail', { outcome: 'stopped on conflicts' }), [['Updating', 'stopped on conflicts', 12000]]);
+  assert.deepEqual(run('Pushing', undefined), []);
+});
+
+test('a long run raises attention from the time set in Settings, and never when that is off', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/core/attention.js'), 'utf8').match(/^function raiseLongRun[\s\S]*?\r?\n}/m)[0];
+  const raised = [];
+  const settings = { longCommand: 10 };
+  const raise = Function('settings', 'raiseAttention', source + '; return raiseLongRun;')(settings, (tab, pane, kind, text) => raised.push(kind + ': ' + text));
+  raise({}, {}, 'Pulling redis:8', 'finished', 9900);
+  raise({}, {}, 'Pulling redis:8', 'finished', 10000);
+  raise({}, {}, 'Building shop:dev', 'failed', 300000);
+  settings.longCommand = 0;
+  raise({}, {}, 'Pushing', 'finished', 900000);
+  assert.deepEqual(raised, ['done: Pulling redis:8 finished after 10 s.', 'done: Building shop:dev failed after 5 min.']);
 });
 
 test('the widget bar sits in a dock wrapper and Settings has its Labels switch', () => {

@@ -945,12 +945,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     // The run light ends green or red when the shell reported an exit code, and just goes out when it did not.
     // It goes first, so an in-app toast of a failure can stand in for the Windows notification below.
     if (commandStarted !== undefined) setRunState(tab, pane, exit === undefined ? undefined : exit ? 'fail' : 'ok', { exit });
-    if (commandStarted !== undefined && settings.longCommand && elapsed >= settings.longCommand * 1000) {
-      const seconds = Math.round(elapsed / 1000);
-      const duration = seconds < 120 ? seconds + ' s' : Math.round(seconds / 60) + ' min';
-      const ending = exit ? ' failed (exit ' + exit + ') after ' : ' finished after ';
-      raiseAttention(tab, pane, 'done', (commandText || 'Command') + ending + duration + '.');
-    }
+    if (commandStarted !== undefined) raiseLongRun(tab, pane, commandText || 'Command', exit ? 'failed (exit ' + exit + ')' : 'finished', elapsed);
     commandStarted = undefined;
     promptEnd = undefined;
     atPrompt = true;
