@@ -1,5 +1,16 @@
 # JovTerm verification
 
+## System Monitor, Process Manager and Network in the new look (2026-12-25)
+
+The eleventh slice of issue #106. System Monitor keeps its cards and their separating lines; only the card label changed.
+
+- `npm run check` (172 files) and `npm test` (486 passed, 5 skipped for other systems) on Windows 11. New test in `tests/controls.test.cjs`: the chosen process or connection shares the key rule and is outlined in forced colours; no Process Manager, System Monitor or Network rule keeps a selection fill or a field fill; column names take the text colour when sorted or pointed at, without a fill; card labels are no longer capitals; Cancel is quiet.
+- `npm run verify:monitoring`, `npm run verify:network` and `npm run verify:remote` passed.
+- `npm run capture:look -- monitoring <folder> effects=off` passed, and `npm run capture:look -- network <folder> effects=off` and `… forced reduced` passed.
+- The monitoring harness cannot run with forced colours or reduced motion emulated: it waits for the chart to glide to a new sample, and the app stops that glide on purpose in both. So Process Manager and System Monitor have no forced colours pictures; Network's Ports and Connections use the same table, and their chosen row was looked at in forced colours.
+- Captures, looked at: `screenshots/wave/monitoring-*`, `screenshots/ui-signal/monitor-*`, `screenshots/network/` and `screenshots/ssh-remote/` (rewritten by the harnesses), and in `screenshots/monitor-network-look/` four `-before` pictures, three with Effects Off (`-off`) and three of Network in forced colours (`-forced`).
+- Not checked: Process Manager and System Monitor in forced colours, Effects Subtle by eye, macOS and Linux in the running app, a real SSH host, a real high contrast theme, and a screen reader. No benchmark was run.
+
 ## Jira block in the new look (2026-12-25)
 
 The tenth slice of issue #106: the board, the lists' choosers, the work item view, the composer, the image viewer and New Work Item. The list rows changed with the GitHub slice.
