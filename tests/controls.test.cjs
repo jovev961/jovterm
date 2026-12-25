@@ -352,3 +352,37 @@ test('Git: file states, refs and the graph read on a chosen commit or file in ev
   assert.match(css, /\.git-log-file\.selected\[data-state="unversioned"\] \.git-name \{ color: var\(--danger\); \}/);
   assert.match(css, /\.git-log-row\.selected \.git-log-hash \{ color: var\(--muted\); \}/);
 });
+
+test('Files: the chosen tab and Quick Open row are keys, the path and filter are shared fields', () => {
+  const lines = css.split(/\r?\n/);
+  const chosen = lines.find(line => line.includes('{ background: var(--cap); box-shadow: var(--key-on); }') && line.includes('.github-row[aria-selected="true"]'));
+  for (const row of ['.quick-open-row[aria-selected="true"]', '.file-tab:has([aria-selected="true"])']) {
+    assert.ok(chosen.includes(row), row);
+    assert.ok(lines.some(line => line.includes(row) && line.includes('{ outline: 2px solid Highlight')), row + ' in forced colours');
+  }
+  for (const prefix of ['.explorer-', '.file-tab', '.file-columns', '.quick-open', '.ssh-prompt']) {
+    for (const rule of blockRules(prefix)) {
+      assert.doesNotMatch(rule, /var\(--selected\)|var\(--field(-edge|-hover)?\)/, rule.slice(0, 80));
+      // Quick Open's search is a bare line of type, like the palette's.
+      if (rule.startsWith('.quick-open-search')) continue;
+      if (/^[^{]*(\bselect\b|\binput\b|textarea)[^{]*\{/.test(rule)) assert.doesNotMatch(rule.slice(rule.indexOf('{')), /(^|[ ;{])(color|background|border|border-color|box-shadow):/, rule.slice(0, 80));
+    }
+  }
+  const fields = lines.find(line => line.includes('.browser-find') && line.includes(':is(input:not([type="checkbox"]'));
+  assert.ok(fields.includes('.explorer-location)'), 'the folder path is a well');
+  assert.doesNotMatch(fields, /\.explorer-location input/, 'and no longer left out of the field rule');
+  assert.match(fields, /:not\(:where\([^)]*\.pane-search input/, 'the shared search field keeps its own well');
+  assert.match(read('src/renderer/widgets/file-widgets.js'), /const filter = uiSearch\(\{ name: 'filter-files'/);
+});
+
+test('Files: a tab name, its folder and the dirty dot read on the chosen tab in every theme', () => {
+  const base = tokens(':root');
+  for (const [name, own] of [['dark', {}], ['light', tokens(':root[data-theme="light"]')], ['midnight', tokens(':root[data-theme="midnight"]')]]) {
+    const theme = { ...base, ...own };
+    const paint = token => color(`var(--${token})`, theme);
+    assert.ok(contrast(paint('fg'), paint('cap')) >= 4.5, name + ' tab name');
+    assert.ok(contrast(paint('muted'), paint('cap')) >= 4.5, name + ' tab folder');
+    assert.ok(contrast(paint('muted'), paint('panel')) >= 4.5, name + ' unchosen tab on the strip');
+    assert.ok(contrast(paint('accent'), paint('cap')) >= 3, name + ' dirty dot');
+  }
+});

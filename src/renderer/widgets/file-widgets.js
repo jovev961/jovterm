@@ -411,11 +411,11 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
   panel.button.addEventListener('click', () => updateBookmarks());
 
   const content = fileElement('div', 'widget-content file-pane explorer-widget');
-  const search = fileInput('Filter files', 'search');
-  search.placeholder = 'Filter files…';
+  const filter = uiSearch({ name: 'filter-files', label: 'Filter files', placeholder: 'Filter files…' });
+  const search = filter.input;
   const filterBar = fileElement('div', 'explorer-filter');
   filterBar.hidden = true;
-  filterBar.append(icon('search'), search);
+  filterBar.append(filter);
   const mode = uiSelect('Explorer view', [['list', 'Details'], ['tree', 'Tree']]);
   const kind = uiSelect('Filter by type', [['all', 'All items'], ['folders', 'Folders'], ['files', 'Files']]);
   const bookmarks = uiSelect('Favorite folders', [['', 'Go to favorite…']]);
