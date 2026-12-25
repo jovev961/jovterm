@@ -1,6 +1,7 @@
-// A scripted container for the harnesses: answers the constant helper of src/main/container-files.js from a tree in
-// memory. A string or Buffer is a file, an object a folder, and { link } a link.
+// A scripted container for the harnesses: answers the constant helpers of src/main/container-files.js and
+// src/main/container-edit.js from a tree in memory. A string or Buffer is a file, an object a folder, and { link } a link.
 const { helper } = require('../src/main/container-files');
+const { editHelper } = require('../src/main/container-edit');
 
 const time = 1796800000;
 // Strings have a `link` method of their own.
@@ -21,8 +22,38 @@ function lookup(tree, target, hops = 0) {
 
 const isFile = node => typeof node === 'string' || Buffer.isBuffer(node);
 
-// The reply to `docker exec <container> sh -c <helper> jovterm <op> …`, as a Buffer; undefined for another command.
-function containerReply(tree, args) {
+// Changes the tree as the edit helper changes a container.
+function editReply(tree, [op, target, ...rest], input) {
+  const at = target.lastIndexOf('/');
+  const folder = lookup(tree, target.slice(0, at) || '/');
+  const name = target.slice(at + 1);
+  if (folder === undefined) return 'missing';
+  if (op === 'create') {
+    if (name in folder) return 'exists';
+    folder[name] = rest[0] === 'folder' ? {} : '';
+    return 'done';
+  }
+  if (!(name in folder)) return 'missing';
+  if (op === 'write') {
+    const [revision, bytes] = rest;
+    if (Buffer.byteLength(folder[name]) + ':' + time + ':81a4' !== revision) return 'changed';
+    if (input.length !== Number(bytes)) return 'short';
+    folder[name] = Buffer.from(input);
+    return 'saved ' + bytes + ' ' + time + ' 81a4 ' + (target.startsWith('/data/') ? 'volume' : 'layer');
+  }
+  if (op === 'rename') {
+    if (rest[0] in folder) return 'exists';
+    folder[rest[0]] = folder[name];
+  }
+  delete folder[name];
+  return 'done';
+}
+
+// The reply to `docker exec [-i] <container> sh -c <helper> jovterm <op> …`, as a Buffer; undefined for another
+// command. `input` is what the command gets on standard input.
+function containerReply(tree, args, input) {
+  if (args[1] === '-i') args = ['exec', ...args.slice(2)];
+  if (args[0] === 'exec' && args[4] === editHelper) return Buffer.from(editReply(tree, args.slice(6), input) + '\n');
   if (args[0] !== 'exec' || args[2] !== 'sh' || args[4] !== helper) return undefined;
   const [op, target, ...rest] = args.slice(6);
   const directory = target || '/srv/app';
@@ -47,7 +78,7 @@ const sampleTree = () => ({
     '.env.example': 'PORT=8080\n', 'package.json': '{\n  "name": "shop",\n  "scripts": { "start": "node server.js" }\n}\n', 'server.js': "const http = require('node:http');\n\nhttp.createServer((request, response) => response.end('ok')).listen(8080);\n",
     'README.md': '# Shop\n', 'logo.png': Buffer.from('89504e470d0a1a0a', 'hex'), public: { 'index.html': '<!doctype html>\n<title>Shop</title>\n' }, logs: { 'app.log': 'listening on 8080\n' }, current: { link: '/srv/app/public' },
   } },
-  usr: { bin: { env: 'x', node: 'x' } }, var: {},
+  usr: { bin: { env: 'x', node: 'x' } }, var: {}, data: { 'settings.json': '{}\n' },
 });
 
 // The tar stream of `docker cp <container>:<path> -`; undefined for another command or a path that is not there.

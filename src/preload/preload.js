@@ -203,6 +203,10 @@ contextBridge.exposeInMainWorld('jov', {
   // Files inside a running container; `target` as above.
   containerList: (target, container, directory) => ipcRenderer.invoke('container:list', target ?? null, container, directory ?? null),
   containerRead: (target, container, filename, tail) => ipcRenderer.invoke('container:read', target ?? null, container, filename, tail === true),
+  containerWrite: (target, container, filename, text, revision, encoding) => ipcRenderer.invoke('container:write', target ?? null, container, filename, text, revision, encoding),
+  containerCreate: (target, container, directory, name, folder) => ipcRenderer.invoke('container:create', target ?? null, container, directory, name, folder === true),
+  containerRename: (target, container, filename, name) => ipcRenderer.invoke('container:rename', target ?? null, container, filename, name),
+  containerDelete: (target, container, filename) => ipcRenderer.invoke('container:delete', target ?? null, container, filename),
   // `copy` is an id the block chooses, to cancel this copy with.
   containerDownload: (target, copy, container, filename, directory) => ipcRenderer.invoke('container:download', target ?? null, copy, container, filename, directory),
   containerCancel: copy => ipcRenderer.invoke('container:cancel', copy),

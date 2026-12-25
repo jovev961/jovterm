@@ -4,9 +4,10 @@ const { errorText, isId, localChildPath } = require('./util');
 const { readContent, previewLimit, imageLimit } = require('./file-content');
 const { createLocalCopies, newBudget, checkCancel } = require('./local-copies');
 const { extractTar } = require('./tar-stream');
+const registerContainerEdits = require('./container-edit');
 
 // Browses and reads files inside a running container: one `docker exec … sh -c <helper>` per call. Copies to this PC
-// go through `docker cp`; nothing here changes a file in the container.
+// go through `docker cp`; changes in the container are container-edit.js.
 // `exec` is the Docker block's CLI runner, so the engine can be this PC's, a context's or an SSH host's.
 const listLimit = 10000;
 const copyLimit = 8;
@@ -20,6 +21,8 @@ const S_IFREG = 0o100000;
 const S_IFLNK = 0o120000;
 const containerPattern = /^[a-z0-9][a-z0-9_.-]{0,127}$/i;
 const controlPattern = /[\x00-\x1f\x7f]/;
+// The kernel's files: many show size 0, and writing one changes the system.
+const systemPath = /^\/(?:proc|sys|dev)\//;
 
 // The script that runs in the container, for dash, bash and busybox ash with GNU or busybox tools. It is a
 // constant; arguments follow it. One line, since on an SSH host the command cannot carry line breaks.
@@ -185,13 +188,16 @@ module.exports = function registerContainerFiles({ handle, exec, open, grants, c
   // Running copies by the id the block chose for them.
   const copies = new Map();
 
-  async function run(target, container, args, options) {
+  // A text to save goes to the script's standard input, which docker exec passes on with -i.
+  async function runScript(target, container, script, args, options) {
     try {
-      return (await exec(target, ['exec', container, 'sh', '-c', helper, 'jovterm', ...args], { timeout: 20000, fallback: 'The container could not complete the request.', ...options })).stdout;
+      return (await exec(target, ['exec', ...(options?.input ? ['-i'] : []), container, 'sh', '-c', script, 'jovterm', ...args], { timeout: 20000, fallback: 'The container could not complete the request.', ...options })).stdout;
     } catch (error) {
       throw containerFileError(error, container);
     }
   }
+  const run = (target, container, args, options) => runScript(target, container, helper, args, options);
+  registerContainerEdits({ handle, run: runScript, confirm, checkContainer, checkPath });
 
   handle('container:list', async (target, container, directory) => {
     checkContainer(container);
@@ -211,7 +217,7 @@ module.exports = function registerContainerFiles({ handle, exec, open, grants, c
     const { size, mtime, mode, read } = parseRead(stdout, file, limits);
     const base = { name: path.posix.basename(file), path: file, size, mtime, revision: [size, mtime / 1000, mode].join(':') };
     const result = await readContent(base, read, tail === true, path.posix.extname);
-    return 'text' in result ? { ...result, editable: false, readOnly: 'container' } : result;
+    return result.editable && systemPath.test(file) ? { ...result, editable: false, readOnly: 'system' } : result;
   });
 
   // Whether a path is a file or a folder, without reading it.

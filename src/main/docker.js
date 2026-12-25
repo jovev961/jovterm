@@ -368,7 +368,7 @@ module.exports = function registerDocker({ handle, send, confirm, sshExec, grant
   }
 
   async function docker(item, args, options = {}) {
-    const limits = { timeout: options.timeout ?? 20000, maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024, encoding: options.encoding };
+    const limits = { timeout: options.timeout ?? 20000, maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024, encoding: options.encoding, input: options.input };
     try {
       if (!onThisPC(item)) return await sshExec.docker(item.key, args, limits);
       return await run(await executable(), [...cliPrefix(item), ...args], limits);

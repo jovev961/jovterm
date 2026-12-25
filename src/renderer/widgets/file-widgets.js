@@ -1,7 +1,7 @@
 'use strict';
 
 // Explorer and Viewer talk to one of three providers with the same method names: the local filesystem
-// (window.jov), an SSH host over SFTP, or a running container through docker exec, whose files are only read. A
+// (window.jov), an SSH host over SFTP, or a running container through docker exec. A
 // remote provider holds one lease on the shared connection for its host and releases it when the block closes.
 function fileServiceFor(record, signal) {
   if (record.context?.kind === 'container' && record.config.container) return containerFileService(record.config, signal);
@@ -40,6 +40,13 @@ function containerFileService({ remote, container }, signal) {
     fsList: directory => plain(window.jov.containerList(target, container.id, directory)),
     fsRead: (filename, tail) => plain(window.jov.containerRead(target, container.id, filename, tail)),
     fsInspect: filename => plain(window.jov.containerInspect(target, container.id, filename)),
+    fsWrite: async (filename, text, revision, encoding) => {
+      const { kept, ...saved } = await plain(window.jov.containerWrite(target, container.id, filename, text, revision, encoding));
+      return { ...saved, note: kept ? undefined : 'Saved. The change is lost when ' + container.name + ' is created again.' };
+    },
+    fsCreate: (directory, name, folder) => plain(window.jov.containerCreate(target, container.id, directory, name, folder)),
+    fsRename: (filename, name) => plain(window.jov.containerRename(target, container.id, filename, name)),
+    fsTrash: filename => plain(window.jov.containerDelete(target, container.id, filename)),
     // Copies to this PC only; the lease names the copy for cancelCopy.
     fsDownload: (filename, localDirectory) => plain(window.jov.containerDownload(target, lease, container.id, filename, localDirectory)),
     cancelCopy: () => window.jov.containerCancel(lease),
@@ -949,7 +956,11 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
     outcome = '';
     try {
       if (await action()) reloadShown();
-    } catch (error) { if (visible) setStatus(errorText(error)); }
+    } catch (error) {
+      if (visible) setStatus(errorText(error));
+      // A change in a container can fail partway, or go through although its answer was lost.
+      if (container) { outcome = errorText(error); reloadShown(); }
+    }
   }
 
   // Puts the items of `source` into `directory`, one after another: within this filesystem, or between this PC and
@@ -1127,15 +1138,10 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       add('file', container && entry.link ? 'Open' : 'Open in File Viewer', () => open(entry));
       if (!container || !entry.link) add('split', 'Open in New Block', () => openViewer(entry, true));
     }
-    // A container's files are only read.
     if (container) {
-      transferActions();
       add('copy', 'Copy Path', () => fileApi.writeClipboard(entry ? entry.path : directory).then(() => setStatus('Copied the path.'), error => setStatus(errorText(error))));
-      showMenu($('widget-menu'), menu, x, y);
-      return;
-    }
-    if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history', ...(remote ? { remote } : {}) }));
-    if (!remote) {
+    } else if (entry && !entry.directory) add('history', 'Show Git History', () => dispatchWidgetCommand('explorer', tab, 'git.file', { path: entry.path, action: 'history', ...(remote ? { remote } : {}) }));
+    if (!away) {
       if (entry && !entry.directory) add('open', 'Open With…', () => fileApi.fsOpenWith(entry.path).catch(error => setStatus(errorText(error))));
       add('folder', 'Show in ' + fileManagerName, () => fileApi.fsReveal(entry ? entry.path : directory).catch(error => setStatus(errorText(error))));
       add('terminal', 'Open in Terminal', () => dispatchWidgetCommand('explorer', tab, 'terminal.openFolder', directory));
@@ -1155,7 +1161,7 @@ function initializeFileExplorer({ pane, tab, record, signal, initialData }) {
       }));
     }
     transferActions();
-    if (entry && (!entry.link || remote)) add('close', remote ? 'Delete…' : 'Recycle…', () => operation(() => fileApi.fsTrash(entry.path)));
+    if (entry && (!entry.link || away)) add('close', away ? 'Delete…' : 'Recycle…', () => operation(() => fileApi.fsTrash(entry.path)));
     showMenu($('widget-menu'), menu, x, y);
   }
 
@@ -1944,14 +1950,14 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     showStatus();
     try {
       const text = current.eol === 'crlf' ? snapshot.replaceAll('\n', '\r\n') : snapshot;
-      const result = await fileApi.fsWrite(current.path, text, current.revision, current.encoding);
+      const { note, ...result } = await fileApi.fsWrite(current.path, text, current.revision, current.encoding);
       if (signal.aborted) return;
       target.file = { ...current, ...result, text };
       // The editor already holds this text, plus anything typed while saving.
       if (target.documentFile === current) target.documentFile = target.file;
       host.markSaved(version, target.id);
       setDirty(target, host.isDirty(target.id));
-      target.message = 'Saved';
+      target.message = note || 'Saved';
       if (target === doc) {
         dropBlame();
         syncAnnotation();

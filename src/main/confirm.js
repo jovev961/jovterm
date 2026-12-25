@@ -175,6 +175,10 @@ const kinds = {
     title: 'Delete on server', message: 'Permanently delete ' + name + '?',
     detail: 'SFTP has no Recycle Bin. The item and everything inside it are removed from the server.', action: 'Delete',
   }),
+  'container-delete': (name, container, full, exact) => ({
+    title: 'Delete in container', message: 'Permanently delete “' + exact + '” in ' + container + '?',
+    detail: 'There is no Recycle Bin in a container. The item and everything inside it are removed. In a volume it is removed for every container that uses the volume.', action: 'Delete',
+  }),
   'browser-clear-data': () => ({
     title: 'Clear browsing data', message: 'Clear cookies, site data and cache for Browser blocks?',
     detail: 'You are signed out of sites opened in Browser blocks. JovTerm\'s own settings and workspaces are not touched.', action: 'Clear Data',
@@ -194,12 +198,19 @@ const kinds = {
 };
 const counted = new Set(['close-workspace', 'git-rollback', 'git-delete', 'git-accept-yours', 'git-accept-theirs', 'git-resolve-markers', 'git-stash-clear']);
 
+// A path as it is: with the spaces around it, and shortened only in the middle, so that the item itself always shows.
+// Marks that turn the reading direction could make it look like another one.
+function exactPath(name) {
+  const shown = name.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '�');
+  return shown.length <= 700 ? shown : shown.slice(0, 300) + ' … ' + shown.slice(-400);
+}
+
 function confirmation(kind, name, count) {
   if (!Object.hasOwn(kinds, kind) || typeof name !== 'string') return null;
   const label = name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 120) || 'this item';
   if (counted.has(kind) && (!Number.isSafeInteger(count) || count < 1 || count > 10000)) return null;
   const full = name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1024);
-  const { title, message, detail, action, cancel = 'Cancel' } = kinds[kind](label, count, full);
+  const { title, message, detail, action, cancel = 'Cancel' } = kinds[kind](label, count, full, exactPath(name));
   return { type: 'warning', title, message, detail, buttons: [cancel, action], defaultId: 0, cancelId: 0, noLink: true };
 }
 

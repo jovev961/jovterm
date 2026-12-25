@@ -51,7 +51,7 @@ const reader = { children: [], spawned: 0, stats: [], pulls: [], builds: [], cop
 const ran = [];
 const fake = {
   which: async () => mode === 'nodocker' ? null : 'C:\\fake\\docker.exe',
-  run: async (file, args) => {
+  run: async (file, args, options = {}) => {
     ran.push(args.join(' '));
     // Docker contexts: `lab-tls` reaches the same scripted engine; `gone` does not exist.
     if (args[0] === '--context') {
@@ -116,12 +116,13 @@ const fake = {
     if (verb === 'system') return { stdout: JSON.stringify({ Volumes: volumes.map((item, i) => ({ Name: item.name, Size: [182, 41, 7, 12][i % 4] + '.5MB' })) }), stderr: '' };
     if (verb === 'images') return { stdout: images.map(item => JSON.stringify({ ID: item.id, Repository: item.repository, Tag: item.tag, Size: item.size, CreatedSince: item.created })).join('\n'), stderr: '' };
     if (verb === 'exec') {
+      if (args[1] === '-i') args = ['exec', ...args.slice(2)];
       const owner = containers.find(item => item.name === args[1]);
       const fail = stderr => { throw Object.assign(new Error('exit 1'), { stderr }); };
       if (!owner) fail('Error response from daemon: No such container: ' + args[1]);
       if (owner.state !== 'running') fail('Error response from daemon: container ' + owner.id + ' is not running');
       if (owner.name === 'redis') fail('OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH');
-      const reply = containerReply(tree, args);
+      const reply = containerReply(tree, args, options.input);
       if (reply) return { stdout: args[6] === 'read' ? reply : reply.toString(), stderr: '' };
     }
     if (verb === 'logs') return { stdout: row?.name === 'worker' ? '' : logs, stderr: '' };
@@ -599,7 +600,7 @@ require.cache[modulePath].exports = options => {
         assert.equal(await js('filesPane.querySelector(".explorer-connection").textContent'), 'web');
         assert.equal(await js(`${row('server.js')}.draggable`), true);
         await js(`${row('server.js')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 700, clientY: 300 }))`);
-        assert.deepEqual(await js('Array.from(document.querySelectorAll("#widget-menu button"), node => node.textContent)'), ['Open in File Viewer', 'Open in New Block', 'Copy', 'Copy Path']);
+        assert.deepEqual(await js('Array.from(document.querySelectorAll("#widget-menu button"), node => node.textContent)'), ['Open in File Viewer', 'Open in New Block', 'Copy Path', 'New File', 'New Folder', 'Rename', 'Copy', 'Delete…']);
         await js('$("widget-menu").hidePopover()');
         // A link opens as what it points to; a folder that is not there leaves the list.
         await openRow('current');
@@ -609,13 +610,33 @@ require.cache[modulePath].exports = options => {
         await js(`filesPane.querySelector('.explorer-path').click(); filesPane.querySelector('[name="folder-path"]').value = '/nope'; filesPane.querySelector('[name="folder-path"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))`);
         await until(() => js('/No folder named \\/nope/.test(filesPane.textContent)'));
         assert.equal(await pathOf(), '/srv/app');
-        // A file opens in a Viewer of the same container, read only and saying why.
+        // A file opens in a Viewer of the same container.
         await openRow('server.js');
         await until(() => js('(window.viewPane = active.page.querySelector(".pane.viewer-block")) && fileEditorFor(viewPane)?.value().includes("listen(8080)")'));
         assert.equal(await js('viewPane.querySelector(".pane-title").title'), 'web:/srv/app/server.js');
-        assert.equal(await js('fileReadOnlyReason({ text: "", readOnly: "container" })'), 'Files in a container open read only.');
-        assert.deepEqual(await js(`Array.from(viewPane.querySelectorAll('.pane-tools button:not([hidden])'), node => node.getAttribute('aria-label')).filter(label => /Save|Open file|Annotate|Quick/.test(label))`), []);
-        assert.match(await js('viewPane.textContent'), /Read only/);
+        assert.deepEqual(await js(`Array.from(viewPane.querySelectorAll('.pane-tools button:not([hidden])'), node => node.getAttribute('aria-label')).filter(label => /Save|Open file|Annotate|Quick/.test(label)).length`), 1);
+        assert.doesNotMatch(await js('viewPane.textContent'), /Read only/);
+        // Saving says whether the change outlives the container, and never overwrites a file that changed in it.
+        const saveText = async text => {
+          await js(`(() => { const editor = fileEditorFor(viewPane).editor; editor.executeEdits('test', [{ range: editor.getModel().getFullModelRange(), text: ${JSON.stringify(text)} }]); })()`);
+          await js(`Array.from(viewPane.querySelectorAll('.pane-tools button')).find(node => /^Save/.test(node.getAttribute('aria-label'))).click()`);
+        };
+        await saveText('listen(8080) // edited\n');
+        await until(() => js('/The change is lost when web is created again/.test(viewPane.textContent)'));
+        assert.equal(String(tree.srv.app['server.js']), 'listen(8080) // edited\n');
+        assert.equal(ran.at(-1).startsWith('exec -i web sh -c ') || ran.some(line => line.startsWith('exec -i web sh -c ')), true);
+        await shot('container-file-saved');
+        tree.srv.app['server.js'] = 'changed inside, listen(8080)\n';
+        await saveText('listen(8080) // mine\n');
+        await until(() => js('/changed in the container/.test(viewPane.textContent)'));
+        assert.equal(String(tree.srv.app['server.js']), 'changed inside, listen(8080)\n');
+        assert.equal(await js('fileEditorFor(viewPane).value()'), 'listen(8080) // mine\n');
+        await shot('container-file-changed');
+        answer = 1;
+        await js('closePane(active, viewPane); 0');
+        await until(() => js('!active.page.querySelector(".pane.viewer-block")'));
+        await openRow('server.js');
+        await until(() => js('(window.viewPane = active.page.querySelector(".pane.viewer-block")) && fileEditorFor(viewPane)?.value().includes("changed inside")'));
         await openRow('package.json');
         await until(() => js('fileEditorFor(viewPane).value().includes("shop")'));
         assert.equal(await js('active.page.querySelectorAll(".pane.viewer-block").length'), 1);
@@ -629,6 +650,35 @@ require.cache[modulePath].exports = options => {
         await until(() => reads() > readsShown);
         await until(() => js('filesPane.querySelectorAll(".file-row").length > 5'));
         await js('closeTab(tabs.find(tab => tab !== filesTab)); 0');
+        // New File, Rename and Delete…, which asks natively and names the container.
+        const chooseAction = async (name, text) => {
+          await js(`${row(name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 700, clientY: 300 }))`);
+          await js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.startsWith(${JSON.stringify(text)})).click()`);
+        };
+        const typeName = async name => {
+          await until(() => js('Boolean(document.querySelector("dialog[open] input"))'));
+          await js(`(() => { const dialog = document.querySelector('dialog[open]'); dialog.querySelector('input').value = ${JSON.stringify(name)}; dialog.querySelector('form').requestSubmit(); })()`);
+          await until(() => js('!document.querySelector("dialog[open]")'));
+        };
+        await chooseAction('server.js', 'New File');
+        await typeName('notes.txt');
+        await until(async () => (await names()).includes('notes.txt'));
+        await chooseAction('notes.txt', 'Rename');
+        await typeName('package.json');
+        await until(() => js('/already exists/.test(filesPane.textContent)'));
+        await chooseAction('notes.txt', 'Rename');
+        await typeName('todo.txt');
+        await until(async () => (await names()).includes('todo.txt'));
+        answer = 0;
+        const deletes = prompts.length;
+        await chooseAction('todo.txt', 'Delete…');
+        await until(() => prompts.length > deletes);
+        assert.equal(prompts.at(-1), 'Permanently delete “/srv/app/todo.txt” in web?');
+        assert.ok('todo.txt' in tree.srv.app);
+        answer = 1;
+        await chooseAction('todo.txt', 'Delete…');
+        await until(async () => !(await names()).includes('todo.txt'));
+        assert.equal('todo.txt' in tree.srv.app, false);
         // Copies to a granted folder on this PC: from the menu, with Copy and Paste, by dragging, with Cancel.
         const here = await fs.mkdtemp(path.join(await fs.realpath(buildDir), 'from-container-'));
         const local = name => fs.readFile(path.join(here, name), 'utf8').catch(() => undefined);
@@ -637,12 +687,12 @@ require.cache[modulePath].exports = options => {
           await js(`${fileRow(pane, name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 700, clientY: 300 }))`);
           return js('Array.from(document.querySelectorAll("#widget-menu:popover-open button"), node => node.firstElementChild.nextElementSibling?.textContent || node.textContent)');
         };
-        const pick = text => js(`Array.from(document.querySelectorAll("#widget-menu button")).find(node => node.textContent.startsWith(${JSON.stringify(text)})).click()`);
+        const pick = text => js(`(() => { const rows = Array.from(document.querySelectorAll("#widget-menu button")); (rows.find(node => node.textContent === ${JSON.stringify(text)}) || rows.find(node => node.textContent.startsWith(${JSON.stringify(text)}))).click(); })()`);
         await js(`window.herePane = addWidget(active, explorerRecord({ directory: ${JSON.stringify(here)} }), 'horizontal'); 0`);
         await until(() => js('Boolean(explorerPanes.get(herePane)?.open)'));
         const offered = await rowMenu('filesPane', 'server.js');
         assert.ok(offered.some(text => text.startsWith('Download to This PC')) && offered.includes('Copy'), offered.join(' | '));
-        assert.equal(offered.some(text => /Cut|Paste|Delete|Rename|New File/.test(text)), false, offered.join(' | '));
+        assert.equal(offered.some(text => /Cut|Paste|Show in|Open With|Terminal|Git/.test(text)), false, offered.join(' | '));
         await shot('container-copy-menu');
         await pick('Download to This PC');
         await until(async () => (await local('server.js'))?.includes('listen(8080)'));
