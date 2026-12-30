@@ -79,7 +79,7 @@ async function setup({ tailscale, confirmed = true } = {}) {
   const service = createShareService({
     terminals, port, send: (...args) => sent.push(args), confirm: async () => confirmed, now: () => clock,
     locate: async () => (tailscale ? '/fake/tailscale' : null),
-    run: async (file, args) => { commands.push(args); return { stdout: tailscale?.(args) ?? '' }; },
+    run: async (file, args) => { commands.push(args); return { stdout: await tailscale?.(args) ?? '' }; },
   });
   return { port, sent, written, commands, service, terminals, advance: ms => { clock += ms; } };
 }
@@ -144,7 +144,7 @@ test('pairing codes are single use and expire; the API needs the device cookie',
     assert.equal((await request(context.port, 'POST', '/api/pair', { headers: { 'X-JovTerm': '1' }, body: { code: code + 'x' } })).status, 403);
     const first = await request(context.port, 'POST', '/api/pair', { headers: { 'X-JovTerm': '1' }, body: { code } });
     assert.equal(first.status, 200);
-    assert.match(first.headers['set-cookie'][0], /HttpOnly; SameSite=Strict/);
+    assert.match(first.headers['set-cookie'][0], /; Max-Age=2592000; HttpOnly; SameSite=Strict$/, 'outlives the page');
     assert.equal((await request(context.port, 'POST', '/api/pair', { headers: { 'X-JovTerm': '1' }, body: { code } })).status, 403, 'used once');
     const late = /#pair=(.*)$/.exec(context.service.pair().url)[1];
     context.advance(5 * 60 * 1000 + 1);
@@ -152,6 +152,7 @@ test('pairing codes are single use and expire; the API needs the device cookie',
     const cookie = first.headers['set-cookie'][0].split(';')[0];
     const list = await request(context.port, 'GET', '/api/sessions', { headers: { Cookie: cookie } });
     assert.deepEqual(list.json.shares, []);
+    assert.equal(list.headers['set-cookie'][0], first.headers['set-cookie'][0], 'each visit renews the cookie');
     assert.equal((await request(context.port, 'GET', '/api/sessions', { headers: { Cookie: cookie.slice(0, -2) + 'zz' } })).status, 401);
   } finally {
     await context.service.stop();
@@ -288,6 +289,31 @@ test('with Tailscale running, the service is published on 8443 and only the owne
   }
   assert.deepEqual(context.commands.at(-1), ['serve', '--https=8443', 'off']);
   await assert.rejects(request(context.port, 'GET', '/'), /ECONNREFUSED/);
+});
+
+test('Check Again keeps the working address, and turning access off meanwhile unpublishes', async () => {
+  const status = JSON.stringify({ BackendState: 'Running', Self: { DNSName: 'mac.tail1234.ts.net.', UserID: 7 }, User: { 7: { LoginName: 'me@example.com' } } });
+  let release;
+  let held = null;
+  const context = await setup({ tailscale: args => (args[0] === 'status' ? held || status : '') });
+  await context.service.enable(true);
+  const visit = () => request(context.port, 'GET', '/', { host: 'mac.tail1234.ts.net:8443', headers: { 'Tailscale-User-Login': 'me@example.com' } });
+  try {
+    held = new Promise(resolve => { release = resolve; });
+    const again = context.service.refresh();
+    assert.equal((await visit()).status, 200, 'while Tailscale is asked again');
+    release(status);
+    assert.equal((await again).tailscale.state, 'running');
+    held = new Promise(resolve => { release = resolve; });
+    const late = context.service.refresh();
+    await context.service.enable(false);
+    release(status);
+    assert.equal((await late).enabled, false);
+    assert.deepEqual(context.commands.at(-1), ['serve', '--https=8443', 'off']);
+    assert.equal(context.service.status().tailscale, null);
+  } finally {
+    await context.service.stop();
+  }
 });
 
 test('a tailnet without Serve gets its enable link, and only that link opens', async () => {

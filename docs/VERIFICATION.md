@@ -47,6 +47,15 @@ Issue #108. A terminal in a project's folder gets that project's Java, Node, Mav
 - `npm run verify:loadout` (new; passed on Windows 11), with a temporary home folder of made-up installations: two projects open at once, a folder inside a project, no chip outside one, the chip's card, the dial by keys, typing and dragging, Use Detected, a refused variable name, saving, an open terminal that keeps its versions, a missing version whose terminal still starts, Rescan after installing it, Cancel, and a saved command. Captures, looked at: `screenshots/ui/loadout-chip.png`, `loadout-sheet.png`, `loadout-dial-dark.png`, `-light`, `-midnight`, `loadout-missing-dark.png`, `-light`, `loadout-effects-subtle.png`, `loadout-effects-off.png` and `loadout-narrow.png`. One of the first runs failed because the harness read an earlier answer still on the screen; it now numbers each question, and passed again alone and beside the unit tests.
 - Not checked: Nushell, PowerShell 7 on macOS and Linux, forced colours in the running app, and macOS and Linux in the running app. No benchmark was run.
 
+## Phone access stays connected (2026-12-30)
+
+Issue #139. A paired phone can close the page and come back until JovTerm quits, phone access is turned off or the phone is revoked.
+
+- `node --test tests/share.test.cjs` on Windows 11: 12 passed. New: the cookie's lifetime and its renewal, and Check Again, which keeps the address in use and unpublishes when access is turned off meanwhile.
+- The real service and phone page in a phone-sized window on Windows 11, behind a small proxy standing in for Tailscale Serve: closing the page and opening it again showed the same terminal without pairing; an old pairing link opened again did too; after four seconds of 502 answers the stream came back by itself; Back is remembered; Revoke ended the open page at once.
+- `npm run verify:share` has new steps for this, not run yet: on Windows it stops at pairing, on `main` too, and it needs zsh.
+- Not checked: a real tailnet and Safari on an iPhone (#71). No benchmark was run.
+
 ## Editing files in containers (2026-12-25)
 
 Issue #133. File Viewer saves text files in a container; File Explorer creates, renames and deletes there.

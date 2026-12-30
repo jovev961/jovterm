@@ -14,10 +14,13 @@ const backgrounds = require('./backgrounds');
 // Sent Events), and type into one shared as "Can type". There is no other route into the app. A phone must be
 // paired first with a one-time code from the desktop (shown as a QR code, valid five minutes); it then holds
 // a random device secret in an HttpOnly cookie, kept only in memory here, so quitting JovTerm unpairs every
-// phone. Requests through Tailscale Serve must also carry the user's own Tailscale login.
+// phone. Until then the phone may close the page and come back: its cookie outlives the page. Requests through Tailscale Serve must also carry the user's own Tailscale login.
 const localPort = 47821;
 const servePort = 8443;
 const pairingLifetime = 5 * 60 * 1000;
+// How long the phone's browser keeps its cookie; every visit starts the time again. A cookie without this goes when
+// the page or the browser closes. The secret is worth nothing once JovTerm quits or the device is revoked.
+const cookieLifetime = 30 * 24 * 60 * 60;
 const deviceLimit = 8;
 const viewerLimit = 16;
 const inputLimit = 4096;
@@ -149,29 +152,36 @@ function createShareService({ terminals, send, confirm, mediaDirectory = null, o
     return stdout;
   }
 
+  // The address found before stays in use until the new answer is in, so Check Again never shuts a phone out.
   async function publish() {
-    tailnet = null;
+    const found = await findTailnet();
+    if (enabled) tailnet = found;
+    // Phone access was turned off meanwhile.
+    else if (found.state === 'running') await tailscale(['serve', '--https=' + servePort, 'off']).catch(() => {});
+  }
+
+  async function findTailnet() {
     try {
       const status = parseTailscaleStatus(await tailscale(['status', '--json']));
       if (status.state !== 'running') {
-        tailnet = { state: status.state, error: status.state === 'signed-out' ? 'Sign in to Tailscale on this computer.' : status.error || 'Tailscale is not running.' };
-        return;
+        return { state: status.state, error: status.state === 'signed-out' ? 'Sign in to Tailscale on this computer.' : status.error || 'Tailscale is not running.' };
       }
       // On a tailnet without Serve, `tailscale serve` prints a link to turn it on and waits until someone does.
       await tailscale(['serve', '--bg', '--https=' + servePort, 'http://127.0.0.1:' + port], 8000);
-      tailnet = { ...status, url: 'https://' + status.host + ':' + servePort };
+      return { ...status, url: 'https://' + status.host + ':' + servePort };
     } catch (error) {
       const output = String(error.stdout || '') + '\n' + String(error.stderr || '');
       const link = serveLink(output);
-      if (error.missing) tailnet = { state: 'missing' };
-      else if (link) tailnet = { state: 'needs-serve', link, error: 'Tailscale Serve is not enabled on your tailnet. Choose Enable Serve…, approve it in the browser, then Check Again.' };
-      else tailnet = { state: 'error', error: text(output.trim() || error.message, 300) };
+      if (error.missing) return { state: 'missing' };
+      if (link) return { state: 'needs-serve', link, error: 'Tailscale Serve is not enabled on your tailnet. Choose Enable Serve…, approve it in the browser, then Check Again.' };
+      return { state: 'error', error: text(output.trim() || error.message, 300) };
     }
   }
 
   async function unpublish() {
-    if (tailnet?.state !== 'running') return;
+    const published = tailnet?.state === 'running';
     tailnet = null;
+    if (!published) return;
     await tailscale(['serve', '--https=' + servePort, 'off']).catch(() => {});
   }
 
@@ -196,6 +206,10 @@ function createShareService({ terminals, send, confirm, mediaDirectory = null, o
     if (!device || !sameSecret(device.secret, match[2])) return null;
     device.lastSeen = now();
     return device;
+  }
+
+  function deviceCookie(device, place) {
+    return 'jov_device=' + device.id + '.' + device.secret + '; Path=/; Max-Age=' + cookieLifetime + '; HttpOnly; SameSite=Strict' + (place.local ? '' : '; Secure');
   }
 
   function reply(response, status, body, headers = {}) {
@@ -253,15 +267,13 @@ function createShareService({ terminals, send, confirm, mediaDirectory = null, o
       const device = { id, secret, name: deviceLabel(String(request.headers['user-agent'] || ''), place.person), paired: now(), lastSeen: now(), bucket: inputRate, refill: now() };
       devices.set(id, device);
       record('paired', device);
-      return reply(response, 200, { name: device.name }, {
-        'Set-Cookie': 'jov_device=' + id + '.' + secret + '; Path=/; HttpOnly; SameSite=Strict' + (place.local ? '' : '; Secure'),
-      });
+      return reply(response, 200, { name: device.name }, { 'Set-Cookie': deviceCookie(device, place) });
     }
 
     const device = cookieDevice(request);
     if (!device) return reply(response, 401, { error: 'Pair this device first.' });
 
-    if (request.method === 'GET' && url.pathname === '/api/sessions') return reply(response, 200, { device: device.name, shares: listShares() });
+    if (request.method === 'GET' && url.pathname === '/api/sessions') return reply(response, 200, { device: device.name, shares: listShares() }, { 'Set-Cookie': deviceCookie(device, place) });
 
     const media = /^\/api\/media\/([0-9a-f-]{36})$/.exec(url.pathname);
     if (request.method === 'GET' && media) return serveMedia(shares.get(media[1]), request, response);
