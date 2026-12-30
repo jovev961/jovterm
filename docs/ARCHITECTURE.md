@@ -11,7 +11,7 @@ src/main/            privileged main process: app.js (Electron entry, package "m
 src/preload/         preload.js, the only bridge between the page and main
 src/renderer/        the sandboxed page: index.html, style.css
   core/              app shell shared by every block: widgets.js (registry), shortcuts.js, chrome.js, motion.js, splits.js, palette.js, spaces.js, attention.js,
-                     overview.js, commands.js, projects.js, claude.js, bookmarks.js, phone.js, dockly.js, permissions.js, renderer.js
+                     overview.js, commands.js, loadout.js, projects.js, claude.js, bookmarks.js, phone.js, dockly.js, permissions.js, renderer.js
   widgets/           one file per block (monitoring.js, file-widgets.js, docker-widget.js, ...)
     git/ github/ jira/   a folder per block that needs more than one file
 share/               the phone page served by src/main/share.js
@@ -63,6 +63,7 @@ Rules:
 - `overview.js` builds the overview sheet (`openOverview`, `#overview`) each time it opens and empties it on close. `layoutSchematic` turns a layout tree (live through `captureLayout`, a workspace's pending layout, or a saved workspace's, all treated as untrusted: depth 16, 64 blocks) into splits and leaves; leaves take the header title and icon from the widget definition. Live tabs add each block's run state (`data-run`) and the tab's `attentionCount`. Choosing a card calls `enterSpace` or `openSavedSpace`, then `activate`. No timers, observers or extra renderers.
 - `palette.js` holds the palette's scopes (`paletteScopes`, `nextPaletteScope`), query highlighting (`matchRanges`, `markMatches`, text nodes only) and the gliding selection (`placePaletteGlide`). `chrome.js` keeps the action catalog and results (`commandResults`, with `openTabRows` for the Tabs scope), `setPaletteScope` and the keys, and wires the title bar's command center to `openPalette`.
 - `commands.js` owns saved commands, the `command` widget type, snippets, and the shared library dialog. `projects.js` owns projects and how they open workspaces.
+- `loadout.js` owns a project's versions and variables: the Loadout sheet (`openLoadout`), the terminal's header chip and its card, and `projectForStart`, which adds the project to a terminal's start. `loadoutState` and `loadoutChoices` turn what main found into what the sheet shows; they are pure and unit tested.
 - Caption strip: `themeCaption` in `renderer.js` sends the native caption buttons' colours over `window:theme`. It counts `dialog:modal` after every dialog `toggle` or `close` and mixes `--scrim` in once for each (`captionColors` in `chrome.js`). A dimmed call leaves the window's own background colour alone; macOS has no strip.
 - `chrome.js` defines icons, the widget kit (header tools, `uiSearch`, `uiSegmented`, settings rows, states), reusable action rows, the command palette and block launcher, the shared action catalog, tab interaction, widget bar, block metadata, and status bar. It invokes the same renderer actions as the terminal controls.
 - `src/renderer/style.css` defines theme, spacing, and typography tokens and loads a local Nerd Font symbols fallback only for private-use glyphs. Renderer settings map semantic tokens to xterm's options and pass the resolved title colors to the Windows overlay.
@@ -98,6 +99,17 @@ A `command` block reuses the terminal adapter. Its config stores a copy of the c
 Snippets go through xterm's paste path. Text with line breaks or tabs is refused for Insert while bracketed paste is off. Run adds a carriage return.
 
 A project stores a folder, look, and click behavior. A live workspace and a saved workspace carry an optional `project` id, so older records still load and deleting a project leaves its workspace open. Opening a project uses its live workspace, then a saved workspace linked to it, then a new one. Project folders never grant filesystem access. Only the native picker does.
+
+### Project environments
+
+A terminal started in a project's folder gets that project's Java, Node, Maven and Gradle. The project is the saved one with the longest folder around the start folder (`projectAt`), chosen at each start and then fixed. `term:start` takes `project: { directory, environment }` for shells, saved commands and Claude blocks on this computer; WSL, SSH and container terminals never send it.
+
+- `src/main/toolchains.js` reads files only, on demand, and never runs a program: it starts nothing at launch and keeps a scan for five minutes. `readProject` looks at `.sdkmanrc`, `.tool-versions`, `.java-version`, `.nvmrc`, `.node-version`, `package.json` (`volta.node`, a simple `engines.node`) and the wrapper properties; `pom.xml` and `build.gradle` are only a hint. `findInstalled` looks in the usual folders of each platform (`toolPatterns`). A tool's folder always comes from that list, never from the page.
+- `toolchains:inspect(directory, fresh)` answers the sheet with the installed versions and what the project asks for. A saved choice is a key such as `oracle-21.0.12`, or `system`.
+- `resolve` gives each tool a state: `set`, `wrapper` (`mvnw` or `gradlew` picks it), `missing` or `system`. Only `set` changes the environment. A missing version never stops a terminal.
+- `JAVA_HOME`, `MAVEN_HOME`, `GRADLE_HOME`, the project's variables and the tools' folders in front of `PATH` are set twice: in the environment the shell starts with, and again after its startup files, so a profile that sets another version does not win. The second time the values travel as data in `JOVTERM_PROJECT` (cmd: `JOVTERM_P1` and on), which each shell's reader in `src/main/shells.js` or `shell-integration/` applies and removes; no value becomes part of a script.
+- `term:project` tells the page what the terminal got, before its first output; the chip and the status bar show that and not the saved choice.
+- A project's optional `environment` is `{ tools, variables }`: at most 64 variables, 16,384 characters together, one line each. `PATH`, `JOVTERM_*` and the names JovTerm sets are refused. Entries without it load unchanged.
 
 The `commandBlocks`, `snippets`, `projects` and `bookmarks` lists are plain localStorage records, each limited to 64 entries and validated on load. A bookmark is `{ id, name, url, project }`: the address is http or https only (`browserAddress`), at most 2048 characters; `core/bookmarks.js` opens it in a Browser block when those are on, else through `openLink`. Unknown fields are kept.
 

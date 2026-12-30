@@ -1,4 +1,9 @@
 const glyphs = {
+  java: '<g transform="scale(1.25)"><path d="M3 7h8v3.5A2.5 2.5 0 0 1 8.5 13h-3A2.5 2.5 0 0 1 3 10.5V7Zm8 1h1a1.5 1.5 0 0 1 0 3h-1M5.5 5c-1-1 1-1.5 0-3m3 3c-1-1 1-1.5 0-3"/></g>',
+  node: '<g transform="scale(1.25)"><path d="m8 1.8 5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9L8 1.8Z"/><path d="M6 10V6l4 4V6"/></g>',
+  maven: '<g transform="scale(1.25)"><path d="M3 13.5C4 7 7 3 13 2c0 5-3 9-8.5 9M5 9.5h3.5M7 7h3.5"/></g>',
+  gradle: '<g transform="scale(1.25)"><path d="m2.5 6 5.5-3 5.5 3L8 9 2.5 6Zm0 3.2L8 12.2l5.5-3"/></g>',
+  loadout: '<path d="M3 5.5h14M3 10h14M3 14.5h14"/><circle cx="7" cy="5.5" r="1.8"/><circle cx="13" cy="10" r="1.8"/><circle cx="8.5" cy="14.5" r="1.8"/>',
   terminal: '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="m6 8 2 2-2 2m4 0h4"/>',
   powershell: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
   pwsh: '<path d="M5 4h12l-2 12H3L5 4Z"/><path d="m7 7 3 3-3 3m4 0h2"/>',
@@ -1141,6 +1146,7 @@ function commandResults() {
   }
   const transfers = sshProfiles.map(entry => ['Transfer files: ' + entry.name, 'compare', '', () => openTransfer(entry)]);
   const folders = projects.map(entry => ['Open project: ' + entry.name, entry.icon, '', () => openProject(entry), entry.directory]);
+  const loadouts = projects.map(entry => ['Loadout: ' + entry.name, 'loadout', '', () => openLoadout(entry), 'Java, Node, Maven, Gradle and variables']);
   const links = bookmarkRows(linkedEntries(bookmarks), 'Open bookmark: ');
   const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
   // Quick Open and the Git actions for the file in the focused File Viewer.
@@ -1162,7 +1168,7 @@ function commandResults() {
   );
   const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
   const shells = shownProfiles().map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]);
-  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...links, ...saved, ...widgets, ...connections, ...transfers, ...layouts, ...openTabRows('Go to ')]);
+  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...loadouts, ...links, ...saved, ...widgets, ...connections, ...transfers, ...layouts, ...openTabRows('Go to ')]);
 }
 
 // The open tabs of every live workspace, then the workspaces themselves, to jump to. A workspace that has
@@ -1931,6 +1937,9 @@ function statusMetadata() {
   branch.title = session?.branch || '';
   branch.replaceChildren();
   if (session?.branch) branch.append(icon('branch'), session.branch);
+  const versions = $('loadout-status-line');
+  versions.hidden = !session?.loadout;
+  versions.textContent = session?.loadout ? loadoutWords(session) : '';
   $('grid-status').textContent = session ? session.term.cols + ' × ' + session.term.rows : '';
   $('grid-status').hidden = !settings.showGrid || !session;
   renderBroadcastStatus();

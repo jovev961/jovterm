@@ -16,6 +16,10 @@ function projectEntry(value) {
     color: Object.hasOwn(spaceColors, value?.color) ? value.color : 'accent',
     open: Object.hasOwn(projectOpens, value?.open) ? value.open : 'terminal',
   };
+  // Versions and variables for its terminals (loadout.js). Without any, the project follows its own files.
+  const environment = loadoutConfig(value?.environment);
+  if (environment) entry.environment = environment;
+  else delete entry.environment;
   return entry.id && entry.name && entry.directory ? entry : null;
 }
 
@@ -74,6 +78,7 @@ function projectOptions(project, x, y, source) {
       openProject(project, 'switch');
       if (currentProject() === project) launchCommand(entry);
     })),
+    actionRow('loadout', 'Loadout…', () => openLoadout(project), 'Versions and variables'),
     actionRow('edit', 'Edit Project…', () => openProjects(project)),
   );
   showMenu($('project-options'), rows, x, y, source);
@@ -124,6 +129,7 @@ function initProjects() {
       $('project-icon').value = entry?.icon || 'folder';
       $('project-color').value = entry?.color || 'accent';
       $('project-open').value = entry?.open || 'terminal';
+      $('project-loadout').disabled = !entry?.id;
     },
     read(base) {
       const entry = projectEntry({
@@ -141,6 +147,10 @@ function initProjects() {
       renderWidgetBar();
     },
   });
+  $('project-loadout').onclick = () => {
+    const project = projects.find(entry => entry.id === $('project-list').value);
+    if (project) openLoadout(project);
+  };
   // A name follows from the folder until the user types one.
   folder.onchange = () => {
     if (!$('project-name').value.trim()) $('project-name').value = unquotedPath(folder.value).split(/[\\/]/).filter(Boolean).at(-1)?.slice(0, 48) || '';

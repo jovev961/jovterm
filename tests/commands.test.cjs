@@ -23,7 +23,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/re
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/renderer/core/chrome.js'), 'utf8').match(/^const dockerContextName = .*$/m)[0], context);
 context.registerWidget = (type, definition) => { context.registered[type] = definition; };
 context.initializeTerminal = environment => ({ waiting: environment.waiting });
-for (const file of ['commands.js', 'projects.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'core', file), 'utf8'), context);
+for (const file of ['commands.js', 'loadout.js', 'projects.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'core', file), 'utf8'), context);
 context.registerCommandWidget();
 const plain = value => JSON.parse(JSON.stringify(value));
 

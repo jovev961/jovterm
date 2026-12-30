@@ -2,12 +2,13 @@ const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
-const { isLocalPath, refreshWindowsPath } = require('./util');
+const { isLocalPath, refreshWindowsPath, searchEnv } = require('./util');
 const { createHelper } = require('./helper');
 const Grants = require('./grants');
 const registerFiles = require('./files');
 const registerMetrics = require('./metrics');
 const registerTerminals = require('./terminal');
+const registerToolchains = require('./toolchains');
 const registerTerminalPaths = require('./terminal-paths');
 const registerBackgrounds = require('./backgrounds');
 const registerUpdates = require('./updates');
@@ -66,7 +67,9 @@ function send(...args) {
 }
 
 const filesystemGrants = new Grants(path.join(app.getPath('userData'), 'filesystem-grants.json'));
-const terminals = registerTerminals({ handle, send });
+// The Java, Node, Maven and Gradle versions of a project's terminals: found in files when first asked for.
+const toolchains = registerToolchains({ handle, managed: path.join(app.getPath('userData'), 'toolchains'), environment: searchEnv });
+const terminals = registerTerminals({ handle, send, projectFor: toolchains.resolve });
 const monitoringHelper = createHelper();
 const monitoring = registerMetrics({
   handle, helper: monitoringHelper, send, sshExec: () => sshExec,

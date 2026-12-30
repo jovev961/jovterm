@@ -498,11 +498,12 @@ test('SSH Hosts, Serial and Browser: the chosen host is a key, the address is a 
 
 test('no block paints its own labelled button', () => {
   // Who may give a button a fill, a border or a shadow: the shared controls, the window's own parts,
-  // and four things that are not push buttons (column names, a file tab's label, Jira's chooser well and status lozenge).
+  // and five things that are not push buttons (column names, a file tab's label, Jira's chooser well and status lozenge,
+  // and the versions on a Loadout dial, which are flat radio options).
   const allowed = [
     /^button[:.]/, /^:is\(\.space-tab, \.tab-label\) button/, /^\.terminal \.command-mark/, /^\.settings-nav button/, /^\.widget-bar /,
     /^:is\(\.pane-bar,[^)]*\) button:is\(\[aria-pressed="true"\]/, /^\.ui-segmented > button/,
-    /^\.process-header /, /^\.file-columns button/, /^\.file-tab button/, /^\.jira-chip-button/, /^\.jira-status-button/,
+    /^\.process-header /, /^\.file-columns button/, /^\.file-tab button/, /^\.jira-chip-button/, /^\.jira-status-button/, /^#loadout \.dial-strip button/,
   ];
   const painted = [];
   for (const line of css.split(/\r?\n/)) {
