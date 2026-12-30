@@ -1060,6 +1060,8 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       : toolButton('laptop', 'Connection: This PC', () => session.changeConnection());
     paneTools(pane).append(chip);
   }
+  // The project's versions, once main has said what this terminal got.
+  if (!away) paneTools(pane).append(session.loadoutChip = loadoutChip(session));
   // Share to Phone (phone.js): hidden until phone access is on in Settings.
   paneTools(pane).append(phoneShareTool(tab, pane, session, id));
   function offerStart(text = claude ? 'Resume' : command ? 'Run' : 'Restart') {
@@ -1077,7 +1079,11 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     // The first message goes with the first start only; Resume continues the conversation.
     const claudeStart = claude && { ...claude, name: options.name, ...(prompt ? { prompt } : {}) };
     prompt = undefined;
-    started = window.jov.start(id, { profile, command, claude: claudeStart, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
+    const project = projectForStart({ directory: session.directory, remote, container, profile, claude });
+    session.projectId = project && projectAt(session.directory).id;
+    session.loadout = undefined;
+    paintLoadoutChip(session);
+    started = window.jov.start(id, { profile, command, claude: claudeStart, project, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
       container: container && { id: container.id, shell: container.shell, ...(container.context ? { context: container.context } : {}) } }).then(directory => {
       if (signal.aborted) return;
       updateDirectory(session.directory || directory || '');
@@ -2015,6 +2021,7 @@ document.addEventListener('visibilitychange', () => {
 applySettings();
 initCommands();
 initProjects();
+initLoadout();
 initClaude();
 initBookmarks();
 initChrome();

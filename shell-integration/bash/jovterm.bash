@@ -8,6 +8,8 @@ for _jovterm_file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile";
 done
 if [ -z "$_jovterm_loaded" ] && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
 unset _jovterm_file _jovterm_loaded
+# The versions and variables of the project this terminal opened in, over what the files above chose.
+if [ -n "${JOVTERM_PROJECT-}" ]; then . "${BASH_SOURCE[0]%/*}/../project.sh"; fi
 
 _jovterm_osc7() {
   local LC_ALL=C encoded="" char code index

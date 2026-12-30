@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Project environments (2026-12-30)
+
+Issue #108. A terminal in a project's folder gets that project's Java, Node, Maven and Gradle; the Loadout sheet chooses them.
+
+- `npm run check` (187 files) and the unit tests on Windows 11. New: `tests/toolchains.test.cjs` (version files, matching, each platform's folders, saved environments, and real shells) and `tests/loadout.test.cjs` (the project a folder belongs to on each platform, the dial, which shells are left alone).
+- Real shells: a startup file that sets another `JAVA_HOME` loses to the project in Windows PowerShell and cmd on Windows 11, and in bash, zsh, fish and dash in a Debian container, for interactive shells and saved commands. Two projects ran different versions at the same time.
+- `npm run verify:loadout` (new; passed on Windows 11), with a temporary home folder of made-up installations: two projects open at once, a folder inside a project, no chip outside one, the chip's card, the dial by keys, typing and dragging, Use Detected, a refused variable name, saving, an open terminal that keeps its versions, a missing version whose terminal still starts, Rescan after installing it, Cancel, and a saved command. Captures, looked at: `screenshots/ui/loadout-chip.png`, `loadout-sheet.png`, `loadout-dial-dark.png`, `-light`, `-midnight`, `loadout-missing-dark.png`, `-light`, `loadout-effects-subtle.png`, `loadout-effects-off.png` and `loadout-narrow.png`. One of the first runs failed because the harness read an earlier answer still on the screen; it now numbers each question, and passed again alone and beside the unit tests.
+- Not checked: Nushell, PowerShell 7 on macOS and Linux, forced colours in the running app, and macOS and Linux in the running app. No benchmark was run.
+
 ## Editing files in containers (2026-12-25)
 
 Issue #133. File Viewer saves text files in a container; File Explorer creates, renames and deletes there.

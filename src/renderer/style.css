@@ -286,7 +286,7 @@ dialog :is(input:not([type="checkbox"], [type="range"]), select, textarea) { min
 
 /* Plain keys: every labelled action button of a dialog or a widget, launchpad tiles and overview cards. Rows
    and tabs that happen to be buttons are left out. The foot is a shadow, so a key takes no more room than its box. */
-:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-jql, .jira-board-bar, .jira-detail-bar, .widget-status, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, .jira-person, .jira-status-button, :where(.settings-nav, .ui-segmented) > button), button.jira-file-chip, button.pane-restart {
+:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-jql, .jira-board-bar, .jira-detail-bar, .widget-status, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .loadout-plain, .command-row, .sidebar-row, .jira-person, .jira-status-button, :where(.settings-nav, .ui-segmented) > button), button.jira-file-chip, button.pane-restart {
   --lit: var(--accent); padding: 4px 13px; border: 0; border-radius: 7px; background-color: var(--cap); color: var(--fg); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--cap-foot);
   &:hover:not(:disabled) { background-color: var(--cap-hover); }
@@ -542,7 +542,7 @@ kbd { font: var(--text-section)/1.2 var(--mono); color: var(--muted); white-spac
 .status-state[data-state="Failed"], .status-state[data-state="Exited"] { color: var(--danger); }
 .status-location { display: flex; flex: 1; align-items: center; gap: var(--s2); min-width: 0; }
 .status-location:has(> :not([hidden])) { border-left: 1px solid var(--line); padding-left: var(--s2); }
-#cwd-status, #branch-status { font-size: var(--text-section); }
+#cwd-status, #branch-status, #loadout-status-line { font-size: var(--text-section); }
 #grid-status { font: var(--text-section)/1 var(--mono); }
 /* Typing in several blocks: a status item while the active tab has a group, and an accent rule along the
    header of each chosen block (an inset shadow, so the header keeps its height). */
@@ -2384,7 +2384,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 /* Controls: the light under the pointer, the glow of a pressed key and the sliding tab. */
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
-    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-jql, .jira-board-bar, .jira-detail-bar, .widget-status, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .command-row, .sidebar-row, .jira-person, .jira-status-button, :where(.settings-nav, .ui-segmented) > button), button.danger, button.jira-file-chip, button.pane-restart) {
+    :is(:is(dialog, .widget-panel, .widget-row, .widget-state, .widget-setting-actions, .process-details, .git-commit-actions, .git-stash-tools, .docker-actions, .docker-pull, .docker-build-row, .network-probe, .github-actions, .ssh-details, .git-banner, .git-merge-bar, .git-branches-form, .git-log-files-head, .github-logs-head, .github-form-branch, .github-review-bar, .jira-jql, .jira-board-bar, .jira-detail-bar, .widget-status, .jira-preview-notice, .launchpad) button:not([data-icon], .primary, .danger, .quiet, .library-new, .loadout-plain, .command-row, .sidebar-row, .jira-person, .jira-status-button, :where(.settings-nav, .ui-segmented) > button), button.danger, button.jira-file-chip, button.pane-restart) {
       background-image: radial-gradient(var(--spread) calc(var(--spread) * .55) at var(--px, 50%) 100%, color-mix(in srgb, var(--lit) var(--cap-light), transparent), transparent);
       &:hover:not(:disabled, [aria-pressed="true"]) { --spread: 74px; box-shadow: inset 0 0 0 1px var(--cap-edge), inset 0 1px var(--cap-top), 0 2px 0 var(--lit), 0 8px 20px -6px color-mix(in srgb, var(--lit) 70%, transparent); }
       &:active:not(:disabled) { --spread: 230px; translate: 0 2px; box-shadow: inset 0 1px 3px #0006, 0 2px 14px -2px color-mix(in srgb, var(--lit) 80%, transparent); }
@@ -2646,6 +2646,168 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   .hint-box { outline: 1px solid Highlight; }
   .hint-label { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
+/* Loadout: a project's versions and variables (loadout.js; the draft is docs/drafts/environments/). Each tool has its
+   own tone. Numbers carry the sheet: one plate a tool, a dial for the versions installed here, and a wire from each
+   version found to what a new terminal gets. */
+[data-tool="java"] { --tone: var(--ansi-yellow); }
+[data-tool="node"] { --tone: var(--ansi-green); }
+[data-tool="maven"] { --tone: var(--violet); }
+[data-tool="gradle"] { --tone: var(--teal); }
+#loadout-status-line { flex: none; color: var(--muted); white-space: nowrap; }
+.loadout-chip.loadout-chip { display: inline-flex; align-items: center; gap: 9px; min-width: 0; min-height: 22px; padding: 0 9px; border: 1px solid var(--field-edge); border-radius: 11px; background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); font-size: var(--text-meta); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.loadout-chip.loadout-chip[hidden] { display: none; }
+.loadout-chip.loadout-chip:hover { background: var(--hover); }
+.loadout-chip span { display: flex; align-items: center; gap: 4px; }
+.pane-actions .loadout-chip .icon { width: 12px; height: 12px; color: var(--tone, var(--muted)); }
+.loadout-chip [data-missing], .loadout-chip [data-missing] .icon.icon { color: var(--danger); }
+#loadout-card { position: fixed; inset: auto; width: min(380px, calc(100vw - 12px)); margin: 0; padding: 4px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow); font-size: var(--text-meta); pointer-events: none; }
+#loadout-card > div { display: grid; grid-template-columns: 18px 1fr auto; gap: 2px var(--s2); align-items: center; padding: 8px 0; }
+#loadout-card > div + div { border-top: 1px solid var(--edge); }
+#loadout-card .icon { color: var(--tone); }
+#loadout-card :is(span, small, p) { color: var(--muted); }
+#loadout-card small { grid-column: 2 / -1; font: var(--text-section)/1.4 var(--mono); overflow-wrap: anywhere; }
+#loadout { width: min(1160px, calc(100vw - 40px)); height: min(790px, calc(100vh - 32px)); max-width: none; max-height: none; border-radius: 16px; }
+.loadout-head { flex: none; display: flex; align-items: center; gap: 18px; padding: 24px 24px 20px 28px; }
+.loadout-head > div { flex: 1; min-width: 0; }
+.loadout-head h2 { font: 700 34px/1.05 var(--display); letter-spacing: -.028em; text-wrap: balance; overflow-wrap: anywhere; }
+.loadout-head p { margin: 5px 0 0; color: var(--muted); font-size: 15px; }
+.loadout-head p b { color: var(--tone); font-weight: 650; }
+.loadout-head p b[data-missing] { color: var(--danger); }
+#loadout-rescan { display: inline-flex; align-items: center; gap: 7px; }
+#loadout-icon { display: grid; place-items: center; flex: none; width: 60px; height: 60px; border-radius: 15px; background: color-mix(in srgb, var(--swatch) 18%, var(--surface)); color: var(--swatch); }
+#loadout-icon .icon { width: 30px; height: 30px; }
+#loadout-icon .icon * { stroke-width: 1.25; }
+.loadout-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 28px; overflow: auto; overscroll-behavior: contain; }
+#loadout-plates { flex: 1 0 318px; display: flex; min-height: 318px; max-height: 420px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden; }
+.loadout-plate { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; isolation: isolate; overflow: hidden; container-type: inline-size; }
+.loadout-plate + .loadout-plate { border-left: 1px solid var(--edge); }
+.loadout-plate[data-open] { flex-grow: 2.7; background: color-mix(in srgb, var(--tone) 7%, var(--bg)); }
+#loadout .plate-face { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 18px 20px; border: 0; border-radius: 0; background: transparent; text-align: left; }
+#loadout .plate-face:hover { background: color-mix(in srgb, var(--tone) 6%, transparent); }
+#loadout .plate-face:focus-visible { outline: 2px solid var(--tone); outline-offset: -4px; }
+.plate-name { display: flex; align-items: center; gap: var(--s2); font-size: 14px; font-weight: 650; }
+.plate-name .icon { width: 18px; height: 18px; color: var(--tone); }
+.plate-number { position: relative; margin: auto 0 4px -.03em; color: var(--tone); font: 750 clamp(104px, 64cqi, 184px)/1 var(--display); letter-spacing: -.045em; }
+.loadout-plate[data-open] .plate-number { font-size: 128px; }
+.loadout-plate[data-long] .plate-number { font-size: clamp(56px, 43cqi, 122px); }
+.loadout-plate[data-long][data-open] .plate-number { font-size: 104px; }
+.loadout-plate[data-word] .plate-number, .loadout-plate[data-word][data-open] .plate-number { margin-bottom: 12px; font-size: 40px; letter-spacing: -.03em; }
+.loadout-plate:is([data-kind="system"], [data-kind="missing"]) .plate-number { color: color-mix(in srgb, var(--muted) 62%, var(--bg)); }
+.digits { display: flex; }
+.digits.ghost { position: absolute; inset: 0; color: transparent; -webkit-text-stroke: 1.5px var(--tone); visibility: hidden; }
+.slot { position: relative; height: 1em; overflow: clip; }
+.slot > u { visibility: hidden; text-decoration: none; }
+.reel { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; text-align: center; transform: translateY(calc(var(--d) * -1em)); }
+.reel > span { height: 1em; }
+.loadout-plate[data-kind="missing"] .ghost { visibility: visible; -webkit-text-stroke-color: var(--danger); }
+.loadout-plate[data-kind="missing"] .solid { clip-path: inset(calc(100% - var(--fill, 0) * 1%) 0 0 0); }
+.loadout-plate[data-kind="missing"]::after { content: ""; position: absolute; inset: 7px; z-index: -1; border: 1.5px dashed color-mix(in srgb, var(--danger) 60%, transparent); border-radius: 9px; pointer-events: none; }
+.plate-full { font: 600 13px var(--mono); overflow-wrap: anywhere; }
+.plate-source { margin-top: 3px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.loadout-plate[data-kind="missing"] .plate-source { color: var(--danger); }
+/* The dial: the versions on a strip that stops under the needle. */
+.dial-box { flex: none; padding: 0 0 14px; }
+.loadout-plate:not([data-open]) .dial-box { display: none; }
+.dial { position: relative; height: 78px; overflow: hidden; touch-action: pan-y; cursor: grab; border-block: 1px solid color-mix(in srgb, var(--tone) 22%, var(--edge)); mask-image: linear-gradient(90deg, transparent, #000 14% 86%, transparent); }
+.dial:active { cursor: grabbing; }
+.dial::before { content: ""; position: absolute; z-index: 1; left: calc(50% - 1.5px); top: 0; width: 3px; height: 12px; border-radius: 0 0 2px 2px; background: var(--tone); pointer-events: none; }
+.dial-strip { position: absolute; left: 50%; top: 0; height: 100%; display: flex; transform: translateX(calc((var(--at) + .5) * -116px + var(--drag, 0px))); }
+#loadout .dial-strip button { position: relative; width: 116px; height: 100%; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 12px 4px 4px; border: 0; border-radius: 0; background: none; color: var(--muted); }
+.dial-strip button::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 7px; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--fg) 26%, transparent) 0 1px, transparent 1px 13px); }
+.dial-strip b { font: 700 20px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.dial-strip small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: 10px var(--mono); white-space: nowrap; }
+#loadout .dial-strip button[aria-checked="true"] { color: var(--fg); }
+.dial-strip button[aria-checked="true"] b { color: var(--tone); font-size: 26px; }
+.dial-strip button[data-wanted] small::before { content: "◆ "; color: var(--tone); }
+.dial-strip button[data-gone] b { color: transparent; -webkit-text-stroke: 1px var(--danger); }
+#loadout .dial-strip button:focus-visible { outline: 2px solid var(--tone); outline-offset: -5px; border-radius: 10px; }
+.dial-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; padding: 12px 20px 0; color: var(--muted); font-size: 12px; }
+.dial-foot button { flex: none; }
+#loadout-wire { flex: none; width: 100%; height: 46px; overflow: visible; }
+#loadout-wire path { fill: none; stroke: var(--line); stroke-width: 1.5; }
+#loadout-wire path[data-lit] { stroke: var(--tone); stroke-width: 2; }
+.loadout-outcome { flex: none; display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 28px; padding-bottom: 20px; }
+#loadout h3 { margin: 0 0 var(--s2); font-size: 13px; }
+.loadout-gets { min-height: 164px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+#loadout-manifest { margin: 0; font: 12.5px/1.45 var(--mono); }
+#loadout-manifest > div { display: grid; grid-template-columns: 178px minmax(0, 1fr); gap: 10px; padding: 2px 0; }
+#loadout-manifest dt { color: var(--tone, var(--fg)); overflow-wrap: anywhere; }
+#loadout-manifest dd { margin: 0; overflow-wrap: anywhere; }
+.loadout-own { padding-top: 14px; }
+.loadout-own .form-note { margin-top: var(--s2); }
+.loadout-variable { display: grid; grid-template-columns: 1.25fr auto 1fr 32px; align-items: center; height: 34px; margin-bottom: 7px; border: 1px solid var(--well-edge); border-radius: 9px; background: var(--well); box-shadow: var(--well-shade); }
+#loadout .loadout-variable input { min-width: 0; min-height: 0; height: 100%; padding: 0 12px; border: 0; background: none; box-shadow: none; outline: 0; font: 12px var(--mono); }
+#loadout .loadout-variable input:first-child { font-weight: 650; }
+.loadout-variable > span { color: var(--accent); font: 700 13px var(--mono); }
+.loadout-variable:has(input:focus) { border-color: var(--accent); box-shadow: var(--ring); }
+.loadout-variable:has([aria-invalid="true"]) { border-color: var(--danger); }
+.loadout-variable button { min-height: 26px; min-width: 26px; }
+.loadout-variable .icon { width: 12px; height: 12px; }
+#loadout-add { width: 100%; }
+#loadout-status:not([data-error]) { color: var(--muted); }
+/* Narrow windows: the plates lie down, and light runs along the left edge of those with a version. */
+@media (max-width: 800px) {
+  #loadout { width: calc(100vw - 16px); height: calc(100vh - 16px); }
+  .loadout-head { gap: 12px; padding: 16px; }
+  #loadout-icon { width: 44px; height: 44px; }
+  .loadout-head h2 { font-size: 26px; }
+  .loadout-body { padding: 0 16px; }
+  #loadout-plates { flex: none; flex-direction: column; min-height: 0; max-height: none; }
+  .loadout-plate { flex: none; }
+  .loadout-plate + .loadout-plate { border: 0; border-top: 1px solid var(--edge); }
+  .loadout-plate:is([data-kind="set"], [data-kind="wrapper"]) { box-shadow: inset 3px 0 var(--tone); }
+  #loadout .plate-face { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 10px 16px; }
+  .loadout-plate:is([data-open], [data-long], :not([data-long])) .plate-number { grid-area: 1 / 2 / 4; margin: 0; font-size: 58px; }
+  .loadout-plate[data-word]:is([data-open], :not([data-open])) .plate-number { font-size: 24px; margin: 0; }
+  :is(.plate-name, .plate-full, .plate-source) { grid-column: 1; }
+  #loadout-wire { display: none; }
+  .loadout-outcome { grid-template-columns: minmax(0, 1fr); gap: 4px; padding-top: 16px; }
+  #loadout-manifest > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #loadout .sheet-foot { flex-wrap: wrap; }
+  #loadout-status { flex-basis: 100%; }
+}
+@media (forced-colors: none) {
+  :root:not([data-fx="off"]) {
+    #loadout { border-color: color-mix(in srgb, var(--swatch) 34%, var(--line)); background: radial-gradient(90% 60% at 8% 0%, color-mix(in srgb, var(--swatch) 19%, transparent), transparent 70%), var(--surface); }
+    #loadout::backdrop { backdrop-filter: blur(7px); }
+    #loadout-icon { box-shadow: 0 0 44px -6px color-mix(in srgb, var(--swatch) 65%, transparent), inset 0 1px #fff3; }
+    .loadout-plate::before { content: ""; position: absolute; z-index: -1; inset: auto -20% -46%; height: 90%; background: radial-gradient(closest-side, color-mix(in srgb, var(--tone) 34%, transparent), transparent); opacity: 0; pointer-events: none; }
+    .loadout-plate[data-open]:is([data-kind="set"], [data-kind="wrapper"])::before { opacity: .7; }
+    #loadout-wire path[data-lit] { filter: drop-shadow(0 0 5px var(--tone)); }
+  }
+  :root[data-theme="light"]:not([data-fx="off"]) .loadout-plate[data-open]:is([data-kind="set"], [data-kind="wrapper"])::before { opacity: .38; }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-fx="off"]) {
+      --loadout-time: 520ms; --loadout-ease: var(--spring);
+      .loadout-plate { transition: flex-grow var(--loadout-time) var(--loadout-ease), background-color 240ms; }
+      .loadout-plate::before { transition: opacity 300ms; }
+      .reel { transition: transform calc(var(--loadout-time) * 1.5) var(--loadout-ease); }
+      .dial-strip:not([data-dragging]) { transition: transform var(--loadout-time) var(--loadout-ease); }
+      .plate-number { transition: color 260ms; }
+      #loadout[open] { animation: loadout-rise 520ms var(--loadout-ease); }
+      #loadout-manifest [data-new] { animation: loadout-arrive 900ms var(--out); }
+      .loadout-chip[data-lock] { animation: loadout-lock 1100ms var(--out); }
+    }
+    :root[data-fx="subtle"] { --loadout-time: 200ms; --loadout-ease: var(--out); }
+    :root[data-fx="full"] {
+      #loadout-wire .pulse { stroke: var(--fg); stroke-width: 3; stroke-dasharray: 26 1000; animation: loadout-travel 720ms var(--out) both; }
+      #loadout[open] .loadout-plate { animation: loadout-plate 620ms var(--spring) backwards; animation-delay: calc(var(--i) * 55ms + 60ms); }
+    }
+  }
+}
+@keyframes loadout-rise { from { opacity: 0; transform: translateY(14px) scale(.975); } }
+@keyframes loadout-plate { from { opacity: 0; transform: translateY(46px); } }
+@keyframes loadout-travel { from { stroke-dashoffset: 26; opacity: 1; } to { stroke-dashoffset: -1000; opacity: 0; } }
+@keyframes loadout-arrive { from { background: color-mix(in srgb, var(--tone, var(--accent)) 38%, transparent); } }
+@keyframes loadout-lock { 0% { box-shadow: 0 0 0 0 var(--accent); border-color: var(--accent); } 60% { box-shadow: 0 0 0 9px transparent; } }
+@media (forced-colors: active) {
+  .plate-number, .dial-strip button[data-gone] b { color: CanvasText; -webkit-text-stroke: 0; }
+  .digits.ghost, #loadout-wire { display: none; }
+  .loadout-plate[data-kind="missing"] .solid { clip-path: none; }
+  .loadout-plate[data-open], #loadout .dial-strip button[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .loadout-chip.loadout-chip { border: 1px solid ButtonText; }
+}
+
 /* Command cards (docs/plans/UI-PLAN.md, slice 11): an overlay on the terminal's rows, drawn by
    terminal-cards.js. At Off and in forced colours it is not shown and the short command marks stay. The
    colours come from the terminal's own scheme, set on the layer. Only its buttons take the pointer. */
