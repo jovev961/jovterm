@@ -1112,6 +1112,7 @@ const commands = [
   command('snippets.insert', 'snippet', () => openPalette('snippets')),
   command('snippets.manage', 'snippet', () => openSnippets()),
   command('bookmarks.manage', 'link', () => openBookmarks()),
+  command('app.start', 'run', () => startCurrentApp()),
   command('block.run', 'run', () => runBlock()),
   command('terminal.connection', 'remote', () => changeTerminalConnection()),
   command('commands.manage', 'run', () => openCommands()),
@@ -1152,6 +1153,7 @@ function commandResults() {
   }
   const transfers = sshProfiles.map(entry => ['Transfer files: ' + entry.name, 'compare', '', () => openTransfer(entry)]);
   const folders = projects.map(entry => ['Open project: ' + entry.name, entry.icon, '', () => openProject(entry), entry.directory]);
+  const apps = projects.map(entry => ['Start app: ' + entry.name, 'run', '', () => startCurrentApp(entry), entry.directory]);
   const loadouts = projects.map(entry => ['Loadout: ' + entry.name, 'loadout', '', () => openLoadout(entry), 'Java, Node, Maven, Gradle and variables']);
   const links = bookmarkRows(linkedEntries(bookmarks), 'Open bookmark: ');
   const layouts = workspaces.map(entry => ['Open workspace: ' + entry.name, 'stack', '', () => openSavedSpace(entry)]);
@@ -1174,7 +1176,7 @@ function commandResults() {
   );
   const available = commands.filter(([title]) => settings.browserBlock || !title.startsWith('Browser:'));
   const shells = shownProfiles().map(([profile, name]) => ['New ' + name, profile, '', () => addTab({ profile })]);
-  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...loadouts, ...links, ...saved, ...widgets, ...connections, ...transfers, ...layouts, ...openTabRows('Go to ')]);
+  return matching([available[0], ...shells, ...available.slice(1), ...fileRows, ...folders, ...apps, ...loadouts, ...links, ...saved, ...widgets, ...connections, ...transfers, ...layouts, ...openTabRows('Go to ')]);
 }
 
 // The open tabs of every live workspace, then the workspaces themselves, to jump to. A workspace that has

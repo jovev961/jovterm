@@ -734,7 +734,7 @@ function launchWidget(type) {
 
 // Files can request a preview in their own tab. There is no generic IPC or shell command.
 function dispatchWidgetCommand(source, tab, command, payload) {
-  if (!['explorer', 'git', 'preview'].includes(source) || !tabs.includes(tab)) return;
+  if (!['explorer', 'git', 'preview'].includes(source) || !workspaceOf(tab)) return;
   if (command === 'preview.open' && payload && typeof payload.name === 'string') {
     if (payload.block) showPreview(tab, payload, payload);
     else openInViewer(tab, payload, payload);
@@ -1420,7 +1420,7 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   const remote = options.remote || first?.config?.remote || first?.remote;
   const launchpad = first?.type === 'launchpad';
   const tab = {
-    page, remote, symbol: launchpad ? 'plus' : first?.type === 'claude' ? 'claude' : remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
+    page, remote, symbol: launchpad ? 'plus' : first?.type === 'claude' ? 'claude' : options.widget ? options.widget.config.icon : remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
     title: title || (launchpad ? 'New tab' : remote?.name || profileNames[profile] || 'Terminal'),
   };
   const group = document.createElement('div');
@@ -1455,7 +1455,9 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
     if (activateNow) activate(tab);
   } else {
     activate(tab);
-    addTerminal(tab, undefined, { ...options, directory });
+    // A command the user just chose starts at once; one from a layout waits (commands.js).
+    if (options.widget) addWidget(tab, options.widget, undefined, undefined, { run: true });
+    else addTerminal(tab, undefined, { ...options, directory });
   }
   return tab;
 }

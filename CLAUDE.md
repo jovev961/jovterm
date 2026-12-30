@@ -28,6 +28,7 @@ npm run verify:loadout
 npm run verify:tab-windows
 npm run verify:ready
 npm run verify:downloads
+npm run verify:start
 npm run benchmark -- --check
 npm run benchmark -- --out "$env:TEMP/jovterm-perf.json"
 npm run verify:docker
@@ -57,6 +58,7 @@ The app is an Electron app with one main window (a tab can move to a window of i
 - `motion.js`: the Signal effects (`docs/plans/UI-PLAN.md`). The `effects` preference (`full`, `subtle`, `off`) is `data-fx` on the root; the tab rows' selection pill, the run light (`setRunState(tab, pane, state, { label, exit })`, `data-run` on a block and its tab; `startRun(tab, pane, label)` for a job a block runs, such as a Git push or an image pull, which returns the function that ends it), the gliding row hover of the lists (`glideHover`), the activity island in the title bar, the in-app failure toasts, the layout morph (`morphLayout(tab, change)`, around split, close, move, swap and magnify) and the dock (open marks and magnification on the widget bar) live here. Every effect's CSS sits behind `data-fx` in the Signal part of `style.css`; Off must stay the still interface.
 - `widgets/launchpad-widget.js`: the launchpad, a new-tab page of tiles (shells, SSH hosts, projects, saved commands, blocks). Opt-in through Settings → Terminal → New tab opens (`settings.newTab`, `newTab()`); the first block opened in its tab takes its place (`launchpadIn` in `place`).
 - `terminal-cards.js`: command cards over the terminal's rows (rail, status, sticky command line, Copy and Put at Prompt) from the marks in `terminal-marks.js`; one overlay per terminal, behind Effects. Put at Prompt never sends Enter; never run a mark's text.
+- `app-start.js` over `src/main/app-starts.js`: Start App, a project's own start commands. Files are only read, and only known names may reach a command.
 - `terminal-ready.js`: tells when an app started in a terminal is ready, from known startup lines only; add a framework as a rule there with its real lines in `tests/terminal-ready.test.cjs`. `setRunLive` in `motion.js` shows it.
 - `terminal-hints.js`: keyboard hints (Ctrl+Shift+H): labels over the links, paths, hashes, addresses and numbers on a terminal's screen; a label copies, Shift opens through the existing checks. The overlay holds the focus while open and `hintKey` sees keys before the shortcuts; end it with `endHints(term)` before disposing an xterm.
 - `overview.js`: the overview sheet (Ctrl+Shift+O): every open, not-yet-opened and saved workspace with each tab as a schematic of its layout tree (`layoutSchematic`); no live pictures.

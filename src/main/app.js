@@ -10,6 +10,7 @@ const registerMetrics = require('./metrics');
 const registerTerminals = require('./terminal');
 const { createTabWindows } = require('./tab-windows');
 const registerToolchains = require('./toolchains');
+const registerAppStarts = require('./app-starts');
 const registerToolchainDownloads = require('./toolchain-downloads');
 const registerTerminalPaths = require('./terminal-paths');
 const registerBackgrounds = require('./backgrounds');
@@ -74,6 +75,7 @@ const questionWindow = () => tabWindows.focused() || win;
 
 const filesystemGrants = new Grants(path.join(app.getPath('userData'), 'filesystem-grants.json'));
 // The Java, Node, Maven and Gradle versions of a project's terminals: found in files when first asked for.
+registerAppStarts({ handle });
 const managedVersions = path.join(app.getPath('userData'), 'toolchains');
 const toolchains = registerToolchains({ handle, managed: managedVersions, environment: searchEnv });
 const terminals = registerTerminals({ handle, send, projectFor: toolchains.resolve });

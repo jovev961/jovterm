@@ -68,6 +68,7 @@ const shortcutActions = [
   { id: 'snippets.manage', group: 3, title: 'Manage snippets', chord: null },
   { id: 'bookmarks.manage', group: 3, title: 'Manage bookmarks', chord: null },
   { id: 'projects.open', group: 3, title: 'Open projects', chord: 'Mod+Shift+KeyG' },
+  { id: 'app.start', group: 3, title: 'Start app in this project', chord: null },
   { id: 'projects.manage', group: 3, title: 'Manage projects', chord: null },
   { id: 'commands.manage', group: 3, title: 'Manage saved commands', chord: null },
   { id: 'ssh.manage', group: 3, title: 'Manage SSH profiles', chord: null },

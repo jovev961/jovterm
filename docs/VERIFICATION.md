@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Start App (2026-12-30)
+
+Issue #145. A project's own start commands in its menu and the palette.
+
+- `npm run check`, `npm test` on Windows 11, and new `tests/app-starts.test.cjs`: package managers, Maven and Gradle with and without wrappers for both kinds of shell, modules, Docker Compose, names that try to add words to a command, and broken files.
+- `npm run verify:start` (new; passed on Windows 11) in the running app: the menu, a web app through the real npm in its own tab with the project's variables, the live state, a second app, choosing a running one again, starting a stopped one again, a project without a start command, and the saved session. The web app and the Maven wrapper are scripts that print the frameworks' lines. Captures, looked at: `screenshots/ui/start-app-menu-dark.png`, `-light`, `-midnight`, `start-app-live-dark.png`.
+- Looking at the captures showed a tooltip over the menu's second row; it was removed and the harness checks for it.
+- Not checked: a real Spring Boot project, macOS and Linux in the running app. No benchmark was run.
+
 ## Download a missing Java or Node (2026-12-30)
 
 Issue #109, from the Loadout sheet.

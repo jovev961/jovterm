@@ -20,6 +20,7 @@
     "verify:tab-windows": "electron scripts/tab-windows-verification.cjs",
     "verify:ready": "electron scripts/ready-verification.cjs",
     "verify:downloads": "electron scripts/downloads-verification.cjs",
+    "verify:start": "electron scripts/start-verification.cjs",
     "verify:git": "electron scripts/git-verification.cjs",
     "verify:docker": "electron scripts/docker-verification.cjs",
     "verify:serial": "electron scripts/serial-verification.cjs",

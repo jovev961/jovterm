@@ -436,5 +436,5 @@ function registerToolchains({ handle, managed, environment }) {
 
 module.exports = registerToolchains;
 Object.assign(module.exports, {
-  createToolchains, projectEnvironment, readProject, wantedVersion, matchVersion, javaVersion, compareVersions, toolPatterns, findInstalled, inspectVersion, programVersion, resolveTool, terminalChanges, toolNames,
+  createToolchains, projectEnvironment, readProject, wantedVersion, matchVersion, javaVersion, compareVersions, toolPatterns, findInstalled, inspectVersion, readText, isFile, programVersion, resolveTool, terminalChanges, toolNames,
 });
