@@ -25,6 +25,7 @@ const shortcutActions = [
   { id: 'tab.launchpad', group: 0, title: 'New tab page (launchpad)', chord: null },
   { id: 'tab.claude', group: 0, title: 'New Claude session', chord: null },
   { id: 'tab.rename', group: 0, title: 'Rename tab', chord: 'F2' },
+  { id: 'tab.window', group: 0, title: 'Move tab to its own window or back', chord: null },
   { id: 'tab.next', group: 0, title: 'Next tab', chord: 'Ctrl+Tab' },
   { id: 'tab.previous', group: 0, title: 'Previous tab', chord: 'Ctrl+Shift+Tab' },
   { id: 'overview.open', group: 0, title: 'Overview of workspaces and tabs', chord: 'Mod+Shift+KeyO' },

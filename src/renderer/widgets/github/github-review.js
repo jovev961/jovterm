@@ -158,7 +158,7 @@ function githubReview({ api, signal, status, openUrl, markdown, onClose }) {
     renderNav();
     markMain();
     const scrollTop = scroll.scrollTop;
-    const focused = element.contains(document.activeElement) ? document.activeElement.dataset.draft : undefined;
+    const focused = element.contains(focusedElement()) ? focusedElement().dataset.draft : undefined;
     const added = files.reduce((sum, item) => sum + item.additions, 0);
     const removed = files.reduce((sum, item) => sum + item.deletions, 0);
     totals.textContent = files.length ? '+' + added + ' −' + removed + ' · ' + files.length + (more ? '+' : '') + (files.length === 1 ? ' file' : ' files') : '';

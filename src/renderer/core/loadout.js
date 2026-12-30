@@ -159,7 +159,10 @@ function showLoadoutCard(chip, session) {
     return row;
   }));
   if (!parts.length) card.append(uiElement('p', '', 'No versions set for this project. Choose to set them.'));
-  if (!card.matches(':popover-open')) card.showPopover();
+  if (card.matches(':popover-open')) card.hidePopover();
+  const { innerWidth, innerHeight } = windowOf(chip);
+  borrow(card, windowOf(chip));
+  card.togglePopover(true);
   const bounds = chip.getBoundingClientRect();
   card.style.left = Math.max(6, Math.min(bounds.right - card.offsetWidth, innerWidth - card.offsetWidth - 6)) + 'px';
   card.style.top = (bounds.bottom + 6 + card.offsetHeight > innerHeight ? Math.max(6, bounds.top - card.offsetHeight - 6) : bounds.bottom + 6) + 'px';
@@ -351,7 +354,7 @@ function paintPlate(tool) {
   plate.querySelector('.plate-source').textContent = state.source;
   const strip = plate.querySelector('.dial-strip');
   const list = loadoutChoices(tool, report, loadout.choices[tool]);
-  const focused = strip.contains(document.activeElement);
+  const focused = strip.contains(focusedElement());
   strip.style.setProperty('--at', Math.max(0, list.findIndex(item => item.key === state.key)));
   const signature = JSON.stringify(list);
   if (strip.dataset.signature !== signature) {

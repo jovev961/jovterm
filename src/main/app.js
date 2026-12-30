@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session, nativeImage, systemPreferences, desktopCapturer } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session, nativeImage, screen, systemPreferences, desktopCapturer } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
@@ -8,6 +8,7 @@ const Grants = require('./grants');
 const registerFiles = require('./files');
 const registerMetrics = require('./metrics');
 const registerTerminals = require('./terminal');
+const { createTabWindows } = require('./tab-windows');
 const registerToolchains = require('./toolchains');
 const registerTerminalPaths = require('./terminal-paths');
 const registerBackgrounds = require('./backgrounds');
@@ -66,6 +67,10 @@ function send(...args) {
   if (contents && !contents.isDestroyed()) contents.send(...args);
 }
 
+// Tabs in windows of their own. Native questions open over the window in use.
+const tabWindows = createTabWindows({ getWindow: () => win, send, screen, mac, icon: mac ? undefined : iconFile('dark', '') });
+const questionWindow = () => tabWindows.focused() || win;
+
 const filesystemGrants = new Grants(path.join(app.getPath('userData'), 'filesystem-grants.json'));
 // The Java, Node, Maven and Gradle versions of a project's terminals: found in files when first asked for.
 const toolchains = registerToolchains({ handle, managed: path.join(app.getPath('userData'), 'toolchains'), environment: searchEnv });
@@ -96,7 +101,7 @@ handle('link:open', async value => {
   if (url) await shell.openExternal(url);
 });
 handle('folder:open', async defaultPath => {
-  const result = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory'] });
+  const result = await dialog.showOpenDialog(questionWindow(), { defaultPath, properties: ['openDirectory'] });
   return result.canceled ? null : result.filePaths[0];
 });
 handle('folder:branch', async directory => {
@@ -131,14 +136,17 @@ handle('window:theme', (color, symbolColor, dimmed) => {
     // macOS draws its own traffic lights; only Windows has a caption overlay to colour.
     if (!mac) win.setTitleBarOverlay({ color, symbolColor, height: 40 });
     // Behind a dialog only the caption strip dims; the window keeps its own colour.
-    if (dimmed !== true) win.setBackgroundColor(color);
+    if (dimmed !== true) {
+      win.setBackgroundColor(color);
+      tabWindows.theme(color, symbolColor);
+    }
   }
 });
 // The taskbar or Dock icon follows the theme unless Settings fixes one.
 registerAppIcon({ handle, getWindow: () => win, dock: app.dock, nativeImage });
 handle('app:info', () => ({ platform: process.platform, hostname: os.hostname() }));
 handle('preview:open', async defaultPath => {
-  const result = await dialog.showOpenDialog(win, { defaultPath, properties: ['openFile'] });
+  const result = await dialog.showOpenDialog(questionWindow(), { defaultPath, properties: ['openFile'] });
   return result.canceled ? null : readPreview(result.filePaths[0]);
 });
 
@@ -149,7 +157,7 @@ async function readPreview(filename) {
 }
 
 const updates = registerUpdates({ app, handle, send });
-const confirm = registerConfirm({ handle, dialog, getWindow: () => win });
+const confirm = registerConfirm({ handle, dialog, getWindow: questionWindow });
 // Settings → Permissions on macOS: Screen Recording and Accessibility for programs in JovTerm's terminals.
 registerMacPermissions({ handle, confirm, systemPreferences, desktopCapturer, openExternal: url => shell.openExternal(url), packaged: app.isPackaged });
 // File paths in local terminal output: Ctrl+click opens them, after a confirmation outside granted folders.
@@ -163,12 +171,12 @@ const sshPrompts = createSshPrompts({ handle, send });
 const askpass = createAskpass({ onPrompt: (owner, text) => owner.ask(text) });
 const sftp = registerSftp({ handle, send, confirm, askpass, prompts: sshPrompts, grants: filesystemGrants, trash: filename => shell.trashItem(filename) });
 const sshExec = createSshExec({ askpass, prompts: sshPrompts });
-const filesystem = registerFiles({ handle, send, grants: filesystemGrants, getWindow: () => win });
+const filesystem = registerFiles({ handle, send, grants: filesystemGrants, getWindow: questionWindow });
 const git = registerGit({
   handle, send, grants: filesystemGrants, confirm, sshExec, trash: filename => shell.trashItem(filename),
   chooseFolder: async title => {
     if (!win) return null;
-    const result = await dialog.showOpenDialog(win, { title, properties: ['openDirectory', 'createDirectory', 'promptToCreate'] });
+    const result = await dialog.showOpenDialog(questionWindow(), { title, properties: ['openDirectory', 'createDirectory', 'promptToCreate'] });
     return result.canceled ? null : result.filePaths[0];
   },
 });
@@ -177,7 +185,7 @@ const docker = registerDocker({
   handle, send, confirm, sshExec, grants: filesystemGrants,
   chooseFile: async title => {
     if (!win) return null;
-    const result = await dialog.showOpenDialog(win, { title, properties: ['openFile', 'showHiddenFiles'] });
+    const result = await dialog.showOpenDialog(questionWindow(), { title, properties: ['openFile', 'showHiddenFiles'] });
     return result.canceled ? null : result.filePaths[0];
   },
 });
@@ -281,7 +289,8 @@ app.whenReady().then(async () => {
     });
     if (answer === 1) event.preventDefault();
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.setWindowOpenHandler(tabWindows.open);
+  tabWindows.watch(win);
   if (developer) win.on('page-title-updated', event => event.preventDefault());
   win.on('focus', () => win.flashFrame(false));
   // WM_SETTINGCHANGE: an installer or setx changed the environment, so new shells and tool lookups read the

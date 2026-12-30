@@ -218,7 +218,7 @@ function bindOverview() {
       return;
     }
     const cards = [...dialog.querySelectorAll('.overview-card')];
-    const index = cards.indexOf(document.activeElement);
+    const index = cards.indexOf(focusedElement());
     if (index < 0) return;
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
     let next;

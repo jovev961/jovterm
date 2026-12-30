@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Tabs in their own window (2026-12-30)
+
+Issue #142. A tab dropped outside the window, or moved from its menu, gets a window of its own with its shells still running.
+
+- `npm run check`, the unit tests on Windows 11, and new `tests/tab-windows.test.cjs` (which windows may open, their place on the display, which drops count).
+- `npm run verify:tab-windows` (new; passed on Windows 11) in the running app: a drop inside, one without a position and one outside the window; a shell variable that survives the move there and back; real key events, resizing, Split right, the palette, find, a block menu, a message and a tooltip in the second window; no bridge there; the main window beside it and minimized, with timers at full pace; File Viewer kept in the main window; switching workspaces, closing the window, Return, the only tab, closing the tab, the saved session, and closing the main window. Captures, looked at: `screenshots/ui/tab-window-dark.png`, `-light`, `-midnight`, `tab-window-palette.png` and `tab-window-main.png`.
+- `npm run verify:terminal`, `verify:loadout`, `verify:shortcuts` and `verify:git` passed after the change.
+- Not checked: dragging by hand (the harness sends the event that ends a drag), two monitors with different scaling, blocks other than terminals in the second window, and macOS and Linux. On Wayland a drop may report no position; the menu works there. No benchmark was run.
+
 ## Project environments (2026-12-30)
 
 Issue #108. A terminal in a project's folder gets that project's Java, Node, Maven and Gradle; the Loadout sheet chooses them.

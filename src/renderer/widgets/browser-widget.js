@@ -261,7 +261,7 @@ function initializeBrowser({ pane, record, tab }) {
         config.url = page.url;
         layoutChanged();
       }
-      if (document.activeElement !== address) address.value = page.url || config.url;
+      if (focusedElement() !== address) address.value = page.url || config.url;
       if (typeof next.full === 'boolean') showFull(next.full);
       else if (full && newSite) hint();
       if (typeof next.video === 'boolean' && next.video !== video) {

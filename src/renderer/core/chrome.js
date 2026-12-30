@@ -1,4 +1,5 @@
 const glyphs = {
+  detach: '<path d="M8 4H5a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 5 16h9a1.5 1.5 0 0 0 1.5-1.5V12M11.5 3.5h5v5m0-5-7 7"/>',
   java: '<g transform="scale(1.25)"><path d="M3 7h8v3.5A2.5 2.5 0 0 1 8.5 13h-3A2.5 2.5 0 0 1 3 10.5V7Zm8 1h1a1.5 1.5 0 0 1 0 3h-1M5.5 5c-1-1 1-1.5 0-3m3 3c-1-1 1-1.5 0-3"/></g>',
   node: '<g transform="scale(1.25)"><path d="m8 1.8 5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9L8 1.8Z"/><path d="M6 10V6l4 4V6"/></g>',
   maven: '<g transform="scale(1.25)"><path d="M3 13.5C4 7 7 3 13 2c0 5-3 9-8.5 9M5 9.5h3.5M7 7h3.5"/></g>',
@@ -295,7 +296,9 @@ function enableTooltip(button) {
   button.removeAttribute('title');
 }
 
-function initTooltips() {
+// `view` is the window whose buttons get tooltips: the main one, or a tab's own.
+function bindTooltips(view = window) {
+  const { document } = view;
   const tip = $('chrome-tooltip');
   let anchor;
   let timer;
@@ -311,12 +314,14 @@ function initTooltips() {
     timer = setTimeout(() => {
       if (!button.isConnected || !button.getClientRects().length) return hide();
       tip.textContent = withShortcut(shortcutLabel(button.dataset.tooltip), button.dataset.shortcut);
-      tip.showPopover();
+      if (tip.matches(':popover-open')) tip.hidePopover();
+      borrow(tip, view);
+      tip.togglePopover(true);
       const bounds = button.getBoundingClientRect();
       const side = button.closest('.widget-bar') ? bounds.left - tip.offsetWidth - 8 : bounds.left + (bounds.width - tip.offsetWidth) / 2;
       const below = button.closest('.widget-bar') ? bounds.top + (bounds.height - tip.offsetHeight) / 2 : bounds.bottom + 6;
-      tip.style.left = Math.max(6, Math.min(side, innerWidth - tip.offsetWidth - 6)) + 'px';
-      tip.style.top = (below + tip.offsetHeight > innerHeight - 6 ? bounds.top - tip.offsetHeight - 6 : Math.max(6, below)) + 'px';
+      tip.style.left = Math.max(6, Math.min(side, view.innerWidth - tip.offsetWidth - 6)) + 'px';
+      tip.style.top = (below + tip.offsetHeight > view.innerHeight - 6 ? bounds.top - tip.offsetHeight - 6 : Math.max(6, below)) + 'px';
     }, delay);
   }
   // The light under a key starts where the pointer came in or pressed; it does not follow every move.
@@ -333,8 +338,8 @@ function initTooltips() {
   document.addEventListener('pointerdown', hide, true);
   document.addEventListener('keydown', hide, true);
   document.addEventListener('scroll', hide, true);
-  window.addEventListener('resize', hide);
-  window.addEventListener('blur', hide);
+  view.addEventListener('resize', hide);
+  view.addEventListener('blur', hide);
 }
 
 function icon(name) {
@@ -507,7 +512,7 @@ function uiSegmented(label, options, selected, onChange) {
     }
   }
   element.addEventListener('keydown', event => {
-    const index = buttons.indexOf(document.activeElement);
+    const index = buttons.indexOf(focusedElement());
     if (index < 0 || event.ctrlKey || event.altKey || event.metaKey) return;
     const keys = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1 };
     if (!(event.key in keys)) return;
@@ -620,7 +625,7 @@ function layoutHeader(bar) {
   }
   for (const { node, width } of shown) {
     if (excess <= 0) break;
-    if (node.contains(document.activeElement)) more.focus({ preventScroll: true });
+    if (node.contains(focusedElement())) more.focus({ preventScroll: true });
     node.setAttribute('data-overflow', '');
     excess -= width;
   }
@@ -897,7 +902,7 @@ function openSettings(page) {
 function renderWidgetBarSettings() {
   const shownList = $('widget-bar-shown');
   const hiddenList = $('widget-bar-hidden');
-  const focus = document.activeElement;
+  const focus = focusedElement();
   const focusRow = shownList.contains(focus) || hiddenList.contains(focus) ? focus.closest('[data-widget-row]') : null;
   const focusType = focusRow?.dataset.widgetRow;
   const focusAction = focus?.dataset?.rowAction;
@@ -1026,6 +1031,7 @@ const commands = [
   command('block.magnify', 'magnify', () => setMaximized(active, active.maximized ? undefined : active.current)),
   command('block.split-right', 'split', () => splitActive('horizontal')),
   command('block.split-below', 'below', () => splitActive('vertical')),
+  command('tab.window', 'detach', () => (active.window ? attachTab(active) : detachTab(active))),
   command('tab.rename', 'edit', () => renameTab()),
   command('block.close', 'close', () => closePane(active, active.current)),
   command('terminal.find', 'search', () => showFind()),
@@ -1250,6 +1256,7 @@ function openPalette(mode = 'all') {
 }
 
 function positionPopup(popup, left, top) {
+  const { innerWidth, innerHeight } = windowOf(popup);
   popup.style.left = Math.max(4, Math.min(left, innerWidth - popup.offsetWidth - 4)) + 'px';
   popup.style.top = Math.max(4, Math.min(top, innerHeight - popup.offsetHeight - 4)) + 'px';
 }
@@ -1272,6 +1279,7 @@ function tabMenu(tab, x, y) {
     actionRow('left', 'Move Tab Left', () => moveTab(tab, tabs.indexOf(tab) - 1)),
     actionRow('right', 'Move Tab Right', () => moveTab(tab, tabs.indexOf(tab) + 1)),
     actionRow('close', 'Close Tab', () => closeTab(tab)),
+    tab.window ? actionRow('restore', 'Return to Main Window', () => attachTab(tab)) : actionRow('detach', 'Move to New Window', () => detachTab(tab)),
   ];
   actions[1].disabled = tabs[0] === tab;
   actions[2].disabled = tabs.at(-1) === tab;
@@ -1399,7 +1407,7 @@ function initBackgroundLink() {
   const failure = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const apply = result => {
     rememberBackground(result);
-    if ($('link-target').value === 'tab') setTabMedia(tabs.includes(linkTab) ? linkTab : active, result.id);
+    if ($('link-target').value === 'tab') setTabMedia(workspaceOf(linkTab) ? linkTab : active, result.id);
     else setBackground({ backgroundMedia: result.id, backgroundName: result.name });
   };
   const download = async value => {
@@ -1833,7 +1841,8 @@ function bindTab(tab, group) {
   group.ondragstart = event => {
     draggingTab = tab;
     event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', tab.title);
+    // No plain text: another program would take the drop, and the tab could not leave the window.
+    event.dataTransfer.setData('application/x-jovterm-tab', '');
   };
   group.ondragover = event => {
     if (!draggingTab || draggingTab === tab) return;
@@ -1841,7 +1850,10 @@ function bindTab(tab, group) {
     group.dataset.dragOver = tabs.indexOf(draggingTab) < tabs.indexOf(tab) ? 'after' : 'before';
   };
   group.ondragleave = () => group.removeAttribute('data-drag-over');
-  group.ondragend = () => { draggingTab = undefined; };
+  group.ondragend = event => {
+    draggingTab = undefined;
+    if (droppedOutside(event)) detachTab(tab, { x: event.screenX, y: event.screenY });
+  };
   group.ondrop = event => {
     event.preventDefault();
     group.removeAttribute('data-drag-over');
@@ -1989,7 +2001,7 @@ function initChrome() {
   loadShellProfiles();
   for (const node of document.querySelectorAll('[data-icon]:not(:has(> .icon))')) node.prepend(icon(node.dataset.icon));
   for (const node of document.querySelectorAll('button[data-icon][title]')) enableTooltip(node);
-  initTooltips();
+  bindTooltips();
   $('commands').onclick = () => openPalette();
   $('command-center').onclick = () => openPalette();
   $('island').onclick = revealIsland;
@@ -2045,7 +2057,7 @@ function initChrome() {
   for (const menu of [launcher, $('tab-menu'), $('widget-menu'), spaceMenu, $('widget-bar-menu'), projectMenu, $('project-options'), $('space-tab-menu'), $('header-menu')]) {
     menu.onkeydown = event => {
       const rows = [...menu.querySelectorAll('button:not(:disabled)')];
-      const index = rows.indexOf(document.activeElement);
+      const index = rows.indexOf(focusedElement());
       let next;
       if (event.key === 'ArrowDown') next = (index + 1) % rows.length;
       else if (event.key === 'ArrowUp') next = (index - 1 + rows.length) % rows.length;
@@ -2063,11 +2075,11 @@ function initChrome() {
     };
     let opener;
     menu.addEventListener('beforetoggle', event => {
-      if (event.newState === 'open') opener = menu.contains(document.activeElement) ? opener : document.activeElement;
+      if (event.newState === 'open') opener = menu.contains(focusedElement()) ? opener : focusedElement();
     });
     menu.addEventListener('toggle', event => {
       if (event.newState !== 'closed') return;
-      const focus = document.activeElement;
+      const focus = focusedElement();
       if ((!focus || focus === document.body || menu.contains(focus)) && opener?.isConnected) opener.focus({ preventScroll: true });
       opener = undefined;
     });

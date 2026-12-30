@@ -435,7 +435,7 @@ function gitBranchPopup(host) {
 
   submenu.addEventListener('keydown', event => {
     const items = [...submenu.querySelectorAll('button:not(:disabled)')];
-    const index = items.indexOf(document.activeElement);
+    const index = items.indexOf(focusedElement());
     const next = { ArrowDown: (index + 1) % items.length, ArrowUp: (index - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
     if (event.key === 'ArrowLeft') { event.preventDefault(); submenu.hidePopover(); search.focus(); return; }
     if (next === undefined) return;
@@ -519,7 +519,7 @@ function gitBranchPopup(host) {
     ticket++;
     anchor.setAttribute('aria-expanded', 'false');
     if (!pane.isConnected) return;
-    if (document.activeElement === document.body || popup.contains(document.activeElement)) anchor.focus();
+    if (nothingFocused() || popup.contains(focusedElement())) anchor.focus();
   });
 
   // Forms and the comparison replace the list inside the popup; Escape or Cancel goes back.

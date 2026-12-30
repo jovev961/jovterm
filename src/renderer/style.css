@@ -2808,6 +2808,17 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
   .loadout-chip.loadout-chip { border: 1px solid ButtonText; }
 }
 
+/* A tab in a window of its own (detached.js): a title bar over the tab's blocks. */
+.tab-window-bar { align-items: center; gap: var(--s2); padding-left: var(--s3); color: var(--fg); }
+:root[data-platform="darwin"] .tab-window-bar { padding-left: 82px; }
+.tab-window-bar > .icon { flex: none; color: var(--accent); }
+.tab-window-bar strong { overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.tab-window-bar button { flex: none; display: inline-flex; align-items: center; gap: var(--s2); margin-right: var(--s2); white-space: nowrap; }
+.tab-window { display: flex; flex: 1; min-width: 0; min-height: 0; background: var(--chrome); }
+.tab-window .page { padding-right: var(--gap); }
+.tab-label[data-detached] [role="tab"] { color: var(--muted); }
+.tab-away { width: 12px; height: 12px; }
+
 /* Command cards (docs/plans/UI-PLAN.md, slice 11): an overlay on the terminal's rows, drawn by
    terminal-cards.js. At Off and in forced colours it is not shown and the short command marks stay. The
    colours come from the terminal's own scheme, set on the layer. Only its buttons take the pointer. */

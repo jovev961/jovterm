@@ -1319,7 +1319,7 @@ function initializeDocker({ tab, pane, record, signal }) {
       endRun(ended);
       if (!signal.aborted) {
         setPulling(undefined);
-        if (pullOpen && document.activeElement === document.body) pullInput.focus();
+        if (pullOpen && nothingFocused()) pullInput.focus();
       }
     }
   }

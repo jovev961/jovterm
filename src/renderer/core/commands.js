@@ -324,7 +324,7 @@ function initCommands() {
   $('saved-command-host').onchange = () => {
     commandContainersRead = false;
     showCommandHost();
-    if (document.activeElement === $('saved-command-container')) suggestCommandContainers();
+    if (focusedElement() === $('saved-command-container')) suggestCommandContainers();
   };
   for (const shell of containerShells) $('saved-command-container-shell').add(new Option(shell, shell));
   $('saved-command-container').oninput = () => showCommandHost();

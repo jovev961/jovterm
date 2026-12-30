@@ -157,12 +157,13 @@ function startHints(term, session) {
   const rendered = term.onRender(state.draw);
   const resized = term.onResize(close);
   layer.addEventListener('focusout', close);
-  window.addEventListener('pointerdown', close, true);
+  const view = windowOf(layer);
+  view.addEventListener('pointerdown', close, true);
   state.release = () => {
     rendered.dispose();
     resized.dispose();
     layer.removeEventListener('focusout', close);
-    window.removeEventListener('pointerdown', close, true);
+    view.removeEventListener('pointerdown', close, true);
   };
   state.draw();
   layer.focus({ preventScroll: true });
@@ -174,7 +175,7 @@ function endHints(term) {
   if (!state || (term && state.term !== term)) return;
   openHints = undefined;
   state.release();
-  const focused = document.activeElement === state.layer;
+  const focused = focusedElement() === state.layer;
   state.layer.remove();
   if (focused && !term) state.term.focus();
 }

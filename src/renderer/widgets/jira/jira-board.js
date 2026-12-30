@@ -65,7 +65,7 @@ function jiraBoard(handlers) {
     state = { ...state, ...next };
     columns = jiraColumns(state.items, state.statuses);
     if (!focusKey || !state.items.some(item => item.key === focusKey)) focusKey = state.selected || columns.find(column => column.items.length)?.items[0]?.key;
-    const hadFocus = element.contains(document.activeElement);
+    const hadFocus = element.contains(focusedElement());
     const scrolls = new Map([...lanes.querySelectorAll('.jira-column')].map(node => [node.dataset.status, node.querySelector('.jira-column-cards').scrollTop]));
     const nodes = columns.map(column => {
       const lane = uiElement('section', 'jira-column');

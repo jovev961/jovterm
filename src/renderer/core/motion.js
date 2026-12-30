@@ -378,7 +378,7 @@ function morphLayout(tab, change) {
   morphing = true;
   let result;
   try { result = change(); } finally { morphing = false; }
-  if (!tabs.includes(tab) || tab !== active || tab.page.hidden) return result;
+  if (!workspaceOf(tab) || tab !== active || tab.page.hidden) return result;
   const [duration, token] = morphTiming[settings.effects] || morphTiming.full;
   const easing = getComputedStyle(document.documentElement).getPropertyValue(token).trim() || 'ease-out';
   const panes = [...tab.page.querySelectorAll('.pane')].filter(pane => workspaceWidgets.get(pane)?.record.type !== 'browser');

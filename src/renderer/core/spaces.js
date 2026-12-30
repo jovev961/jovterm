@@ -46,7 +46,7 @@ function captureTabs(list, current) {
 
 function captureSpace(item) {
   if (item.pending) return item.pending;
-  return item === space ? captureTabs(tabs, active) : captureTabs(item.tabs, item.activeTab);
+  return item === space ? captureTabs(tabs, mainTab) : captureTabs(item.tabs, item.activeTab);
 }
 
 function saveSession() {
@@ -87,12 +87,13 @@ function appendLayout(entry, deferRemote = false) {
 
 function parkSpace() {
   if (!space) return;
-  const previous = active;
+  const previous = mainTab;
   space.tabs = [...tabs];
   space.activeTab = previous;
-  active = undefined;
+  active = mainTab = undefined;
   for (const tab of space.tabs) {
-    tab.page.hidden = true;
+    // A tab in its own window stays in sight.
+    if (!tab.window) tab.page.hidden = true;
     tab.label.parentElement.hidden = true;
   }
   if (previous) syncWidgets(previous);
@@ -102,7 +103,7 @@ function parkSpace() {
 // `first` opens the first tab of a workspace that has none.
 function enterSpace(target, first = () => newTab(), focus = true) {
   if (target === space) {
-    if (focus && active?.current) focusPane(active, active.current);
+    if (focus && mainTab?.current) activate(mainTab);
     return;
   }
   parkSpace();
@@ -120,8 +121,9 @@ function enterSpace(target, first = () => newTab(), focus = true) {
       report('This workspace could not be restored. ' + error.message);
     }
   }
-  if (!tabs.length) (first || (() => newTab()))();
-  else if (!active) activate(tabs.includes(target.activeTab) ? target.activeTab : tabs[0], focus);
+  const shown = tabs.filter(tab => !tab.window);
+  if (!shown.length) (first || (() => newTab()))();
+  else if (!mainTab) activate(shown.includes(target.activeTab) ? target.activeTab : shown[0], focus);
   refreshSpaceSwitch();
   renderWidgetBar();
   layoutChanged();
