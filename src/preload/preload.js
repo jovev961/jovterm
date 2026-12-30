@@ -10,9 +10,24 @@ contextBridge.exposeInMainWorld('jov', {
     ipcRenderer.on('window:fullscreen', listener);
     return () => ipcRenderer.removeListener('window:fullscreen', listener);
   },
+  // The main window was minimized or restored while a tab has its own window.
+  onWindowMinimized: callback => {
+    const listener = (_, value) => callback(value === true);
+    ipcRenderer.on('window:minimized', listener);
+    return () => ipcRenderer.removeListener('window:minimized', listener);
+  },
   start: (id, options) => ipcRenderer.invoke('term:start', id, options),
   // The versions a project's files ask for and those installed here (the Loadout sheet), and what a terminal got.
   toolchains: (directory, fresh) => ipcRenderer.invoke('toolchains:inspect', directory, fresh),
+  projectStarts: (directory, posix) => ipcRenderer.invoke('projects:starts', directory, posix),
+  toolchainDownload: (tool, text) => ipcRenderer.invoke('toolchains:download', tool, text),
+  toolchainCancel: () => ipcRenderer.invoke('toolchains:cancel'),
+  toolchainRemove: (tool, key) => ipcRenderer.invoke('toolchains:remove', tool, key),
+  onToolchainProgress: callback => {
+    const listener = (_, state) => callback(state);
+    ipcRenderer.on('toolchains:progress', listener);
+    return () => ipcRenderer.removeListener('toolchains:progress', listener);
+  },
   onTerminalProject: callback => {
     const listener = (_, id, tools) => callback(id, tools);
     ipcRenderer.on('term:project', listener);

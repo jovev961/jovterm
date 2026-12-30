@@ -50,13 +50,23 @@ function watchTabPills() {
   queueTabPills();
 }
 
-// Run light. `state` is 'running', 'ok', 'fail' or nothing. An ending shows for a moment, then clears.
+// Run light. `state` is 'running', 'live' (setRunLive), 'ok', 'fail' or nothing. An ending shows for a moment, then clears.
 // `info` names the run: `label` (the command) when it starts, and when it ends `exit` (the code, if known) or
 // `outcome` (other words than "passed" or "failed", such as "stopped on conflicts").
 const runEndings = new WeakMap();
 function setRunState(tab, pane, state, info = {}) {
   paintRun(tab, pane, state);
   trackRun(pane, tab, pane, state, info);
+}
+
+// The app a block's command started is ready: the light settles into the live state until the command ends.
+// `info` has the app's `label` and how long it `took`, in words.
+function setRunLive(tab, pane, info) {
+  const entry = runs.get(pane);
+  if (!entry || pane.dataset.run !== 'running') return;
+  entry.live = info;
+  paintRun(tab, pane, 'live');
+  paintIsland();
 }
 
 // A job a block runs beside its other work: a Git push, an image pull. A block can have several at once, so
@@ -101,7 +111,9 @@ function refreshTabRun(tab, ended) {
   if (tab === active) seenTabToasts(tab);
   if (tab.page.querySelector('.pane[data-run="running"]')) item.dataset.run = 'running';
   else if (ended === 'fail' && tab !== active) item.dataset.run = 'fail';
-  else if (item.dataset.run !== 'fail' || tab === active) delete item.dataset.run;
+  else if (item.dataset.run === 'fail' && tab !== active) return;
+  else if (tab.page.querySelector('.pane[data-run="live"]')) item.dataset.run = 'live';
+  else delete item.dataset.run;
 }
 
 // Activity island: one pill in the title bar names the command or job running anywhere, where it runs and how many
@@ -137,11 +149,14 @@ function runEnding(state, { exit, outcome }) {
   return outcome || (state === 'ok' ? 'passed' : 'failed' + (exit !== undefined ? ' · exit ' + exit : ''));
 }
 
-// The run to name: the newest that has passed its first second.
+// The run to name: the newest that has passed its first second. An app that is live gives way to other work.
 function islandRun() {
   const now = performance.now();
   let shown;
-  for (const entry of runs.values()) if (now - entry.since >= islandDelay && entry.pane.isConnected && (!shown || entry.since > shown.since)) shown = entry;
+  for (const entry of runs.values()) {
+    if (now - entry.since < islandDelay || !entry.pane.isConnected) continue;
+    if (!shown || (entry.live ? shown.live && entry.since > shown.since : shown.live || entry.since > shown.since)) shown = entry;
+  }
   return shown;
 }
 
@@ -167,19 +182,24 @@ function paintIsland(ending) {
     return;
   }
   const others = [...runs.values()].filter(entry => entry !== shown && entry.pane.isConnected).length;
-  const state = shown.state || 'running';
-  const detail = state === 'running' ? runPlace(shown.tab) + (others ? ' · +' + others : '')
+  const state = shown.state || (shown.live ? 'live' : 'running');
+  const more = others ? ' · +' + others : '';
+  const detail = state === 'live' ? shown.live.took + more : state === 'running' ? runPlace(shown.tab) + more
     : shown.ending + ' · ' + formatDuration(shown.duration);
-  const mark = state === 'running' ? document.createElement('span') : icon(state === 'ok' ? 'check' : 'cross');
+  const mark = state === 'running' || state === 'live' ? document.createElement('span') : icon(state === 'ok' ? 'check' : 'cross');
   if (state === 'running') mark.className = 'island-spinner';
+  if (state === 'live') {
+    mark.className = 'island-live';
+    mark.textContent = 'Live';
+  }
   const name = document.createElement('b');
-  name.textContent = shown.label;
+  name.textContent = state === 'live' ? shown.live.label : shown.label;
   const place = document.createElement('span');
   place.textContent = detail;
   node.replaceChildren(mark, name, place);
   node.dataset.state = state;
   node.hidden = false;
-  node.setAttribute('aria-label', shown.label + ', ' + (state === 'running' ? 'running in ' + runPlace(shown.tab) + (others ? ', and ' + others + ' more' : '') : detail) + '. Show it.');
+  node.setAttribute('aria-label', name.textContent + ', ' + (state === 'live' ? 'live after ' + shown.live.took + ' in ' + runPlace(shown.tab) + (others ? ', and ' + others + ' more' : '') : state === 'running' ? 'running in ' + runPlace(shown.tab) + (others ? ', and ' + others + ' more' : '') : detail) + '. Show it.');
   if (ending) islandTimer = setTimeout(() => paintIsland(), islandEnding);
 }
 
@@ -378,7 +398,7 @@ function morphLayout(tab, change) {
   morphing = true;
   let result;
   try { result = change(); } finally { morphing = false; }
-  if (!tabs.includes(tab) || tab !== active || tab.page.hidden) return result;
+  if (!workspaceOf(tab) || tab !== active || tab.page.hidden) return result;
   const [duration, token] = morphTiming[settings.effects] || morphTiming.full;
   const easing = getComputedStyle(document.documentElement).getPropertyValue(token).trim() || 'ease-out';
   const panes = [...tab.page.querySelectorAll('.pane')].filter(pane => workspaceWidgets.get(pane)?.record.type !== 'browser');
@@ -403,4 +423,4 @@ function morphLayout(tab, change) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, placeTabPills, morphFrame, dockScale, setRunState, startRun, glideRow };
+if (typeof module !== 'undefined') module.exports = { effectLevels, effectLevel, placeTabPills, morphFrame, dockScale, setRunState, setRunLive, startRun, glideRow };

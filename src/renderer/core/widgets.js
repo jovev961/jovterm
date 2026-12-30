@@ -129,7 +129,7 @@ function mountWidget(pane, record, environment) {
 
 function syncWidgets(tab, prepare = false) {
   for (const pane of tab.page.querySelectorAll('.pane')) {
-    const visible = tab === active && !document.hidden && (!tab.maximized || pane === tab.maximized);
+    const visible = tabShown(tab) && (!tab.maximized || pane === tab.maximized);
     workspaceWidgets.get(pane)?.update(visible, visible && pane === tab.current, prepare && (!tab.maximized || pane === tab.maximized));
   }
 }

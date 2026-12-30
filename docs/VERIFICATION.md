@@ -1,5 +1,43 @@
 # JovTerm verification
 
+## Start App (2026-12-30)
+
+Issue #145. A project's own start commands in its menu and the palette.
+
+- `npm run check`, `npm test` on Windows 11, and new `tests/app-starts.test.cjs`: package managers, Maven and Gradle with and without wrappers for both kinds of shell, modules, Docker Compose, names that try to add words to a command, and broken files.
+- `npm run verify:start` (new; passed on Windows 11) in the running app: the menu, a web app through the real npm in its own tab with the project's variables, the live state, a second app, choosing a running one again, starting a stopped one again, a project without a start command, and the saved session. The web app and the Maven wrapper are scripts that print the frameworks' lines. Captures, looked at: `screenshots/ui/start-app-menu-dark.png`, `-light`, `-midnight`, `start-app-live-dark.png`.
+- Looking at the captures showed a tooltip over the menu's second row; it was removed and the harness checks for it.
+- Not checked: a real Spring Boot project, macOS and Linux in the running app. No benchmark was run.
+
+## Download a missing Java or Node (2026-12-30)
+
+Issue #109, from the Loadout sheet.
+
+- `npm run check`, `npm test` on Windows 11, and new `tests/toolchain-downloads.test.cjs` with a scripted network and the system's `tar`: which build fits, systems without a build, a wrong checksum, wrong sizes, a redirect to another host, to plain HTTP and to another port, archives with paths or links out of their folder, another version, Cancel, one at a time, a version in use, and that every refusal leaves nothing behind. The test with links is skipped on Windows, where making them needs a permission; it runs on Ubuntu in CI.
+- `npm run verify:downloads` (new; passed on Windows 11) in the running app with scripted sites: the question and No, progress, Cancel, a damaged file and Try Again, Node with the sheet closed, a new terminal with both, Remove refused and done. Captures, looked at: `screenshots/ui/download-offer-*.png`, `download-progress-*.png`, `download-failed-dark.png`, `download-ready-dark.png`.
+- `npm run verify:downloads -- --real` on Windows 11 x64: the real Temurin 17 and Node 22 were downloaded, and `java -version`, `node --version` and `npm --version` ran in a new terminal of the project.
+- `npm run verify:loadout` passed.
+- Not checked: real downloads on macOS, Linux and ARM, and a network with a proxy. No benchmark was run.
+
+## App started notice (2026-12-30)
+
+Issue #110. An app started in a terminal tells when it is ready and shows as live until it stops.
+
+- `npm run check`, `npm test` on Windows 11, and new `tests/terminal-ready.test.cjs`: 15 samples of startup lines, each whole and cut into pieces of 1, 7 and 64 characters; old logs, builds and similar sentences that must not count; log viewers; the output limit; addresses. The samples follow each framework's format and were written by hand.
+- `npm run verify:ready` (new; passed on Windows 11): one notice from a background tab, the live block, tab and island, the end with Ctrl+C, a printed log, a saved command, a scripted SSH shell without prompt reports, and the setting. The apps are scripts that print the frameworks' lines.
+- The same harness with real projects (`--project`): Vite 5 and Next.js 14 were each told once with their address.
+- `npm run verify:attention` passed. Captures, looked at: `screenshots/ui/ready-block-dark.png`, `-light`, `-midnight`, `ready-tab-*.png`, `ready-settings-dark.png`.
+- Not checked: a real Spring Boot app or the other frameworks, a real SSH host, macOS and Linux. No benchmark was run.
+
+## Tabs in their own window (2026-12-30)
+
+Issue #142. A tab dropped outside the window, or moved from its menu, gets a window of its own with its shells still running.
+
+- `npm run check`, the unit tests on Windows 11, and new `tests/tab-windows.test.cjs` (which windows may open, their place on the display, which drops count).
+- `npm run verify:tab-windows` (new; passed on Windows 11) in the running app: a drop inside, one without a position and one outside the window; a shell variable that survives the move there and back; real key events, resizing, Split right, the palette, find, a block menu, a message and a tooltip in the second window; no bridge there; the main window beside it and minimized, with timers at full pace; File Viewer kept in the main window; switching workspaces, closing the window, Return, the only tab, closing the tab, the saved session, and closing the main window. Captures, looked at: `screenshots/ui/tab-window-dark.png`, `-light`, `-midnight`, `tab-window-palette.png` and `tab-window-main.png`.
+- `npm run verify:terminal`, `verify:loadout`, `verify:shortcuts` and `verify:git` passed after the change.
+- Not checked: dragging by hand (the harness sends the event that ends a drag), two monitors with different scaling, blocks other than terminals in the second window, and macOS and Linux. On Wayland a drop may report no position; the menu works there. No benchmark was run.
+
 ## Project environments (2026-12-30)
 
 Issue #108. A terminal in a project's folder gets that project's Java, Node, Maven and Gradle; the Loadout sheet chooses them.

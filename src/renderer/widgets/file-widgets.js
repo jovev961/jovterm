@@ -1679,7 +1679,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
       if (signal.aborted || host) return;
       host = createFileEditorHost({ pane, onChange: edited, onView: drawAnnotation });
       // The loading state may hold the focus and is about to hide.
-      const held = empty.element.contains(document.activeElement);
+      const held = empty.element.contains(focusedElement());
       render();
       if (held) focusDocument();
     }, error => {
@@ -1777,7 +1777,7 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     if (target === doc) {
       dropBlame();
       // The loading state may hold the focus and is about to hide.
-      const held = empty.element.contains(document.activeElement);
+      const held = empty.element.contains(focusedElement());
       render();
       if (held && !(isText() && !host)) focusDocument();
     }
@@ -1826,8 +1826,8 @@ function initializeFileViewer({ tab, pane, record, initialData, signal }) {
     if (target.dirty || target.saving) selectFile(target);
     if (target.saving || target.dirty && !await confirmFileClose()) return;
     if (target.closed || target.saving || signal.aborted) return;
-    const held = strip.element.contains(document.activeElement);
-    const inside = content.contains(document.activeElement);
+    const held = strip.element.contains(focusedElement());
+    const inside = content.contains(focusedElement());
     target.closed = true;
     const index = docs.indexOf(target);
     const next = target === doc ? fileAfterClose(docs, index) : doc;

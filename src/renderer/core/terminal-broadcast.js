@@ -205,7 +205,7 @@ function initBroadcast() {
     const tab = broadcastTab;
     const ids = chosenBroadcastIds();
     $('broadcast-dialog').close();
-    if (tab && tabs.includes(tab)) setBroadcast(tab, ids);
+    if (tab && workspaceOf(tab)) setBroadcast(tab, ids);
     if (tab?.current) terminals.get(tab.current.dataset.id)?.term.focus();
   };
   $('broadcast-stop').onclick = () => {

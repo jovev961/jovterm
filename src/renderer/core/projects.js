@@ -72,6 +72,7 @@ function projectOptions(project, x, y, source) {
   rows.push(
     actionRow('terminal', 'Open Terminal', () => openProject(project, 'terminal')),
     actionRow('folder', 'Open File Explorer', () => openProject(project, 'explorer')),
+    actionRow('run', 'Start App…', () => openStartMenu(project, x, y), 'Its own start commands'),
     actionRow('claude', 'New Claude Session…', () => openClaudeDialog('project:' + project.id)),
     ...bookmarks.filter(entry => entry.project === project.id).map(entry => actionRow('link', 'Open ' + entry.name, () => openBookmark(entry), entry.url)),
     ...savedCommands.filter(entry => entry.project === project.id).map(entry => actionRow(entry.icon, 'Run ' + entry.name, () => {

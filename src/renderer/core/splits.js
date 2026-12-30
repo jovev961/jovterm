@@ -367,7 +367,7 @@ function makeSplit(orientation, initialRatio = 50) {
     if (!press.resize) {
       if (Math.abs(vertical ? event.clientY - press.y : event.clientX - press.x) < 2) return;
       const { offset, at, whole } = press;
-      const focused = document.activeElement === divider;
+      const focused = focusedElement() === divider;
       const target = mountPiece(linePiece(readLayout(split), at, whole));
       endHover();
       press = undefined;

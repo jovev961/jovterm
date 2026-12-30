@@ -411,7 +411,7 @@ function jiraLightbox(host, { item, images, index, previews, open, onClose }) {
   const close = toolButton('close', 'Close (Esc)', () => done());
   bar.append(title, counter, previous, next, size, browser, close);
   overlay.append(bar, stage);
-  const returnFocus = document.activeElement;
+  const returnFocus = focusedElement();
   host.append(overlay);
 
   function toggleFit() {

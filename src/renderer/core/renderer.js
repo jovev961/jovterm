@@ -1,4 +1,5 @@
-const $ = id => document.getElementById(id);
+// Menus and sheets move to a tab's own window while they are used there (detached.js).
+const $ = id => document.getElementById(id) || borrowedById(id);
 const tabs = [];
 const terminals = new Map();
 let active;
@@ -10,7 +11,7 @@ const defaults = {
   newTab: 'shell', showRail: true, widgetLabels: true, showStatus: false, showCwd: true, showGrid: true, accent: '', effects: 'full', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
   editorIntelligence: false, editorMinimap: false,
-  notifyDesktop: true, notifyBell: true, longCommand: 10,
+  notifyDesktop: true, notifyBell: true, longCommand: 10, notifyReady: true,
   restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
 };
 let saved;
@@ -51,6 +52,7 @@ settings.editorMinimap = settings.editorMinimap === true;
 settings.browserBlock = settings.browserBlock === true;
 settings.notifyDesktop = settings.notifyDesktop !== false;
 settings.notifyBell = settings.notifyBell !== false;
+settings.notifyReady = settings.notifyReady !== false;
 if (![0, 10, 30, 60, 300].includes(settings.longCommand)) settings.longCommand = defaults.longCommand;
 // Rotation is kept per background file, for images and videos saved sideways.
 settings.mediaRotation = Object.fromEntries(Object.entries(settings.mediaRotation && typeof settings.mediaRotation === 'object' ? settings.mediaRotation : {})
@@ -334,10 +336,23 @@ function focusPane(tab, pane, focus = true) {
 }
 
 function activate(tab, focus = true) {
-  const previous = active;
+  // A tab in its own window comes to the front there; the main window keeps showing its tab.
+  if (tab.window) {
+    setFront(tab.window, tab);
+    if (focus) tab.window.focus();
+    refreshTabRun(tab);
+    if (focus) focusPane(tab, tab.current);
+    return;
+  }
+  const previous = mainTab;
+  mainTab = tab;
+  if (frontWindow !== window) {
+    setFront(window, tab);
+    if (focus) window.focus();
+  }
   active = tab;
   for (const candidate of tabs) {
-    candidate.page.hidden = candidate !== tab;
+    if (!candidate.window) candidate.page.hidden = candidate !== tab;
     candidate.label.setAttribute('aria-selected', String(candidate === tab));
     candidate.label.tabIndex = candidate === tab ? 0 : -1;
   }
@@ -365,7 +380,7 @@ async function closePane(tab, pane) {
   if (!pane) return;
   if (pane.parentElement === tab.page) return closeTab(tab);
   if (dirtyFilePanes.has(pane) && !await confirmFileClose()) return;
-  if (!tabs.includes(tab) || !tab.page.contains(pane)) return;
+  if (!workspaceOf(tab) || !tab.page.contains(pane)) return;
   if (draggedWidget === pane) draggedWidget = undefined;
   morphLayout(tab, () => {
     if (tab.maximized === pane) setMaximized(tab);
@@ -397,18 +412,27 @@ function disposeTab(tab) {
     if (draggedWidget === pane) draggedWidget = undefined;
     workspaceWidgets.get(pane)?.dispose();
   }
+  const view = tab.window;
+  if (view) {
+    releaseWindow(tab, view);
+    view.close();
+  }
   tab.page.remove();
   tab.label.parentElement.remove();
 }
 
 async function closeTab(tab) {
   if ([...tab.page.querySelectorAll('.pane')].some(pane => dirtyFilePanes.has(pane)) && !await confirmFileClose()) return;
-  if (!tabs.includes(tab)) return;
-  const index = tabs.indexOf(tab);
-  tabs.splice(index, 1);
+  const home = workspaceOf(tab);
+  if (!home) return;
+  // A tab in its own window may belong to a workspace that is not shown now.
+  const list = home === space ? tabs : home.tabs;
+  const index = list.indexOf(tab);
+  list.splice(index, 1);
   disposeTab(tab);
-  if (tab === active) {
-    if (tabs.length) activate(tabs[Math.min(index, tabs.length - 1)]);
+  if (tab === mainTab) {
+    const next = tabs.slice(index).find(item => !item.window) || tabs.findLast(item => !item.window);
+    if (next) activate(next);
     else newTab();
   }
   renderAttention();
@@ -550,6 +574,7 @@ let notificationTimer;
 // Errors show in the danger colour; `info` shows a confirmation, such as a finished download.
 function report(error, info = false) {
   const status = $('status');
+  borrow(status);
   status.hidden = false;
   status.toggleAttribute('data-info', info);
   status.textContent = error.message || String(error);
@@ -679,6 +704,12 @@ function terminalContext(config) {
 }
 
 function addWidget(tab, record, orientation, mount, initialData) {
+  // Browser and File Viewer blocks open in the main window.
+  if (tab.window && !mount && Object.hasOwn(mainWindowBlocks, record.type)) {
+    if (!mainTab) return undefined;
+    tab = mainTab;
+    activate(tab);
+  }
   const definition = widgetRegistry.get(record.type);
   const heading = definition?.version === record.version ? definition.heading(record.config) : [record.type, 'stack'];
   const pane = paneFrame(tab, ...heading);
@@ -703,7 +734,7 @@ function launchWidget(type) {
 
 // Files can request a preview in their own tab. There is no generic IPC or shell command.
 function dispatchWidgetCommand(source, tab, command, payload) {
-  if (!['explorer', 'git', 'preview'].includes(source) || !tabs.includes(tab)) return;
+  if (!['explorer', 'git', 'preview'].includes(source) || !workspaceOf(tab)) return;
   if (command === 'preview.open' && payload && typeof payload.name === 'string') {
     if (payload.block) showPreview(tab, payload, payload);
     else openInViewer(tab, payload, payload);
@@ -723,7 +754,7 @@ function explorerRecord(config) {
 
 // Puts a new widget where `pane` is, then disposes the old one. Explorer uses it to switch connection.
 function replaceWidget(tab, pane, record, initialData) {
-  if (!tabs.includes(tab) || !tab.page.contains(pane)) return;
+  if (!workspaceOf(tab) || !tab.page.contains(pane)) return;
   if (tab.maximized === pane) setMaximized(tab);
   const next = addWidget(tab, record, undefined, created => {
     created.style.cssText = pane.style.cssText;
@@ -954,8 +985,25 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
   // Where the prompt ends: the cursor at the first input after a prompt, which arrives before the shell
   // echoes it. Text right of the cursor at Enter (a right-side prompt, as zsh themes draw) is not the command.
   let promptEnd;
+  // Tells when an app the command started is ready (terminal-ready.js).
+  let prompted = false;
+  session.ready = createReadyWatch(info => {
+    if (signal.aborted || !settings.notifyReady) return;
+    const name = info.name || (program ? options.name : commandText) || info.app;
+    const took = formatDuration(info.elapsed);
+    setRunLive(tab, pane, { label: name, took });
+    raiseAttention(tab, pane, 'ready', name + ' started after ' + took + (info.address ? ' · ' + info.address : ''));
+  });
+  const watchReady = (text, still) => { if (settings.notifyReady) session.ready.start(text, still); };
+  const cursorRow = () => {
+    const buffer = term.buffer.active;
+    // Up to the cursor and not trimmed, so the space after a prompt is kept.
+    return buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX) || '';
+  };
   // `exit` comes from the shell's command mark (OSC 133;D) when it reports one.
   function promptShown(exit) {
+    prompted = true;
+    session.ready.stop();
     const elapsed = commandStarted === undefined ? 0 : performance.now() - commandStarted;
     // The run light ends green or red when the shell reported an exit code, and just goes out when it did not.
     // It goes first, so an in-app toast of a failure can stand in for the Windows notification below.
@@ -986,6 +1034,12 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       guess = (entered + typed).trim();
     }
     if (!enter) return;
+    // Without prompt reports, as over SSH, the prompt's return on the cursor's row is the end of the command.
+    if (!prompted && session.shell && term.buffer.active.type === 'normal') {
+      const read = readyPrompt(cursorRow() + typed);
+      commandText = read ? read.command.slice(0, 80) : '';
+      if (read) watchReady(read.command, () => !cursorRow().startsWith(read.prompt));
+    }
     // With command marks, the shell's own prompt mark (B) says where the command starts; the guess is
     // used when the prompt has no B, as some prompt themes drop it.
     const marked = session.marks.active ? session.marks.enter(typed, guess) : undefined;
@@ -995,7 +1049,9 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     atPrompt = false;
     promptEnd = undefined;
     commandStarted = commandText ? performance.now() : undefined;
-    if (commandStarted !== undefined) setRunState(tab, pane, 'running', { label: commandText });
+    if (commandStarted === undefined) return;
+    setRunState(tab, pane, 'running', { label: commandText });
+    watchReady(full);
   });
   term.parser.registerOscHandler(7, value => {
     try {
@@ -1083,6 +1139,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     session.projectId = project && projectAt(session.directory).id;
     session.loadout = undefined;
     paintLoadoutChip(session);
+    if (command) watchReady(command);
     started = window.jov.start(id, { profile, command, claude: claudeStart, project, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
       container: container && { id: container.id, shell: container.shell, ...(container.context ? { context: container.context } : {}) } }).then(directory => {
       if (signal.aborted) return;
@@ -1092,6 +1149,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       if (command && session.state === 'running') setRunState(tab, pane, 'running', { label: options.name });
       describe();
     }).catch(error => {
+      session.ready.stop();
       if (terminals.has(id)) {
         session.state = 'Failed';
         setRunState(tab, pane, program ? 'fail' : undefined);
@@ -1119,6 +1177,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     if (activeSession() === session) $('grid-status').textContent = cols + ' × ' + rows;
   });
   session.onExit = code => {
+    session.ready.stop();
     const stopped = performance.now() - interrupted < 10000;
     session.state = !program ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
     commandStarted = undefined;
@@ -1160,6 +1219,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       terminals.delete(id);
       leaveBroadcast(tab, id);
       observer.disconnect();
+      session.ready.stop();
       session.cards.dispose();
       session.marks.dispose();
       endHints(term);
@@ -1259,9 +1319,9 @@ async function openTerminalPath(tab, session, id, link, row, event) {
     }
     const request = { path: link.path, base: session.marks.directoryAt(row) || session.directory };
     const found = await window.jov.inspectTerminalPath(id, request);
-    if (!found || !tabs.includes(tab) || session.signal.aborted) return;
+    if (!found || !workspaceOf(tab) || session.signal.aborted) return;
     const open = () => window.jov.openTerminalPath(id, request).then(result => {
-      if (!result || !tabs.includes(tab)) return;
+      if (!result || !workspaceOf(tab)) return;
       if (result.kind === 'folder') addWidget(tab, explorerRecord({ directory: result.path }));
       else openInViewer(tab, result.file, {}, { line: link.line, column: link.column });
     }).catch(fail);
@@ -1302,7 +1362,7 @@ async function openContainerPath(tab, session, link, x, y) {
     if (!service.connected) await service.connect();
     kind = (await service.fsInspect(link.path)).kind;
   } finally { look.abort(); }
-  if (!tabs.includes(tab) || session.signal.aborted) return;
+  if (!workspaceOf(tab) || session.signal.aborted) return;
   const name = link.path.split('/').filter(Boolean).at(-1) || link.path;
   const open = kind === 'folder'
     ? actionRow('folder', 'Open in JovTerm', () => addWidget(tab, explorerRecord({ directory: link.path, ...place }), undefined, undefined, { connect: true }))
@@ -1360,7 +1420,7 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
   const remote = options.remote || first?.config?.remote || first?.remote;
   const launchpad = first?.type === 'launchpad';
   const tab = {
-    page, remote, symbol: launchpad ? 'plus' : first?.type === 'claude' ? 'claude' : remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
+    page, remote, symbol: launchpad ? 'plus' : first?.type === 'claude' ? 'claude' : options.widget ? options.widget.config.icon : remote ? 'remote' : profile, renamed: restored?.renamed ?? Boolean(title),
     title: title || (launchpad ? 'New tab' : remote?.name || profileNames[profile] || 'Terminal'),
   };
   const group = document.createElement('div');
@@ -1395,7 +1455,9 @@ function addTab(options = {}, layout, title, restored, activateNow = true) {
     if (activateNow) activate(tab);
   } else {
     activate(tab);
-    addTerminal(tab, undefined, { ...options, directory });
+    // A command the user just chose starts at once; one from a layout waits (commands.js).
+    if (options.widget) addWidget(tab, options.widget, undefined, undefined, { run: true });
+    else addTerminal(tab, undefined, { ...options, directory });
   }
   return tab;
 }
@@ -1442,17 +1504,18 @@ function showFind() {
     active.current.dispatchEvent(new CustomEvent('browser-command', { detail: 'find' }));
     return;
   }
+  borrow($('find-bar'));
   $('find-bar').hidden = false;
   $('query').focus();
   $('query').select();
   find(true, true);
 }
 
-function hideFind() {
+function hideFind(focus = true) {
   $('find-bar').hidden = true;
   searchSession?.search?.clearDecorations();
   searchSession = undefined;
-  focusPane(active, active.current);
+  if (focus) focusPane(active, active.current);
 }
 
 function movePane(direction) {
@@ -1701,7 +1764,11 @@ for (const control of document.querySelectorAll('[data-dismiss]')) {
   control.onclick = () => $(control.dataset.dismiss).close();
 }
 
-window.jov.onData((id, data) => terminals.get(id)?.term.write(data));
+window.jov.onData((id, data) => {
+  const session = terminals.get(id);
+  session?.ready.feed(data);
+  session?.term.write(data);
+});
 window.jov.onExit((id, code) => terminals.get(id)?.onExit(code));
 fillProfileSelect($('profile'));
 $('font-family').replaceChildren(...platformFonts.map(name => new Option(name, name)));
@@ -1719,7 +1786,7 @@ for (const [id, key] of Object.entries({
 })) {
   $(id).onchange = () => updateChromeSetting(key, $(id).checked);
 }
-for (const [id, key] of [['notify-desktop', 'notifyDesktop'], ['notify-bell', 'notifyBell']]) {
+for (const [id, key] of [['notify-desktop', 'notifyDesktop'], ['notify-bell', 'notifyBell'], ['notify-ready', 'notifyReady']]) {
   $(id).checked = settings[key];
   $(id).onchange = () => { settings[key] = $(id).checked; saveSettings(); };
 }
@@ -1902,7 +1969,7 @@ function pruneBackgrounds() {
 $('rename-form').onsubmit = event => {
   event.preventDefault();
   const name = $('tab-name').value.trim();
-  if (!name || !tabs.includes(renameTarget)) return;
+  if (!name || !workspaceOf(renameTarget)) return;
   setTabTitle(renameTarget, name);
   renameTarget.renamed = true;
   $('rename-dialog').close();
@@ -1914,6 +1981,10 @@ function setTabTitle(tab, title) {
   tab.label.setAttribute('aria-label', tab.label.title);
   tab.close.setAttribute('aria-label', 'Close ' + title + ' tab');
   tab.close.dataset.tooltip = 'Close ' + title + ' tab (middle-click)';
+  if (!tab.window) return;
+  tab.label.setAttribute('aria-label', 'Show ' + title + ' in its own window');
+  tab.window.document.title = title;
+  tab.window.document.querySelector('.tab-window-bar strong').textContent = title;
 }
 $('add').onclick = () => newTab();
 function splitActive(orientation) {
@@ -1929,7 +2000,7 @@ async function openFolder() {
 async function pickPreview(tab = active) {
   try {
     const file = await window.jov.preview(currentDirectory(tab));
-    if (file && tabs.includes(tab)) showPreview(tab, file);
+    if (file && workspaceOf(tab)) showPreview(tab, file);
   } catch (error) { report(error); }
 }
 // Opens a file in a File Viewer block of its own.
@@ -1961,7 +2032,7 @@ const shortcutRuns = {
   },
   'terminal.paste': terminal => {
     window.jov.readClipboard().then(value => {
-      if (!terminal.element?.contains(document.activeElement)) return;
+      if (!terminal.element?.contains(focusedElement())) return;
       // Shells ask before running pasted lines; other terminals (Serial) paste as before.
       const session = [...terminals.values()].find(item => item.term === terminal);
       if (session) pasteIntoSession(session, value, session.signal);
@@ -1971,8 +2042,10 @@ const shortcutRuns = {
 };
 for (const [, , , run, , id] of commands) if (id && !Object.hasOwn(shortcutRuns, id)) shortcutRuns[id] = () => { run(); };
 
+// Steps through the main window's tabs; those in their own window are already in sight.
 function stepTab(direction) {
-  activate(tabs[(tabs.indexOf(active) + direction + tabs.length) % tabs.length]);
+  const shown = tabs.filter(tab => !tab.window);
+  if (shown.length) activate(shown[(shown.indexOf(mainTab) + direction + shown.length) % shown.length]);
 }
 // Full-screen programs (the alternate buffer) and shells without command marks keep the keys.
 function stepCommand(terminal, direction) {
@@ -1980,8 +2053,8 @@ function stepCommand(terminal, direction) {
   activeSession().marks.jump(direction);
 }
 
-window.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open]')) return;
+function appKeydown(event) {
+  if (event.view.document.querySelector('dialog[open]')) return;
   const hint = hintKey(event);
   if (hint === 'taken') return;
   if (event.code === 'Escape' && !$('find-bar').hidden && $('find-bar').contains(event.target)) {
@@ -2009,17 +2082,19 @@ window.addEventListener('keydown', event => {
   if (shortcutRuns[id](terminal) === false) return;
   event.preventDefault();
   event.stopPropagation();
-}, true);
+}
+window.addEventListener('keydown', appKeydown, true);
 
 registerBuiltInWidgets();
 watchTabPills();
 watchDock();
 bindOverview();
 document.addEventListener('visibilitychange', () => {
-  if (active) syncWidgets(active);
+  if (mainTab) syncWidgets(mainTab);
 });
 applySettings();
 initCommands();
+initDetached();
 initProjects();
 initLoadout();
 initClaude();

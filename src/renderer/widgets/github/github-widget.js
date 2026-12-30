@@ -708,7 +708,7 @@ function initializeGithub({ tab, pane, record, signal }) {
       parts.push(markdown(detail.body, 'No description.'));
       parts.push(commentsSection(view === 'pulls' ? 'pr' : 'issue', item, detail));
     }
-    const focused = details.contains(document.activeElement) ? document.activeElement : null;
+    const focused = details.contains(focusedElement()) ? focusedElement() : null;
     const keep = focused?.matches('textarea') ? focused : null;
     details.replaceChildren(...parts);
     if (keep) {

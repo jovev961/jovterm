@@ -149,7 +149,7 @@ function jiraPicker(pane) {
     anchor?.setAttribute('aria-expanded', String(event.newState === 'open'));
     if (event.newState === 'closed') {
       list?.cancel();
-      if (popup.contains(document.activeElement) || document.activeElement === document.body) anchor?.focus({ preventScroll: true });
+      if (popup.contains(focusedElement()) || nothingFocused()) anchor?.focus({ preventScroll: true });
     }
   });
   popup.addEventListener('keydown', event => {

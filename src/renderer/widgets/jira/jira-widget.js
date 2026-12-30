@@ -808,7 +808,7 @@ function initializeJira({ tab, pane, record, signal }) {
     const detail = cache.get(row.key);
     const item = detail || row;
     const pending = busy.has(row.key);
-    const focused = details.contains(document.activeElement) ? document.activeElement : null;
+    const focused = details.contains(focusedElement()) ? focusedElement() : null;
     const keep = focused?.matches('textarea') ? focused : null;
     const scroll = details.scrollTop;
 

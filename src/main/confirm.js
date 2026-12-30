@@ -192,10 +192,22 @@ const kinds = {
     title: 'Open folder', message: 'Open this folder in File Explorer?',
     detail: full + '\n\nThe path came from terminal output. JovTerm may read and change files in this folder from now on, as with a folder chosen with Browse.', action: 'Open Folder',
   }),
+  // Asked by the main process only (mainOnly).
+  'toolchain-download': (name, { source, size, folder }) => ({
+    title: 'Download ' + name, message: 'Download ' + name + '?',
+    detail: 'Source: ' + source + '\nSize: ' + Math.max(1, Math.round(size / 1e6)) + ' MB\nFolder: ' + folder +
+      '\n\nJovTerm checks its SHA-256 before unpacking. Nothing is installed for the whole computer: only projects that use this version see it.',
+    action: 'Download',
+  }),
+  'toolchain-remove': name => ({
+    title: 'Remove ' + name, message: 'Remove the ' + name + ' that JovTerm downloaded?', detail: 'Projects that use it ask for it again. Other versions on this computer are not touched.', action: 'Remove',
+  }),
   'git-merge-discard': name => ({
     title: 'Discard merge', message: 'Discard the merge result for ' + name + '?', detail: 'The file stays in conflict and unchanged on disk.', action: 'Discard',
   }),
 };
+// Their text comes from more than a name, so the page cannot ask them.
+const mainOnly = new Set(['toolchain-download', 'toolchain-remove']);
 const counted = new Set(['close-workspace', 'git-rollback', 'git-delete', 'git-accept-yours', 'git-accept-theirs', 'git-resolve-markers', 'git-stash-clear']);
 
 // A path as it is: with the spaces around it, and shortened only in the middle, so that the item itself always shows.
@@ -222,7 +234,7 @@ function registerConfirm({ handle, dialog, getWindow }) {
     const { response } = await dialog.showMessageBox(getWindow(), options);
     return response === 1;
   }
-  handle('dialog:confirm', ask);
+  handle('dialog:confirm', (kind, name, count) => !mainOnly.has(kind) && ask(kind, name, count));
   return ask;
 }
 

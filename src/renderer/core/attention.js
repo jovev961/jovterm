@@ -1,19 +1,20 @@
 'use strict';
 
-// Attention: a block that rang the bell, sent a terminal notification, finished a long command or job, or
-// exited while out of sight. It badges its tab and workspace until the block is seen, and shows a Windows
+// Attention: a block that rang the bell, sent a terminal notification, finished a long command or job,
+// started an app that is now ready, or exited while out of sight. It badges its tab and workspace until the block is seen, and shows a Windows
 // notification when the window is in the background or the block is not on screen.
 const attentionPanes = new Map();
 const toastTargets = new Map();
 const recentToasts = [];
-const attentionKinds = ['notify', 'bell', 'exit', 'done'];
+const attentionKinds = ['notify', 'bell', 'exit', 'done', 'ready'];
 
 function workspaceOf(tab) {
   return tabs.includes(tab) ? space : spaces.find(item => item.tabs.includes(tab));
 }
 
 function paneSeen(tab, pane) {
-  return document.hasFocus() && document.visibilityState === 'visible' && tab === active &&
+  const page = (tab.window || window).document;
+  return page.hasFocus() && page.visibilityState === 'visible' && tab === active &&
     (!tab.maximized || tab.maximized === pane);
 }
 
@@ -56,7 +57,8 @@ function showToast(tab, pane, kind, message) {
 
 // Clears what the user can see now: every block of the active tab, or only the magnified one.
 function clearSeenAttention() {
-  if (!active || !document.hasFocus() || document.visibilityState !== 'visible') return;
+  const page = (active?.window || window).document;
+  if (!active || !page.hasFocus() || page.visibilityState !== 'visible') return;
   let changed = false;
   for (const [pane, entry] of attentionPanes) {
     if (entry.tab === active && (!active.maximized || active.maximized === pane)) {
@@ -108,8 +110,8 @@ function revealPane(pane) {
   for (const item of spaces) {
     const tab = (item === space ? tabs : item.tabs).find(candidate => candidate.page.contains(pane));
     if (!tab) continue;
-    enterSpace(item);
-    activate(tab, false);
+    if (!tab.window) enterSpace(item);
+    activate(tab, Boolean(tab.window));
     focusPane(tab, pane);
     clearSeenAttention();
     return;

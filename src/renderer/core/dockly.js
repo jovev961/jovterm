@@ -71,13 +71,14 @@ function docklyState() {
           directory: session.remote ? (session.remote.user ? session.remote.user + '@' : '') + session.remote.host : session.directory || '',
           where: docklyWhere(session),
           state: session.state,
-          run: pane.dataset.run || null,
+          // Dockly knows a live app as a running one.
+          run: (pane.dataset.run === 'live' ? 'running' : pane.dataset.run) || null,
           label: runs.get(pane)?.label || '',
           attention: entry ? { kind: entry.kind, message: entry.message, count: entry.count } : null,
           current: current && tab === active && tab.current === pane,
           kind: docklyKind(pane),
           claudeSession: session.claudeSession,
-          since: pane.dataset.run === 'running' && runs.get(pane) ? (performance.now() - runs.get(pane).since) / 1000 : null,
+          since: ['running', 'live'].includes(pane.dataset.run) && runs.get(pane) ? (performance.now() - runs.get(pane).since) / 1000 : null,
           canRestart: docklyCanRestart(pane, session),
         });
       }

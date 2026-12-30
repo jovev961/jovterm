@@ -310,19 +310,26 @@ async function inspectBuildTool(tool, home, exe) {
   return version ? { version, from, bin } : null;
 }
 
+// One folder's version with its key, or null.
+async function inspectVersion(tool, home) {
+  const exe = process.platform === 'win32' ? '.exe' : '';
+  const item = await (tool === 'java' ? inspectJava(home, exe) : tool === 'node' ? inspectNode(home, exe) : inspectBuildTool(tool, home, exe));
+  if (!item) return null;
+  const vendor = tool === 'java' ? item.from.toLowerCase().replace(/\W+/g, '-') + '-' : '';
+  return { ...item, home, key: (vendor + item.version + (item.jre ? '-jre' : '')).toLowerCase() };
+}
+
 // Every installed version of one tool, oldest first. `key` names it in a project's settings.
 async function findInstalled(tool, options = {}) {
-  const exe = process.platform === 'win32' ? '.exe' : '';
   const patterns = options.patterns || toolPatterns(options);
   const homes = (await Promise.all(patterns[tool].map(expand))).flat();
   // A folder with the PATH separator, a quote or a line break in its name cannot go into a PATH.
   const usable = [...new Set(homes)].filter(home => isLocalPath(home) && !home.includes(path.delimiter) && !home.includes('"'));
   const found = (await Promise.all(usable.map(async home => {
-    const item = await (tool === 'java' ? inspectJava(home, exe) : tool === 'node' ? inspectNode(home, exe) : inspectBuildTool(tool, home, exe));
+    const item = await inspectVersion(tool, home);
     if (!item) return null;
     const managed = Boolean(options.managed) && pathKey(path.dirname(home)) === pathKey(options.managed);
-    const vendor = tool === 'java' ? item.from.toLowerCase().replace(/\W+/g, '-') + '-' : '';
-    return { ...item, home, managed, real: pathKey(await fs.realpath(home).catch(() => home)), key: (vendor + item.version + (item.jre ? '-jre' : '')).toLowerCase() };
+    return { ...item, managed, real: pathKey(await fs.realpath(home).catch(() => home)) };
   }))).filter(Boolean);
   const seen = new Set();
   return found.filter(item => ![item.real, item.key].some(value => seen.has(value)) && seen.add(item.real) && seen.add(item.key))
@@ -418,7 +425,7 @@ function createToolchains({ managed, environment = () => process.env } = {}) {
     return { tools: resolved, ...terminalChanges(resolved, settings.variables) };
   }
 
-  return { inspect, resolve, forget: tool => cache.delete(tool) };
+  return { inspect, resolve, list: tool => installed(tool, true), forget: tool => cache.delete(tool) };
 }
 
 function registerToolchains({ handle, managed, environment }) {
@@ -429,5 +436,5 @@ function registerToolchains({ handle, managed, environment }) {
 
 module.exports = registerToolchains;
 Object.assign(module.exports, {
-  createToolchains, projectEnvironment, readProject, wantedVersion, matchVersion, javaVersion, compareVersions, toolPatterns, findInstalled, programVersion, resolveTool, terminalChanges, toolNames,
+  createToolchains, projectEnvironment, readProject, wantedVersion, matchVersion, javaVersion, compareVersions, toolPatterns, findInstalled, inspectVersion, readText, isFile, programVersion, resolveTool, terminalChanges, toolNames,
 });

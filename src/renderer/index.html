@@ -433,6 +433,7 @@
         <label><span>Desktop notifications<small>When a block needs attention and is out of sight or the window is in the background. Tabs and workspaces always show a badge.</small></span><input id="notify-desktop" name="notify-desktop" type="checkbox" role="switch"></label>
         <label><span>Bell<small>Count the terminal bell. Many tools ring it when they need input.</small></span><input id="notify-bell" name="notify-bell" type="checkbox" role="switch"></label>
         <label><span>Long commands and jobs<small>Notify when a command at the prompt, in a shell that reports its folder there, or a job such as a Git push or a Docker pull or build runs at least this long.</small></span><select id="long-command" name="long-command"><option value="0">Off</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></label>
+        <label><span>App started<small>Notify when an app started in a terminal is ready, such as Spring Boot, Vite, Next.js or Angular, and mark its block and tab as live.</small></span><input id="notify-ready" name="notify-ready" type="checkbox" role="switch"></label>
       </section>
       <section data-setting-page="editor" hidden><h3>Editor</h3>
         <label><span>Code intelligence<small>Completion, hover and error checks for JavaScript, TypeScript, JSON, CSS and HTML within the open file. Starts a background worker for each language while such a file is open.</small></span><input id="editor-intelligence" name="editor-intelligence" type="checkbox" role="switch"></label>
@@ -487,9 +488,11 @@
 <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js" defer></script>
 <script src="../../node_modules/@xterm/addon-serialize/lib/addon-serialize.js" defer></script>
 <script src="../../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js" defer></script>
+<script src="core/detached.js" defer></script>
 <script src="core/widgets.js" defer></script>
 <script src="core/terminal-marks.js" defer></script>
 <script src="core/terminal-cards.js" defer></script>
+<script src="core/terminal-ready.js" defer></script>
 <script src="core/terminal-links.js" defer></script>
 <script src="core/terminal-hints.js" defer></script>
 <script src="core/terminal-paste.js" defer></script>
@@ -504,6 +507,7 @@
 <script src="core/overview.js" defer></script>
 <script src="core/commands.js" defer></script>
 <script src="core/loadout.js" defer></script>
+<script src="core/app-start.js" defer></script>
 <script src="core/projects.js" defer></script>
 <script src="core/claude.js" defer></script>
 <script src="core/bookmarks.js" defer></script>

@@ -57,7 +57,7 @@ function sshUsage() {
 function showSshBlock({ space: target, tab, pane }) {
   if (!spaces.includes(target)) return;
   if (target !== space) enterSpace(target, undefined, false);
-  if (!tabs.includes(tab) || !tab.page.contains(pane)) return;
+  if (!workspaceOf(tab) || !tab.page.contains(pane)) return;
   if (active !== tab) activate(tab, false);
   focusPane(tab, pane);
 }
@@ -374,7 +374,7 @@ function initializeSshHosts({ tab, pane, record, signal }) {
 
   // Opens beside this block in its own tab, the way the palette's Connect does in block mode.
   function openOnHost(kind, remote) {
-    if (!tabs.includes(tab)) return;
+    if (!workspaceOf(tab)) return;
     if (kind === 'terminal') addTerminal(tab, undefined, { remote, profile: 'powershell' });
     if (kind === 'files') addWidget(tab, explorerRecord({ remote }), undefined, undefined, { connect: true });
     if (kind === 'git') openGitWidget(tab, undefined, true, remote);

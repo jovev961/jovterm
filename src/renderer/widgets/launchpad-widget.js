@@ -119,7 +119,7 @@ function initializeLaunchpad({ tab, pane, signal }) {
       tiles[Number(event.key) - 1]?.click();
       return;
     }
-    const index = tiles.indexOf(document.activeElement);
+    const index = tiles.indexOf(focusedElement());
     if (index < 0) return;
     let next;
     if (event.key === 'ArrowRight') next = tiles[Math.min(tiles.length - 1, index + 1)];
@@ -137,7 +137,7 @@ function initializeLaunchpad({ tab, pane, signal }) {
     // Libraries may have changed while the tab was out of sight.
     resume: render,
     focus() {
-      (host.contains(document.activeElement) ? document.activeElement : host.querySelector('.launchpad-tile'))?.focus();
+      (host.contains(focusedElement()) ? focusedElement() : host.querySelector('.launchpad-tile'))?.focus();
     },
     dispose() { host.remove(); },
   };

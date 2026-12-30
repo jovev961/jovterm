@@ -278,7 +278,7 @@ function initializeSerial({ pane, record, signal }) {
     phase = 'connected';
     used = true;
     describe();
-    if (tabs.includes(active) && active.current === pane) term.focus();
+    if (active?.current === pane) term.focus();
   }
 
   function disconnect() {

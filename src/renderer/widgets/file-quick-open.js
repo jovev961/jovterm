@@ -189,7 +189,7 @@ function createQuickOpen({ pane, locations, onOpen, onClose }) {
     result = null;
     rows = [];
     list.replaceChildren();
-    const held = popup.contains(document.activeElement) || document.activeElement === document.body;
+    const held = popup.contains(focusedElement()) || nothingFocused();
     popup.remove();
     if (held && pane.isConnected) onClose();
   });
