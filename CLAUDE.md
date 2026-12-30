@@ -24,6 +24,7 @@ npm test
 npm run verify:shell
 npm run verify:terminal
 npm run verify:shortcuts
+npm run verify:loadout
 npm run benchmark -- --check
 npm run benchmark -- --out "$env:TEMP/jovterm-perf.json"
 npm run verify:docker
@@ -58,6 +59,7 @@ The app is a single-window Electron app written in plain JavaScript and CSS, wit
 - `palette.js`: the palette's scopes (All, Blocks, Tabs, Snippets), match highlighting and gliding selection; the title bar's command center opens the palette. The catalog and results stay in `chrome.js`.
 - `attention.js`: badges and Windows notifications for blocks that need attention (bell, OSC 9/777/99, exit, long commands and jobs) while out of sight. Toasts go through the validated `notify:show` channel in `src/main/notify.js`; renderer confirmations go through `dialog:confirm` in `src/main/confirm.js`.
 - `commands.js` and `projects.js`: saved commands, the `command` widget type, snippets, projects, and their dialogs (`bindLibrary`). Only a library entry's `autorun` may start a command on restore; never store that permission in a layout.
+- `loadout.js`: project environments: the Loadout sheet, the terminal's version chip and which project a terminal belongs to, over `src/main/toolchains.js` (reads files only, never runs a program; see "Project environments" in `docs/ARCHITECTURE.md`). A shell applies the project after its startup files, with the values as data; keep every shell's reader in step (`src/main/shells.js`, `shell-integration/`).
 - `chrome.js`: presentation. Holds icons, the widget kit (`paneTools`, `toolButton`, `widgetPanel`, `widgetState`, `widgetStatus`, `uiSetting`, `uiSwitch`, `uiSelect`, `uiSearch`; build every widget's header tools, header search, settings panel, states and status line from these), reusable action rows, the command palette and block launcher with the shared action catalog, tab interaction, widget bar, block metadata, and status bar. Controls call the same renderer actions as keyboard shortcuts; add new actions to the shared catalog rather than wiring one-off handlers.
 - `src/renderer/style.css`: all design tokens for Graphite (`dark`), Porcelain (`light`), Midnight (`midnight`), and accent overrides. Renderer settings map semantic tokens to xterm theme options and Windows caption overlay colors. Every component must work in all three themes.
 

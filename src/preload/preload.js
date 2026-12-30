@@ -11,6 +11,13 @@ contextBridge.exposeInMainWorld('jov', {
     return () => ipcRenderer.removeListener('window:fullscreen', listener);
   },
   start: (id, options) => ipcRenderer.invoke('term:start', id, options),
+  // The versions a project's files ask for and those installed here (the Loadout sheet), and what a terminal got.
+  toolchains: (directory, fresh) => ipcRenderer.invoke('toolchains:inspect', directory, fresh),
+  onTerminalProject: callback => {
+    const listener = (_, id, tools) => callback(id, tools);
+    ipcRenderer.on('term:project', listener);
+    return () => ipcRenderer.removeListener('term:project', listener);
+  },
   shareStatus: () => ipcRenderer.invoke('share:status'),
   shareEnable: on => ipcRenderer.invoke('share:enable', on),
   shareRefresh: () => ipcRenderer.invoke('share:refresh'),

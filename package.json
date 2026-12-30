@@ -16,6 +16,7 @@
     "verify:attention": "electron scripts/attention-verification.cjs",
     "verify:terminal": "electron scripts/terminal-verification.cjs",
     "verify:shortcuts": "electron scripts/shortcuts-verification.cjs",
+    "verify:loadout": "electron scripts/loadout-verification.cjs",
     "verify:git": "electron scripts/git-verification.cjs",
     "verify:docker": "electron scripts/docker-verification.cjs",
     "verify:serial": "electron scripts/serial-verification.cjs",

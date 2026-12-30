@@ -58,7 +58,7 @@
 <footer id="status-bar" aria-label="Session status">
   <span id="session-status"></span>
   <button id="broadcast-status" type="button" hidden></button>
-  <div class="status-location"><span id="cwd-status"></span><span id="branch-status" hidden></span></div>
+  <div class="status-location"><span id="cwd-status"></span><span id="branch-status" hidden></span><span id="loadout-status-line" hidden></span></div>
   <span id="grid-status" title="Terminal columns × rows" aria-label="Terminal dimensions" hidden></span>
 </footer>
 <output id="status" role="status" hidden></output>
@@ -72,6 +72,33 @@
   <p id="command-empty" class="empty" role="status" hidden>No matching commands.</p>
   <p id="command-hint" class="palette-hint" hidden><kbd>Enter</kbd> or click inserts. <kbd>Ctrl+Enter</kbd> or Ctrl+click inserts and runs.</p>
   <div class="palette-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> <span id="command-enter">Run</span></span><span><kbd>Tab</kbd> Scope</span><span id="command-count"></span></div>
+</dialog>
+<div id="loadout-card" popover="manual" role="tooltip"></div>
+<dialog id="loadout" class="sheet" aria-labelledby="loadout-name" aria-describedby="loadout-line">
+  <header class="loadout-head">
+    <span id="loadout-icon"></span>
+    <div><h2 id="loadout-name"></h2><p id="loadout-line" role="status"></p></div>
+    <button id="loadout-rescan" type="button"><span data-icon="refresh"></span>Rescan</button>
+    <button id="loadout-close" type="button" data-icon="close" title="Close" aria-label="Close Loadout"></button>
+  </header>
+  <div class="loadout-body">
+    <div id="loadout-plates"></div>
+    <svg id="loadout-wire" aria-hidden="true"></svg>
+    <div class="loadout-outcome">
+      <section class="loadout-gets" aria-labelledby="loadout-gets"><h3 id="loadout-gets">New terminals get</h3><dl id="loadout-manifest"></dl></section>
+      <section class="loadout-own" aria-labelledby="loadout-own">
+        <h3 id="loadout-own">Your variables</h3>
+        <div id="loadout-variables"></div>
+        <button id="loadout-add" class="library-new" type="button"><span data-icon="plus"></span>Add Variable</button>
+        <p class="form-note">Saved as plain text. Do not store passwords or tokens here.</p>
+      </section>
+    </div>
+  </div>
+  <footer class="sheet-foot">
+    <output id="loadout-status" class="form-status" role="status"></output>
+    <button id="loadout-cancel" class="quiet" type="button">Cancel</button>
+    <button id="loadout-save" class="primary" type="button">Save Loadout</button>
+  </footer>
 </dialog>
 <dialog id="project-dialog" class="sheet library" aria-labelledby="project-heading" aria-describedby="project-description">
   <form id="project-form" autocomplete="off" novalidate>
@@ -90,6 +117,7 @@
         <label class="row">Icon <select id="project-icon" name="project-icon"></select></label>
         <label class="row">Color <select id="project-color" name="project-color"></select></label>
         <label class="row">On click, open <select id="project-open" name="project-open"></select></label>
+        <div class="row"><span>Loadout</span><div class="field-row"><button id="project-loadout" type="button">Versions and Variables…</button></div></div>
         <p class="form-note">Link saved commands and snippets to a project in their own dialogs. File Explorer needs the folder chosen with Browse once.</p>
       </div>
     </div>
@@ -475,6 +503,7 @@
 <script src="core/attention.js" defer></script>
 <script src="core/overview.js" defer></script>
 <script src="core/commands.js" defer></script>
+<script src="core/loadout.js" defer></script>
 <script src="core/projects.js" defer></script>
 <script src="core/claude.js" defer></script>
 <script src="core/bookmarks.js" defer></script>

@@ -95,6 +95,16 @@ function remoteContainerCommandLaunch(profile, id, shell, command) {
   return [sshProgram, ['-t', ...sshArgs(profile), 'exec ' + words.map(posixQuote).join(' ')]];
 }
 
+// The environment with a project's variables, and its tools first on PATH. Windows names ignore case.
+function projectEnv(env, { variables, folders }, platform = process.platform) {
+  const next = { ...env };
+  const key = name => platform === 'win32' ? Object.keys(next).find(item => item.toLowerCase() === name.toLowerCase()) || name : name;
+  for (const { name, value } of variables) next[key(name)] = value;
+  const search = key('PATH');
+  if (folders.length) next[search] = [...folders, ...(next[search] ? [next[search]] : [])].join(platform === 'win32' ? ';' : ':');
+  return next;
+}
+
 function validContext(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(value);
 }
@@ -157,7 +167,8 @@ function releaseExited(session) {
 
 // `tap` (phone sharing, src/main/share.js) sees each delivered output batch in the order the renderer gets it,
 // each resize, and the end of each session. It is set once the share service exists.
-module.exports = function registerTerminals({ handle, send }) {
+// `projectFor` (toolchains.js) finds the versions and variables of the project a local terminal opens in.
+module.exports = function registerTerminals({ handle, send, projectFor }) {
   let tap;
   const sessions = new Map();
   const starting = new Map();
@@ -235,8 +246,8 @@ module.exports = function registerTerminals({ handle, send }) {
     }
   }
 
-  function environment(local, profile, extra) {
-    const env = { ...searchEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'JovTerm', ...extra };
+  function environment(local, profile, extra, project) {
+    const env = { ...(project ? projectEnv(searchEnv(), project) : searchEnv()), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'JovTerm', ...extra };
     // cmd reports its folder (OSC 9;9) and marks its prompt (OSC 133 D, A, then B where input begins).
     // It cannot put %ERRORLEVEL% in a prompt, so its marks carry no exit code.
     if (profile === 'cmd' && local) env.PROMPT = shells.cmdPrompt(env.PROMPT);
@@ -258,9 +269,12 @@ module.exports = function registerTerminals({ handle, send }) {
     // The lookup can outlive the pane, so a close during it cancels this start.
     const token = {};
     starting.set(id, token);
-    let exe, args, extra;
+    // Only shells and programs on this PC take a project's versions; WSL has its own system.
+    const native = !options.ssh && !options.container && (options.claude !== undefined || options.profile !== 'wsl');
+    let exe, args, extra, project;
     try {
       [exe, args, extra] = await definition(options);
+      if (native && options.project) project = await projectFor?.(options.project).catch(error => { console.error('Could not read the project environment', error); });
       if (starting.get(id) !== token) return;
     } finally {
       if (starting.get(id) === token) starting.delete(id);
@@ -269,7 +283,11 @@ module.exports = function registerTerminals({ handle, send }) {
     const { directory } = options;
     const linuxDirectory = local && options.profile === 'wsl' && typeof directory === 'string' && directory.startsWith('/');
     const cwd = linuxDirectory ? os.homedir() : startDirectory(directory);
-    const env = environment(local, options.profile, local ? extra : undefined);
+    // Claude Code starts directly, without a shell whose startup files could change what it was given.
+    if (project && options.claude === undefined) [exe, args, extra] = shells.withProject(exe, args, extra, project, { command: options.command !== undefined, env: searchEnv() });
+    const env = environment(local, options.profile, local ? extra : undefined, project);
+    // Before the first output, so the header names the versions as the shell appears.
+    if (options.project) send('term:project', id, project ? project.tools : null);
     const session = pty.spawn(exe, linuxDirectory ? ['--cd', directory, ...args] : args, {
       name: 'xterm-256color', cols, rows, cwd, env,
     });
@@ -347,6 +365,7 @@ module.exports = function registerTerminals({ handle, send }) {
 };
 module.exports.sshArgs = sshArgs;
 module.exports.commandLaunch = commandLaunch;
+module.exports.projectEnv = projectEnv;
 module.exports.remoteCommandLaunch = remoteCommandLaunch;
 module.exports.remoteContainerLaunch = remoteContainerLaunch;
 module.exports.containerCommandLaunch = containerCommandLaunch;

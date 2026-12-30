@@ -12,6 +12,7 @@ if [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]]; then
 fi
 
 if [[ -o interactive ]]; then
+  _jovterm_project="${${(%):-%x}:A:h:h}/project.sh"
   _jovterm_osc7() {
     emulate -L zsh
     local LC_ALL=C encoded="" char hex
@@ -32,6 +33,8 @@ if [[ -o interactive ]]; then
   # added before the user's own, so $? is still the command's status.
   _jovterm_precmd() {
     local code=$?
+    # The first prompt comes after every startup file, so the project's versions win over what those chose.
+    if [[ -n "${JOVTERM_PROJECT-}" ]]; then source "$_jovterm_project"; fi
     printf '\e]133;D;%s\a' "$code"
     _jovterm_osc7
     printf '\e]133;A\a'
