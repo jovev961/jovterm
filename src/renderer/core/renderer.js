@@ -11,7 +11,7 @@ const defaults = {
   newTab: 'shell', showRail: true, widgetLabels: true, showStatus: false, showCwd: true, showGrid: true, accent: '', effects: 'full', zen: false, appIcon: 'theme', terminalColors: '',
   backgroundMedia: '', backgroundName: '', backgroundFit: 'cover', backgroundOpacity: 55, backgroundDim: 10, backgroundBlur: false, autoUpdate: true, copyOnSelect: false, rightClickPaste: false, pasteCheck: true,
   editorIntelligence: false, editorMinimap: false,
-  notifyDesktop: true, notifyBell: true, longCommand: 10,
+  notifyDesktop: true, notifyBell: true, longCommand: 10, notifyReady: true,
   restoreSession: true, widgetOrder: ['terminal', 'explorer', 'preview', 'monitor', 'processes'], widgetHidden: [], layoutVersion: 2,
 };
 let saved;
@@ -52,6 +52,7 @@ settings.editorMinimap = settings.editorMinimap === true;
 settings.browserBlock = settings.browserBlock === true;
 settings.notifyDesktop = settings.notifyDesktop !== false;
 settings.notifyBell = settings.notifyBell !== false;
+settings.notifyReady = settings.notifyReady !== false;
 if (![0, 10, 30, 60, 300].includes(settings.longCommand)) settings.longCommand = defaults.longCommand;
 // Rotation is kept per background file, for images and videos saved sideways.
 settings.mediaRotation = Object.fromEntries(Object.entries(settings.mediaRotation && typeof settings.mediaRotation === 'object' ? settings.mediaRotation : {})
@@ -984,8 +985,25 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
   // Where the prompt ends: the cursor at the first input after a prompt, which arrives before the shell
   // echoes it. Text right of the cursor at Enter (a right-side prompt, as zsh themes draw) is not the command.
   let promptEnd;
+  // Tells when an app the command started is ready (terminal-ready.js).
+  let prompted = false;
+  session.ready = createReadyWatch(info => {
+    if (signal.aborted || !settings.notifyReady) return;
+    const name = info.name || (program ? options.name : commandText) || info.app;
+    const took = formatDuration(info.elapsed);
+    setRunLive(tab, pane, { label: name, took });
+    raiseAttention(tab, pane, 'ready', name + ' started after ' + took + (info.address ? ' · ' + info.address : ''));
+  });
+  const watchReady = (text, still) => { if (settings.notifyReady) session.ready.start(text, still); };
+  const cursorRow = () => {
+    const buffer = term.buffer.active;
+    // Up to the cursor and not trimmed, so the space after a prompt is kept.
+    return buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX) || '';
+  };
   // `exit` comes from the shell's command mark (OSC 133;D) when it reports one.
   function promptShown(exit) {
+    prompted = true;
+    session.ready.stop();
     const elapsed = commandStarted === undefined ? 0 : performance.now() - commandStarted;
     // The run light ends green or red when the shell reported an exit code, and just goes out when it did not.
     // It goes first, so an in-app toast of a failure can stand in for the Windows notification below.
@@ -1016,6 +1034,12 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       guess = (entered + typed).trim();
     }
     if (!enter) return;
+    // Without prompt reports, as over SSH, the prompt's return on the cursor's row is the end of the command.
+    if (!prompted && session.shell && term.buffer.active.type === 'normal') {
+      const read = readyPrompt(cursorRow() + typed);
+      commandText = read ? read.command.slice(0, 80) : '';
+      if (read) watchReady(read.command, () => !cursorRow().startsWith(read.prompt));
+    }
     // With command marks, the shell's own prompt mark (B) says where the command starts; the guess is
     // used when the prompt has no B, as some prompt themes drop it.
     const marked = session.marks.active ? session.marks.enter(typed, guess) : undefined;
@@ -1025,7 +1049,9 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     atPrompt = false;
     promptEnd = undefined;
     commandStarted = commandText ? performance.now() : undefined;
-    if (commandStarted !== undefined) setRunState(tab, pane, 'running', { label: commandText });
+    if (commandStarted === undefined) return;
+    setRunState(tab, pane, 'running', { label: commandText });
+    watchReady(full);
   });
   term.parser.registerOscHandler(7, value => {
     try {
@@ -1113,6 +1139,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     session.projectId = project && projectAt(session.directory).id;
     session.loadout = undefined;
     paintLoadoutChip(session);
+    if (command) watchReady(command);
     started = window.jov.start(id, { profile, command, claude: claudeStart, project, cols: term.cols, rows: term.rows, directory: session.directory, ssh: remote,
       container: container && { id: container.id, shell: container.shell, ...(container.context ? { context: container.context } : {}) } }).then(directory => {
       if (signal.aborted) return;
@@ -1122,6 +1149,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       if (command && session.state === 'running') setRunState(tab, pane, 'running', { label: options.name });
       describe();
     }).catch(error => {
+      session.ready.stop();
       if (terminals.has(id)) {
         session.state = 'Failed';
         setRunState(tab, pane, program ? 'fail' : undefined);
@@ -1149,6 +1177,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
     if (activeSession() === session) $('grid-status').textContent = cols + ' × ' + rows;
   });
   session.onExit = code => {
+    session.ready.stop();
     const stopped = performance.now() - interrupted < 10000;
     session.state = !program ? 'Exited' : stopped ? 'Stopped' : code === 0 ? 'Finished' : 'Failed';
     commandStarted = undefined;
@@ -1190,6 +1219,7 @@ function initializeTerminal({ tab, pane, record, signal, waiting, prompt }) {
       terminals.delete(id);
       leaveBroadcast(tab, id);
       observer.disconnect();
+      session.ready.stop();
       session.cards.dispose();
       session.marks.dispose();
       endHints(term);
@@ -1732,7 +1762,11 @@ for (const control of document.querySelectorAll('[data-dismiss]')) {
   control.onclick = () => $(control.dataset.dismiss).close();
 }
 
-window.jov.onData((id, data) => terminals.get(id)?.term.write(data));
+window.jov.onData((id, data) => {
+  const session = terminals.get(id);
+  session?.ready.feed(data);
+  session?.term.write(data);
+});
 window.jov.onExit((id, code) => terminals.get(id)?.onExit(code));
 fillProfileSelect($('profile'));
 $('font-family').replaceChildren(...platformFonts.map(name => new Option(name, name)));
@@ -1750,7 +1784,7 @@ for (const [id, key] of Object.entries({
 })) {
   $(id).onchange = () => updateChromeSetting(key, $(id).checked);
 }
-for (const [id, key] of [['notify-desktop', 'notifyDesktop'], ['notify-bell', 'notifyBell']]) {
+for (const [id, key] of [['notify-desktop', 'notifyDesktop'], ['notify-bell', 'notifyBell'], ['notify-ready', 'notifyReady']]) {
   $(id).checked = settings[key];
   $(id).onchange = () => { settings[key] = $(id).checked; saveSettings(); };
 }

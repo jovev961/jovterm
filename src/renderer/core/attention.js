@@ -1,12 +1,12 @@
 'use strict';
 
-// Attention: a block that rang the bell, sent a terminal notification, finished a long command or job, or
-// exited while out of sight. It badges its tab and workspace until the block is seen, and shows a Windows
+// Attention: a block that rang the bell, sent a terminal notification, finished a long command or job,
+// started an app that is now ready, or exited while out of sight. It badges its tab and workspace until the block is seen, and shows a Windows
 // notification when the window is in the background or the block is not on screen.
 const attentionPanes = new Map();
 const toastTargets = new Map();
 const recentToasts = [];
-const attentionKinds = ['notify', 'bell', 'exit', 'done'];
+const attentionKinds = ['notify', 'bell', 'exit', 'done', 'ready'];
 
 function workspaceOf(tab) {
   return tabs.includes(tab) ? space : spaces.find(item => item.tabs.includes(tab));

@@ -80,7 +80,7 @@ function overviewCard(entry, place, order) {
   const title = document.createElement('b');
   title.textContent = entry.title || 'Tab';
   const blocks = schematicLeaves(tree);
-  const running = entry.states ? [...entry.states.values()].filter(state => state === 'running').length : 0;
+  const running = entry.states ? [...entry.states.values()].filter(state => state === 'running' || state === 'live').length : 0;
   const detail = document.createElement('small');
   detail.textContent = running ? (running === 1 ? '1 running' : running + ' running') : blocks === 1 ? '1 block' : blocks + ' blocks';
   if (running) detail.dataset.run = 'running';

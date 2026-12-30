@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { effectLevels, effectLevel, placeTabPills, morphFrame, dockScale, setRunState, startRun, glideRow } = require('../src/renderer/core/motion.js');
+const { effectLevels, effectLevel, placeTabPills, morphFrame, dockScale, setRunState, setRunLive, startRun, glideRow } = require('../src/renderer/core/motion.js');
 
 test('the Effects level falls back to Full for anything unknown', () => {
   for (const level of effectLevels) assert.equal(effectLevel(level), level);
@@ -89,7 +89,7 @@ function runPage(t) {
   });
   const pane = { dataset: {}, isConnected: true };
   const item = { dataset: {} };
-  const tab = { title: 'Docker', label: { parentElement: item }, page: { querySelector: () => (pane.dataset.run === 'running' ? pane : null) } };
+  const tab = { title: 'Docker', label: { parentElement: item }, page: { querySelector: query => (query.includes('"' + pane.dataset.run + '"') ? pane : null) } };
   return {
     pane, tab, item, toasts: nodes.toasts, longRuns,
     pass(time) { now += time; t.mock.timers.tick(time); },
@@ -117,6 +117,28 @@ test('a block with two jobs stays lit until the last one ends, whichever ends fi
     assert.equal(page.pane.dataset.run, undefined);
     assert.equal(page.island(), undefined);
   }
+});
+
+test('an app that is ready keeps its block live until it stops, and gives the island to other work', t => {
+  const page = runPage(t);
+  setRunLive(page.tab, page.pane, { label: 'BillingApplication', took: '4 s' });
+  assert.equal(page.pane.dataset.run, undefined, 'nothing runs');
+  setRunState(page.tab, page.pane, 'running', { label: './gradlew bootRun' });
+  page.pass(4000);
+  setRunLive(page.tab, page.pane, { label: 'BillingApplication', took: '4 s' });
+  assert.equal(page.pane.dataset.run, 'live');
+  assert.equal(page.item.dataset.run, 'live');
+  assert.deepEqual(page.island(), ['live', 'BillingApplication', '4 s']);
+  const other = { dataset: {}, isConnected: true };
+  setRunState({ title: 'Tests', page: page.tab.page }, other, 'running', { label: 'npm test' });
+  page.pass(1500);
+  assert.deepEqual(page.island().slice(0, 2), ['running', 'npm test']);
+  setRunState({ title: 'Tests', page: page.tab.page }, other);
+  assert.deepEqual(page.island(), ['live', 'BillingApplication', '4 s']);
+  setRunState(page.tab, page.pane);
+  assert.equal(page.pane.dataset.run, undefined);
+  assert.equal(page.item.dataset.run, undefined);
+  assert.equal(page.island(), undefined);
 });
 
 test('a cancelled job leaves no ending, and only the first end of a job counts', t => {

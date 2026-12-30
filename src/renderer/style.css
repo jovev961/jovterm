@@ -2345,10 +2345,13 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
     .tab-label[data-run] > [role="tab"]::after { content: ""; position: absolute; left: calc(var(--s3) + 2px); top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; }
     .tab-label[data-run="running"] > [role="tab"]::after { border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent); border-top-color: var(--accent); }
     .tab-label[data-run="fail"] > [role="tab"]::after { scale: .67; background: var(--danger); }
+    .tab-label[data-run="live"] > [role="tab"]::after { scale: .67; background: var(--teal); box-shadow: 0 0 10px var(--teal); }
     /* The run light is a 2 px ring just inside the block's border. */
     .pane::before { content: ""; position: absolute; inset: 0; z-index: 4; padding: 2px; border-radius: calc(var(--block-radius) - 1px); pointer-events: none; opacity: 0; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
     .pane[data-run="running"] { border-color: color-mix(in srgb, var(--accent) 60%, var(--edge)); --glow: 0 0 30px -10px color-mix(in srgb, var(--accent) 70%, transparent); }
     .pane[data-run="running"]::before { opacity: .5; background: var(--accent); }
+    /* An app that is ready: the light rests as a still teal edge until the app stops. */
+    .pane[data-run="live"] { border-color: var(--teal); --glow: 0 0 46px -10px color-mix(in srgb, var(--teal) 70%, transparent); }
     .pane[data-run="ok"] { border-color: var(--ok); --glow: 0 0 34px -8px color-mix(in srgb, var(--ok) 60%, transparent); }
     .pane[data-run="ok"]::before { opacity: 1; background: var(--ok); }
     .pane[data-run="fail"] { border-color: var(--danger); --glow: 0 0 34px -8px color-mix(in srgb, var(--danger) 65%, transparent); }
@@ -2460,6 +2463,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 .island > .icon { flex: none; width: 14px; height: 14px; }
 .island[data-state="ok"] > .icon { color: var(--ansi-green); }
 .island[data-state="fail"] > .icon { color: var(--danger); }
+.island-live { flex: none; color: var(--teal); font-weight: 650; }
 .island-spinner { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent); border-top-color: var(--accent); }
 @media (max-width: 760px) { .titlebar > .island { display: none; } }
 .app-toasts { position: fixed; right: calc(var(--bar-width) + var(--s3)); bottom: 40px; z-index: 40; display: flex; flex-direction: column; gap: var(--s2); pointer-events: none; }
@@ -2473,6 +2477,7 @@ dialog.sheet.git-push { width: min(820px, calc(100vw - 32px)); height: min(520px
 @media (forced-colors: none) {
   :root:not([data-fx="off"]) {
     .titlebar > .island[data-state="running"] { box-shadow: 0 0 18px -6px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .titlebar > .island[data-state="live"] { border-color: color-mix(in srgb, var(--teal) 55%, transparent); box-shadow: 0 0 26px -5px color-mix(in srgb, var(--teal) 75%, transparent); }
     .titlebar > .island[data-state="ok"] { border-color: color-mix(in srgb, var(--ansi-green) 55%, transparent); box-shadow: 0 0 22px -4px color-mix(in srgb, var(--ansi-green) 35%, transparent); }
     .titlebar > .island[data-state="fail"] { border-color: color-mix(in srgb, var(--danger) 60%, transparent); box-shadow: 0 0 22px -4px color-mix(in srgb, var(--danger) 40%, transparent); }
     .app-toast { overflow: hidden; position: relative; border-color: color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--surface) 84%, transparent); backdrop-filter: blur(24px) saturate(1.5); box-shadow: 0 20px 50px -16px #000b; }
@@ -2519,6 +2524,7 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
 .overview-leaf span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .overview-leaf[data-current] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--swatch) 70%, transparent); color: var(--fg); }
 .overview-leaf[data-run="running"] { box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--fg); }
+.overview-leaf[data-run="live"] { box-shadow: inset 0 0 0 1px var(--teal); }
 .overview-leaf[data-run="ok"] { box-shadow: inset 0 0 0 1px var(--ok, var(--ansi-green)); }
 .overview-leaf[data-run="fail"] { box-shadow: inset 0 0 0 1px var(--danger); }
 .overview-name { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 4px; font-size: var(--text-ui); }

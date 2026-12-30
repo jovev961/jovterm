@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## App started notice (2026-12-30)
+
+Issue #110. An app started in a terminal tells when it is ready and shows as live until it stops.
+
+- `npm run check`, `npm test` on Windows 11, and new `tests/terminal-ready.test.cjs`: 15 samples of startup lines, each whole and cut into pieces of 1, 7 and 64 characters; old logs, builds and similar sentences that must not count; log viewers; the output limit; addresses. The samples follow each framework's format and were written by hand.
+- `npm run verify:ready` (new; passed on Windows 11): one notice from a background tab, the live block, tab and island, the end with Ctrl+C, a printed log, a saved command, a scripted SSH shell without prompt reports, and the setting. The apps are scripts that print the frameworks' lines.
+- The same harness with real projects (`--project`): Vite 5 and Next.js 14 were each told once with their address.
+- `npm run verify:attention` passed. Captures, looked at: `screenshots/ui/ready-block-dark.png`, `-light`, `-midnight`, `ready-tab-*.png`, `ready-settings-dark.png`.
+- Not checked: a real Spring Boot app or the other frameworks, a real SSH host, macOS and Linux. No benchmark was run.
+
 ## Tabs in their own window (2026-12-30)
 
 Issue #142. A tab dropped outside the window, or moved from its menu, gets a window of its own with its shells still running.
