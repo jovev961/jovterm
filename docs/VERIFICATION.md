@@ -1,5 +1,15 @@
 # JovTerm verification
 
+## Download a missing Java or Node (2026-12-30)
+
+Issue #109, from the Loadout sheet.
+
+- `npm run check`, `npm test` on Windows 11, and new `tests/toolchain-downloads.test.cjs` with a scripted network and the system's `tar`: which build fits, systems without a build, a wrong checksum, wrong sizes, a redirect to another host, to plain HTTP and to another port, archives with paths or links out of their folder, another version, Cancel, one at a time, a version in use, and that every refusal leaves nothing behind. The test with links is skipped on Windows, where making them needs a permission; it runs on Ubuntu in CI.
+- `npm run verify:downloads` (new; passed on Windows 11) in the running app with scripted sites: the question and No, progress, Cancel, a damaged file and Try Again, Node with the sheet closed, a new terminal with both, Remove refused and done. Captures, looked at: `screenshots/ui/download-offer-*.png`, `download-progress-*.png`, `download-failed-dark.png`, `download-ready-dark.png`.
+- `npm run verify:downloads -- --real` on Windows 11 x64: the real Temurin 17 and Node 22 were downloaded, and `java -version`, `node --version` and `npm --version` ran in a new terminal of the project.
+- `npm run verify:loadout` passed.
+- Not checked: real downloads on macOS, Linux and ARM, and a network with a proxy. No benchmark was run.
+
 ## App started notice (2026-12-30)
 
 Issue #110. An app started in a terminal tells when it is ready and shows as live until it stops.

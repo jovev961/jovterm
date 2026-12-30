@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { isIP } = require('node:net');
 const pty = require('node-pty');
-const { isId, which, encodeScript, posixQuote, searchEnv, sshProgram: sshProgramFor } = require('./util');
+const { isId, pathKey, which, encodeScript, posixQuote, searchEnv, sshProgram: sshProgramFor } = require('./util');
 const shells = require('./shells');
 const { claudeSpec, claudeLaunch, claudeTranscriptExists } = require('./claude-launch');
 
@@ -293,6 +293,8 @@ module.exports = function registerTerminals({ handle, send, projectFor }) {
     });
     const entry = {
       session,
+      // The project's version folders on its PATH, which must not be removed under it.
+      folders: project?.folders || [],
       output: terminalOutput(data => {
         if (sessions.get(id) !== entry) return;
         send('term:data', id, data);
@@ -346,6 +348,8 @@ module.exports = function registerTerminals({ handle, send, projectFor }) {
     // The process a session runs, for the Dockly link to match Claude Code sessions to their terminal.
     pidOf: id => sessions.get(id)?.session.pid ?? null,
     kind: id => sessions.get(id)?.kind,
+    // Whether a running terminal got a version from this folder.
+    usesFolder: folder => [...sessions.values()].some(entry => entry.folders.some(item => pathKey(item + path.sep).startsWith(pathKey(folder + path.sep)))),
     setTap(value) { tap = value; },
     // For phone sharing: the size of a running session, and input typed on a phone into a shared one.
     size: id => (sessions.has(id) ? [sessions.get(id).cols, sessions.get(id).rows] : null),

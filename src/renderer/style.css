@@ -2707,6 +2707,10 @@ dialog.sheet.overview { width: min(1180px, calc(100vw - 48px)); height: min(780p
 .reel > span { height: 1em; }
 .loadout-plate[data-kind="missing"] .ghost { visibility: visible; -webkit-text-stroke-color: var(--danger); }
 .loadout-plate[data-kind="missing"] .solid { clip-path: inset(calc(100% - var(--fill, 0) * 1%) 0 0 0); }
+.loadout-plate[data-loading] .plate-number { color: var(--tone); }
+.loadout-plate[data-loading] .ghost { -webkit-text-stroke-color: var(--tone); }
+.loadout-plate[data-loading][data-kind="missing"] .plate-source { color: var(--muted); }
+.dial-foot > [data-error] { color: var(--danger); }
 .loadout-plate[data-kind="missing"]::after { content: ""; position: absolute; inset: 7px; z-index: -1; border: 1.5px dashed color-mix(in srgb, var(--danger) 60%, transparent); border-radius: 9px; pointer-events: none; }
 .plate-full { font: 600 13px var(--mono); overflow-wrap: anywhere; }
 .plate-source { margin-top: 3px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

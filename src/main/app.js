@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session, nativeImage, screen, systemPreferences, desktopCapturer } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Notification, ipcMain, dialog, clipboard, shell, protocol, session, nativeImage, screen, net, systemPreferences, desktopCapturer } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
@@ -10,6 +10,7 @@ const registerMetrics = require('./metrics');
 const registerTerminals = require('./terminal');
 const { createTabWindows } = require('./tab-windows');
 const registerToolchains = require('./toolchains');
+const registerToolchainDownloads = require('./toolchain-downloads');
 const registerTerminalPaths = require('./terminal-paths');
 const registerBackgrounds = require('./backgrounds');
 const registerUpdates = require('./updates');
@@ -73,7 +74,8 @@ const questionWindow = () => tabWindows.focused() || win;
 
 const filesystemGrants = new Grants(path.join(app.getPath('userData'), 'filesystem-grants.json'));
 // The Java, Node, Maven and Gradle versions of a project's terminals: found in files when first asked for.
-const toolchains = registerToolchains({ handle, managed: path.join(app.getPath('userData'), 'toolchains'), environment: searchEnv });
+const managedVersions = path.join(app.getPath('userData'), 'toolchains');
+const toolchains = registerToolchains({ handle, managed: managedVersions, environment: searchEnv });
 const terminals = registerTerminals({ handle, send, projectFor: toolchains.resolve });
 const monitoringHelper = createHelper();
 const monitoring = registerMetrics({
@@ -158,6 +160,8 @@ async function readPreview(filename) {
 
 const updates = registerUpdates({ app, handle, send });
 const confirm = registerConfirm({ handle, dialog, getWindow: questionWindow });
+// A missing Java or Node, downloaded only after a click and a native question.
+const toolchainDownloads = registerToolchainDownloads({ handle, send, net, confirm, managed: managedVersions, toolchains, inUse: terminals.usesFolder });
 // Settings → Permissions on macOS: Screen Recording and Accessibility for programs in JovTerm's terminals.
 registerMacPermissions({ handle, confirm, systemPreferences, desktopCapturer, openExternal: url => shell.openExternal(url), packaged: app.isPackaged });
 // File paths in local terminal output: Ctrl+click opens them, after a confirmation outside granted folders.
@@ -278,10 +282,11 @@ app.whenReady().then(async () => {
       browser.stopAll();
       sftp.stopAll();
       monitoring.stopAll();
+      toolchainDownloads.cancel();
       terminals.stopAll();
     }
   });
-  win.webContents.on('render-process-gone', () => { share.stop(); filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); containerFiles.stopAll(); docker.stopAll(); github.stopAll(); jira.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); terminals.stopAll(); });
+  win.webContents.on('render-process-gone', () => { share.stop(); filesystem.stopAll(); git.stopAll(); sshExec.stopAll(); containerFiles.stopAll(); docker.stopAll(); github.stopAll(); jira.stopAll(); serial.stopAll(); network.stopAll(); browser.stopAll(); sftp.stopAll(); monitoring.stopAll(); toolchainDownloads.cancel(); terminals.stopAll(); });
   win.webContents.on('will-prevent-unload', event => {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: 'Unsaved changes', message: 'Discard unsaved file changes and exit?',
@@ -327,6 +332,7 @@ app.whenReady().then(async () => {
     sftp.stopAll();
     askpass.stop();
     monitoring.stopAll();
+    toolchainDownloads.cancel();
     terminals.stopAll();
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));

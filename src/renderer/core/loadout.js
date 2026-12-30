@@ -382,19 +382,113 @@ function paintPlate(tool) {
   drawLoadoutWire();
 }
 
+// A missing Java or Node can be downloaded. `loadoutFetch` is the download that runs, if any; it goes on when the
+// sheet is closed. `loadoutProblem` says why the last one failed.
+const loadoutSources = { java: 'Eclipse Temurin, from adoptium.net', node: 'The official build, from nodejs.org' };
+let loadoutFetch;
+let loadoutProblem;
+
+// The version text a missing plate stands for: the choice, or what the project's file asks for.
+function missingText(tool) {
+  const choice = loadout.choices[tool];
+  return choice ? choice.replace(/^[a-z-]+-(?=\d)/, '').replace(/-jre$/, '') : loadout.tools[tool].wanted?.text || '';
+}
+
+const fetchingFor = tool => loadoutFetch?.tool === tool && loadoutFetch.text === missingText(tool);
+
+function fetchWords({ stage, received, total }) {
+  if (!total) return 'Looking for the version…';
+  return stage === 'unpack' ? 'Unpacking…' : Math.floor(received / 1e6) + ' of ' + Math.round(total / 1e6) + ' MB';
+}
+
+// Progress changes many times a second at most, so only the number's fill and two texts are touched.
+function paintFetch() {
+  if (!loadout?.tools || !loadoutFetch) return;
+  const { tool, received, total } = loadoutFetch;
+  const plate = loadoutPlate(tool);
+  if (!plate?.hasAttribute('data-loading')) return;
+  plate.style.setProperty('--fill', total ? Math.round(received / total * 100) : 0);
+  plate.querySelector('.plate-full').textContent = 'Downloading' + (loadoutFetch.version ? ' ' + loadoutFetch.version : '…');
+  plate.querySelector('.dial-foot > span').textContent = fetchWords(loadoutFetch);
+}
+
+async function downloadLoadout(tool) {
+  const text = missingText(tool);
+  if (loadoutFetch || !text) return;
+  loadoutProblem = undefined;
+  const mine = loadoutFetch = { tool, text };
+  const label = loadoutTools[tool];
+  const focusPlate = selector => { if (loadout?.open === tool && ($('loadout').contains(focusedElement()) || nothingFocused())) loadoutPlate(tool)?.querySelector(selector)?.focus({ preventScroll: true }); };
+  for (const other of loadoutOrder) paintPlate(other);
+  focusPlate('.dial-foot button');
+  let done;
+  try { done = await window.jov.toolchainDownload(tool, text); }
+  catch (error) { loadoutProblem = { tool, text, message: errorText(error) }; }
+  if (loadoutFetch === mine) loadoutFetch = undefined;
+  if (!loadout?.tools) {
+    if (done) report(label + ' ' + done.version + ' is ready. New terminals in its project use it.', true);
+    else if (loadoutProblem) report(new Error(loadoutProblem.message));
+    return;
+  }
+  const sheet = loadout;
+  if (done) {
+    if (!await readLoadout(false) || loadout !== sheet) return;
+    // A project that names an exact build it cannot get here takes the one that was downloaded.
+    if (currentLoadout(tool).kind === 'missing' && (missingText(tool) === text)) loadout.choices[tool] = done.key;
+    loadoutStatus(label + ' ' + done.version + ' is ready.');
+  } else loadoutStatus(loadoutProblem?.message, Boolean(loadoutProblem));
+  for (const other of loadoutOrder) paintPlate(other);
+  if (done) pulseLoadout(tool);
+  focusPlate(done ? '[aria-checked="true"]' : '.dial-foot button');
+}
+
+async function removeLoadout(tool, item) {
+  const mine = loadout;
+  try {
+    if (!await window.jov.toolchainRemove(tool, item.key) || loadout !== mine) return;
+    if (!await readLoadout(false) || loadout !== mine) return;
+    for (const other of loadoutOrder) paintPlate(other);
+    loadoutStatus('Removed ' + loadoutTools[tool] + ' ' + item.version + '.');
+    loadoutPlate(tool).querySelector('[aria-checked="true"]').focus({ preventScroll: true });
+  } catch (error) {
+    if (loadout === mine) loadoutStatus(errorText(error), true);
+  }
+}
+
+function footButton(text, action, primary) {
+  const button = uiElement('button', primary ? 'primary' : '', text);
+  button.type = 'button';
+  button.onclick = action;
+  return button;
+}
+
 function paintDialFoot(plate, tool, state, report) {
   const foot = plate.querySelector('.dial-foot');
+  const loading = state.kind === 'missing' && fetchingFor(tool);
+  plate.toggleAttribute('data-loading', loading);
+  if (!loading) plate.style.removeProperty('--fill');
   const asked = report.wanted ? '◆ is what the project asks for' : '';
-  if (state.kind === 'missing') {
+  if (loading) {
+    foot.replaceChildren(uiElement('span'), footButton('Cancel Download', () => window.jov.toolchainCancel()));
+    paintFetch();
+  } else if (state.kind === 'missing' && loadoutSources[tool]) {
+    const problem = loadoutProblem?.tool === tool && loadoutProblem.text === missingText(tool) && loadoutProblem.message;
+    const text = uiElement('span', '', problem || (loadoutFetch ? 'Another version is downloading.' : loadoutSources[tool]));
+    text.toggleAttribute('data-error', Boolean(problem));
+    const start = footButton(problem ? 'Try Again' : 'Download', () => downloadLoadout(tool), true);
+    start.disabled = Boolean(loadoutFetch);
+    start.setAttribute('aria-label', start.textContent + ': ' + loadoutTools[tool] + ' ' + state.short);
+    foot.replaceChildren(text, start);
+  } else if (state.kind === 'missing') {
     foot.replaceChildren(uiElement('span', '', 'Install it and choose Rescan. Until then terminals use the system’s ' + loadoutTools[tool] + '.'));
   } else if (loadout.choices[tool] && report.wanted) {
-    const back = uiElement('button', '', 'Use Detected');
-    back.type = 'button';
-    back.onclick = () => {
+    const back = footButton('Use Detected', () => {
       chooseLoadout(tool, loadoutState(tool, report).key);
       plate.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
-    };
+    });
     foot.replaceChildren(uiElement('span', '', asked), back);
+  } else if (state.item?.managed) {
+    foot.replaceChildren(uiElement('span', '', 'Downloaded by JovTerm'), footButton('Remove…', () => removeLoadout(tool, state.item)));
   } else foot.replaceChildren(uiElement('span', '', asked || (report.installed.length ? 'Drag, use the arrow keys or type a version' : 'No ' + loadoutTools[tool] + ' was found on this computer')));
 }
 
@@ -541,6 +635,11 @@ function initLoadout() {
   };
   $('loadout').addEventListener('close', () => { loadout = undefined; loadoutResize.disconnect(); });
   window.addEventListener('resize', () => { if (loadout) drawLoadoutWire(); });
+  window.jov.onToolchainProgress(state => {
+    if (loadoutFetch?.tool !== state.tool) return;
+    Object.assign(loadoutFetch, state);
+    paintFetch();
+  });
   window.jov.onTerminalProject((id, tools) => {
     const session = terminals.get(id);
     if (!session) return;
