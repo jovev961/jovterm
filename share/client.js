@@ -26,6 +26,10 @@ let ctrl = false;
 let fontSize = Number(localStorage.getItem('fontSize')) || 11;
 let sending = Promise.resolve();
 let listTimer;
+let retryTimer;
+let hiddenAt = 0;
+// The terminal the page showed last. Closing the page and coming back opens it again while it is still shared.
+let resume = localStorage.getItem('terminal');
 
 function message(text, tone) {
   $('message').textContent = text;
@@ -53,6 +57,8 @@ async function pairFromAddress() {
     const result = await api('/api/pair', { method: 'POST', body: JSON.stringify({ code }) });
     message('Paired as ' + result.name + '.');
   } catch (error) {
+    // An old link opened again on a phone that is already paired.
+    if (await api('/api/sessions').catch(() => null)) return;
     message(error.message, 'error');
     throw error;
   }
@@ -60,6 +66,7 @@ async function pairFromAddress() {
 
 function showList() {
   current = undefined;
+  clearTimeout(retryTimer);
   stream?.close();
   stream = undefined;
   term?.dispose();
@@ -84,6 +91,9 @@ async function loadList() {
   try {
     const { device, shares } = await api('/api/sessions');
     if (current) return;
+    const last = shares.find(share => share.id === resume);
+    resume = null;
+    if (last) return openShare(last);
     const items = shares.map(share => {
       const item = document.createElement('li');
       const open = document.createElement('button');
@@ -199,6 +209,7 @@ function send(data) {
 function openShare(share) {
   clearTimeout(listTimer);
   current = share;
+  localStorage.setItem('terminal', share.id);
   $('list-view').hidden = true;
   $('terminal-view').hidden = false;
   document.body.classList.add('in-terminal');
@@ -228,6 +239,22 @@ function openShare(share) {
   });
   setMode(share.mode);
   state('Connecting…');
+  connect(share);
+}
+
+function endTerminal(text) {
+  clearTimeout(retryTimer);
+  stream?.close();
+  localStorage.removeItem('terminal');
+  state(text);
+  $('keys').hidden = true;
+  if (term) term.options.disableStdin = true;
+}
+
+// Streams the terminal; the server starts every stream with a fresh snapshot, so connecting again loses nothing.
+function connect(share) {
+  clearTimeout(retryTimer);
+  stream?.close();
   stream = new EventSource('/api/attach/' + share.id);
   const parse = event => { try { return JSON.parse(event.data); } catch { return null; } };
   stream.addEventListener('hello', event => {
@@ -257,16 +284,30 @@ function openShare(share) {
   stream.addEventListener('look', event => applyLook(parse(event)));
   stream.addEventListener('end', event => {
     const reason = parse(event)?.reason;
-    stream.close();
-    state(reason === 'closed' ? 'This terminal closed on the computer.' : 'The computer stopped sharing this terminal.');
-    $('keys').hidden = true;
-    if (term) term.options.disableStdin = true;
+    endTerminal(reason === 'closed' ? 'This terminal closed on the computer.' : 'The computer stopped sharing this terminal.');
   });
-  // EventSource reconnects by itself after the phone sleeps; the server then sends a fresh snapshot.
+  // EventSource reconnects by itself after a dropped connection, but gives up after an error answer, such as
+  // Tailscale's while the computer sleeps. Then the page keeps trying.
   stream.onerror = () => {
-    if (stream?.readyState === EventSource.CLOSED) state('Disconnected. Go back and open the terminal again.');
-    else state('Reconnecting…');
+    state('Reconnecting…');
+    if (stream?.readyState === EventSource.CLOSED) retryTimer = setTimeout(() => reconnect(share), 3000);
   };
+}
+
+async function reconnect(share) {
+  clearTimeout(retryTimer);
+  // A page out of sight waits; it tries again as soon as it is seen.
+  if (current !== share || document.visibilityState !== 'visible') return;
+  try {
+    const { shares } = await api('/api/sessions');
+    if (current !== share) return;
+    if (shares.some(entry => entry.id === share.id)) connect(share);
+    else endTerminal('The computer stopped sharing this terminal.');
+  } catch (error) {
+    if (current !== share) return;
+    if (error.status === 401) endTerminal('This device is not paired any more. On the computer, open Settings → Phone → Pair a Phone and scan the code.');
+    else retryTimer = setTimeout(() => reconnect(share), 3000);
+  }
 }
 
 function setCtrl(on) {
@@ -456,7 +497,7 @@ function updateLatest() {
 }
 
 $('latest').onclick = () => { cancelAnimationFrame(touch.frame); touch.frame = 0; term?.scrollToBottom(); updateLatest(); followCursor(); };
-$('back').onclick = showList;
+$('back').onclick = () => { localStorage.removeItem('terminal'); showList(); };
 $('smaller').onclick = () => zoom(-1);
 $('larger').onclick = () => zoom(1);
 $('fit').onclick = fitWidth;
@@ -490,6 +531,12 @@ $('keys').addEventListener('click', event => {
   else send(keySequences[key] ?? key);
 });
 scheme.addEventListener('change', () => { if (term) term.options.theme = terminalTheme(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !current) loadList(); });
+// Back in sight: the list is read again. A terminal's stream may have died unnoticed while the phone slept, so after
+// a while away it is opened again.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); return; }
+  if (!current) loadList();
+  else if (localStorage.getItem('terminal') === current.id && (stream?.readyState !== EventSource.OPEN || Date.now() - hiddenAt > 15000)) reconnect(current);
+});
 
 pairFromAddress().then(showList, () => {});

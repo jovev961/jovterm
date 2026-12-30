@@ -152,6 +152,20 @@ function viewer(id, cookie) {
           await phoneShot().then(image => fs.writeFile(path.join(phoneShots, 'phone-terminal-' + theme + '.png'), image.toPNG()));
         }
         nativeTheme.themeSource = 'system';
+        // The phone closes the page and comes back: still paired, and the same terminal opens by itself.
+        const [kept] = await phoneSession.cookies.get({ name: 'jov_device' });
+        assert.ok(!kept.session && kept.expirationDate > Date.now() / 1000 + 86400, 'the cookie outlives the page');
+        const phonePage = phone.webContents.getURL();
+        await phone.loadURL('about:blank');
+        await until('phoneStatus.shares[0].viewers === 0');
+        await phone.loadURL(phonePage);
+        await phoneUntil(`current?.id === ${JSON.stringify(id)} && document.getElementById('state').hidden && !document.getElementById('terminal-view').hidden`);
+        await until('phoneStatus.shares[0].viewers === 1');
+        assert.equal(await js('phoneStatus.devices.length'), 1);
+        // A stream that ended for good is opened again.
+        await phoneJs(`stream.close(); document.dispatchEvent(new Event('visibilitychange')); void 0`);
+        await phoneUntil(`stream.readyState === EventSource.OPEN && document.getElementById('state').hidden`);
+        await until('phoneStatus.shares[0].viewers === 1');
 
         console.log('step 5');
 

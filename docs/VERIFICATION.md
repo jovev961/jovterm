@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Phone access stays connected (2026-12-30)
+
+Issue #139. A paired phone can close the page and come back until JovTerm quits, phone access is turned off or the phone is revoked.
+
+- `node --test tests/share.test.cjs` on Windows 11: 12 passed. New: the cookie's lifetime and its renewal, and Check Again, which keeps the address in use and unpublishes when access is turned off meanwhile.
+- The real service and phone page in a phone-sized window on Windows 11, behind a small proxy standing in for Tailscale Serve: closing the page and opening it again showed the same terminal without pairing; an old pairing link opened again did too; after four seconds of 502 answers the stream came back by itself; Back is remembered; Revoke ended the open page at once.
+- `npm run verify:share` has new steps for this, not run yet: on Windows it stops at pairing, on `main` too, and it needs zsh.
+- Not checked: a real tailnet and Safari on an iPhone (#71). No benchmark was run.
+
 ## Editing files in containers (2026-12-25)
 
 Issue #133. File Viewer saves text files in a container; File Explorer creates, renames and deletes there.
