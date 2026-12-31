@@ -124,6 +124,9 @@ function matchVersion(tool, wanted, installed) {
   return found || (tool === 'java' ? best(installed.filter(item => starts(item, wanted.short))) : undefined);
 }
 
+// The wrapper's own version on this computer. Only the exact one: a wrapper never runs another.
+const wrapperInstalled = (wanted, installed) => wanted.text ? installed.find(item => item.version === wanted.text) : undefined;
+
 async function wrapperVersion(directory, tool) {
   const script = tool === 'maven' ? 'mvnw' : 'gradlew';
   if (!await isFile(path.join(directory, script)) && !await isFile(path.join(directory, script + (tool === 'maven' ? '.cmd' : '.bat')))) return null;
@@ -348,7 +351,8 @@ function chosenVersion(key, installed) {
   return installed.find(item => item.key === key) || installed.find(item => version(item.key) === version(key));
 }
 
-// What one tool comes to for a project. `state` is `set` (a version found here), `wrapper`, `missing` or `system`.
+// What one tool comes to for a project. `state` is `set` (a version found here), `wrapper`
+// (with its folder once that version is on this computer), `missing` or `system`.
 function resolveTool(tool, wanted, choice, installed) {
   const item = found => ({ state: 'set', short: shortVersion(tool, found.version), full: found.version, from: found.from, home: found.home, bin: found.bin, key: found.key, shown: shownFolder(found.home) });
   if (choice === 'system') return { state: 'system', source: 'Your choice' };
@@ -358,7 +362,10 @@ function resolveTool(tool, wanted, choice, installed) {
     return found ? { ...item(found), source: 'Your choice' } : { state: 'missing', short: shortVersion(tool, version), source: 'You chose ' + version };
   }
   if (!wanted) return { state: 'system', source: 'No version in this project' };
-  if (wanted.wrapper) return { state: 'wrapper', short: wanted.short, full: wanted.text, source: 'Uses its wrapper' };
+  if (wanted.wrapper) {
+    const found = wrapperInstalled(wanted, installed);
+    return { ...(found && item(found)), state: 'wrapper', short: wanted.short, full: wanted.text, source: 'Uses its wrapper' };
+  }
   const found = matchVersion(tool, wanted, installed);
   if (!found) return { state: 'missing', short: wanted.short, source: wanted.source + ' asks for ' + wanted.text };
   const exact = !wanted.prefix || found.version === wanted.prefix || found.version.startsWith(wanted.prefix + '.');
@@ -371,7 +378,7 @@ function terminalChanges(resolved, variables) {
   const folders = [];
   for (const tool of toolNames) {
     const entry = resolved[tool];
-    if (entry?.state !== 'set') continue;
+    if (!entry?.bin) continue;
     if (homeVariables[tool]) set.push({ name: homeVariables[tool], value: entry.home });
     folders.push(entry.bin);
   }
@@ -398,7 +405,7 @@ function createToolchains({ managed, environment = () => process.env } = {}) {
     const tools = {};
     toolNames.forEach((tool, index) => {
       const want = wanted[tool];
-      const match = want && !want.wrapper && matchVersion(tool, want, lists[index]);
+      const match = want && (want.wrapper ? wrapperInstalled(want, lists[index]) : matchVersion(tool, want, lists[index]));
       tools[tool] = {
         installed: lists[index].map(item => ({ ...item, short: shortVersion(tool, item.version), shown: shownFolder(item.home), shownBin: shownFolder(item.bin) })),
         wanted: want ? { text: want.text, short: want.short, source: want.source, wrapper: Boolean(want.wrapper), key: match?.key || null } : null,
@@ -416,10 +423,10 @@ function createToolchains({ managed, environment = () => process.env } = {}) {
     const resolved = {};
     await Promise.all(toolNames.map(async tool => {
       const choice = settings.tools[tool];
-      const needed = choice ? choice !== 'system' : wanted[tool] && !wanted[tool].wrapper;
+      const needed = choice ? choice !== 'system' : wanted[tool] && (!wanted[tool].wrapper || wanted[tool].text);
       const look = async fresh => resolveTool(tool, wanted[tool], choice, needed ? await installed(tool, fresh) : []);
       const first = await look(false);
-      const gone = first.state === 'missing' || (first.state === 'set' && !await fs.stat(first.bin).catch(() => null));
+      const gone = needed && (!first.bin || !await fs.stat(first.bin).catch(() => null));
       resolved[tool] = gone ? await look(true) : first;
     }));
     return { tools: resolved, ...terminalChanges(resolved, settings.variables) };

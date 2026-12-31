@@ -34,6 +34,10 @@ async function write(root, files) {
   const nodes = path.join(home, 'nvm');
   for (const version of ['10.24.1', '20.15.0', '22.23.3']) await write(nodes, { [windows ? `v${version}/node.exe` : `versions/node/v${version}/bin/node`]: '' });
   await write(home, { '.m2/wrapper/dists/apache-maven-3.6.3/x/lib/maven-core-3.6.3.jar': '', [`.m2/wrapper/dists/apache-maven-3.6.3/x/bin/mvn${windows ? '.cmd' : ''}`]: '' });
+  // The wrapper's Gradle, already downloaded; Maven's wrapper has not run yet.
+  const gradle = `.gradle/wrapper/dists/gradle-8.7-bin/x/gradle-8.7`;
+  await write(home, { [gradle + '/lib/gradle-core-8.7.jar']: '', [gradle + '/bin/gradle' + (windows ? '.bat' : '')]: windows ? '@echo wrapper gradle 8.7\r\n' : '#!/bin/sh\necho wrapper gradle 8.7\n' });
+  if (!windows) await fs.chmod(path.join(home, gradle, 'bin', 'gradle'), 0o755);
   const shop = path.join(root, 'work', 'shop');
   const billing = path.join(root, 'work', 'billing');
   const atlas = path.join(root, 'work', 'atlas');
@@ -113,7 +117,10 @@ async function write(root, files) {
         await until('activeSession()?.projectId === "shop"');
         // The chip's card names the folders, and opens with the pointer or the keyboard.
         await js('updateChromeSetting("showStatus", false); showLoadoutCard(activeSession().loadoutChip, activeSession()); void 0');
-        assert.match(await js('$("loadout-card").textContent'), /Java 21\.0\.12From \.sdkmanrc.*jdk-21.*gradlew picks it/s);
+        assert.match(await js('$("loadout-card").textContent'), /Java 21\.0\.12From \.sdkmanrc.*jdk-21.*Gradle 8\.7Uses its wrapper.*gradle-8\.7/s);
+        await until('activeSession().marks.atPrompt', 400);
+        await js('activeSession().term.input("gradle\\r"); void 0');
+        await until('(() => { const b = activeSession().term.buffer.active; for (let y = 0; y < b.length; y++) if (b.getLine(y).translateToString(true) === "wrapper gradle 8.7") return true; })()', 200);
         // The prompt names a folder of this computer; the capture leaves it out.
         await until('activeSession().marks.atPrompt', 400);
         await wait(500);
@@ -126,6 +133,7 @@ async function write(root, files) {
         assert.equal(await js('$("loadout-line").textContent'), 'Runs on Java 21, Node 22 and Gradle 8.7.');
         await expectPlate('java', 'set | 21.0.12 · Oracle | From .sdkmanrc');
         await expectPlate('gradle', 'wrapper | 8.7 | Uses its wrapper');
+        assert.match(await js('$("loadout").textContent'), /GRADLE_HOME.*gradle-8\.7/s);
         await shot('loadout-sheet');
         await js('loadoutPlate("java").querySelector(".plate-face").click()');
         assert.equal(await js('loadoutPlate("java").querySelector("[data-wanted]").dataset.key'), 'oracle-21.0.12');
@@ -169,9 +177,14 @@ async function write(root, files) {
         await until('activeSession()?.projectId === "atlas" && Boolean(activeSession().loadout)', 400);
         assert.equal(await chip(), 'Loadout: Java 17 missing, Node 22, Maven 3.9');
         assert.equal(await variable('JAVA_HOME'), '');
+        assert.equal(await variable('MAVEN_HOME'), '');
+        await js('showLoadoutCard(activeSession().loadoutChip, activeSession()); void 0');
+        assert.match(await js('$("loadout-card").textContent'), /Only mvnw uses it\. mvn is the system version here/);
+        await js('$("loadout-card").hidePopover()');
         await js('openLoadout(projects[2]); void 0');
         await until('loadout?.open === "java"');
         await expectPlate('java', 'missing | Not installed | .java-version asks for 17');
+        await expectPlate('maven', 'wrapper | 3.9.9 | Its wrapper, not downloaded yet');
         for (const value of ['dark', 'light']) { await theme(value); await shot('loadout-missing-' + value); }
         await theme('dark');
         for (const value of ['subtle', 'off']) {
