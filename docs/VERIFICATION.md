@@ -1,5 +1,14 @@
 # JovTerm verification
 
+## Wrapper versions in the terminal (2026-12-31)
+
+Issue #150. Plain `gradle` and `mvn` ran the system's version in a project with a wrapper.
+
+- `npm run check` and `npm test` on Windows 11, with a new test: only the wrapper's exact version counts, one downloaded later is found by the next terminal, and a choice or System still wins.
+- `npm run verify:loadout` passed on Windows 11. It now types `gradle` in a project's terminal and gets the wrapper's version, and checks what the card and the sheet say about a wrapper that has not downloaded its version. Captures looked at: `screenshots/ui/loadout-chip.png`, `loadout-sheet.png`, `loadout-missing-dark.png`.
+- With the variables JovTerm sets, a real PowerShell ran Java 8 and Gradle 2.0 from a wrapper's folder while Gradle 4.1 was the system's. Java 8 and older know `java -version`, not `java --version`.
+- Not checked: a real Maven wrapper, macOS and Linux in the running app. No benchmark was run.
+
 ## Start App (2026-12-30)
 
 Issue #145. A project's own start commands in its menu and the palette.

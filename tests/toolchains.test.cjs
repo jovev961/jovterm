@@ -160,6 +160,33 @@ test('choices, wrappers and missing versions each say what they are', async t =>
   assert.equal(changes.folders.length, 1);
 });
 
+test('a wrapper’s own version serves plain gradle and mvn once it is on this computer', async t => {
+  const project = temporary(t);
+  const home = temporary(t);
+  const write = (root, name, text = '') => { const file = path.join(root, ...name.split('/')); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const download = version => {
+    write(home, `wrapper/dists/gradle-${version}-bin/x/gradle-${version}/bin/gradle${process.platform === 'win32' ? '.bat' : ''}`);
+    write(home, `wrapper/dists/gradle-${version}-bin/x/gradle-${version}/lib/gradle-core-${version}.jar`);
+    return path.join(home, 'wrapper', 'dists', `gradle-${version}-bin`, 'x', 'gradle-' + version);
+  };
+  write(project, 'gradlew');
+  write(project, 'gradle/wrapper/gradle-wrapper.properties', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-2.0-bin.zip\n');
+  const other = download('2.0.1');
+  const { inspect, resolve } = toolchains.createToolchains({ environment: () => ({ GRADLE_USER_HOME: home }) });
+  const before = await resolve({ directory: project });
+  assert.deepEqual([before.tools.gradle.state, before.tools.gradle.short, before.tools.gradle.bin, before.folders], ['wrapper', '2.0', undefined, []], 'another version does not stand in');
+  assert.equal((await inspect(project)).tools.gradle.wanted.key, null);
+  // Downloaded by gradlew in the meantime: the next terminal finds it.
+  const gradle = download('2.0');
+  const after = await resolve({ directory: project });
+  assert.deepEqual([after.tools.gradle.state, after.tools.gradle.full, after.folders], ['wrapper', '2.0', [path.join(gradle, 'bin')]]);
+  assert.deepEqual(after.variables, [{ name: 'GRADLE_HOME', value: gradle }]);
+  assert.equal((await inspect(project)).tools.gradle.wanted.key, '2.0');
+  // A choice still wins, and System still changes nothing.
+  assert.deepEqual((await resolve({ directory: project, environment: { tools: { gradle: '2.0.1' } } })).folders, [path.join(other, 'bin')]);
+  assert.deepEqual((await resolve({ directory: project, environment: { tools: { gradle: 'system' } } })).folders, []);
+});
+
 test('the project environment replaces names the way the platform compares them', () => {
   const project = { variables: [{ name: 'JAVA_HOME', value: 'new' }], folders: ['one', 'two'] };
   assert.deepEqual(registerTerminals.projectEnv({ Path: 'old', java_home: 'x' }, project, 'win32'), { Path: 'one;two;old', java_home: 'new' });

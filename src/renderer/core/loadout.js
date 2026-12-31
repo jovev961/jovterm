@@ -50,7 +50,7 @@ function loadoutState(tool, report, choice) {
     return { kind: 'missing', short: version.split('.').slice(0, tool === 'java' || tool === 'node' ? 1 : 2).join('.'), full: 'Not installed', source: 'You chose ' + version, key: 'missing' };
   }
   if (!wanted) return { kind: 'system', short: 'System', full: 'Not changed', source: hint ? hint.source + ' builds for ' + hint.short : 'No version in this project', key: 'system' };
-  if (wanted.wrapper) return { kind: 'wrapper', short: wanted.short, full: wanted.text || 'Its own version', source: 'Uses its wrapper', key: 'wrapper' };
+  if (wanted.wrapper) return { kind: 'wrapper', item: installed.find(entry => entry.key === wanted.key), short: wanted.short, full: wanted.text || 'Its own version', source: wanted.key ? 'Uses its wrapper' : 'Its wrapper, not downloaded yet', key: 'wrapper' };
   const item = installed.find(entry => entry.key === wanted.key);
   const asks = wanted.source + ' asks for ' + wanted.text;
   if (!item) return { kind: 'missing', short: wanted.short, full: 'Not installed', source: asks, key: 'missing' };
@@ -155,7 +155,8 @@ function showLoadoutCard(chip, session) {
     row.dataset.tool = entry.tool;
     const name = uiElement('strong', '', loadoutTools[entry.tool] + ' ' + (entry.full || entry.short));
     row.append(icon(entry.tool), name, uiElement('span', '', entry.source),
-      uiElement('small', '', entry.state === 'set' ? entry.shown : entry.state === 'missing' ? 'Not installed. This terminal uses the system version.' : (entry.tool === 'maven' ? 'mvnw' : 'gradlew') + ' picks it.'));
+      uiElement('small', '', entry.shown || (entry.state === 'missing' ? 'Not installed. This terminal uses the system version.'
+        : (entry.tool === 'maven' ? 'Only mvnw uses it. mvn' : 'Only gradlew uses it. gradle') + ' is the system version here.')));
     return row;
   }));
   if (!parts.length) card.append(uiElement('p', '', 'No versions set for this project. Choose to set them.'));
